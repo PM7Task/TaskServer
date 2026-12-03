@@ -465,7 +465,7 @@
       "get": {"tags":["Operations"],"x-implementation-status":"available","responses":{"default":{"$ref":"#/components/responses/SeeRuntimeContract"}}}
     },
     "/health/ready": {
-      "get": {"tags":["Operations"],"x-implementation-status":"planned","responses":{"default":{"$ref":"#/components/responses/SeeRuntimeContract"}}}
+      "get": {"tags":["Operations"],"x-implementation-status":"available","responses":{"default":{"$ref":"#/components/responses/SeeRuntimeContract"}}}
     },
     "/openapi/v1.json": {
       "get": {"tags":["Operations"],"x-implementation-status":"available","responses":{"default":{"$ref":"#/components/responses/SeeRuntimeContract"}}}

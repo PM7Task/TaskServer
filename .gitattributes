@@ -1,2 +1,3 @@
 01_BACKEND_CODEX.md -text
 docs/SHARED_CONTRACT.md -text
+*.cs text eol=lf

@@ -1,0 +1,58 @@
+name: smarthire
+
+services:
+  api:
+    build: .
+    environment:
+      ASPNETCORE_ENVIRONMENT: Development
+      ConnectionStrings__Postgres: ${SMARTHIRE_POSTGRES_CONNECTION:?Set the API connection string in .env}
+    ports:
+      - "127.0.0.1:5080:8080"
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  postgres:
+    image: postgres:17.12-alpine
+    environment:
+      POSTGRES_DB: smarthire
+      POSTGRES_USER: smarthire
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set a local PostgreSQL password in .env}
+    ports:
+      - "127.0.0.1:5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -d \"$$POSTGRES_DB\" -U \"$$POSTGRES_USER\""]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+
+  redis:
+    image: redis:7.4.12-alpine
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+
+  storage:
+    image: ghcr.io/versity/versitygw:v1.11.0
+    environment:
+      ROOT_ACCESS_KEY: ${STORAGE_ACCESS_KEY:?Set a local S3 access key in .env}
+      ROOT_SECRET_KEY: ${STORAGE_SECRET_KEY:?Set a local S3 secret key in .env}
+      VGW_BACKEND: posix
+      VGW_BACKEND_ARGS: /data
+      VGW_PORT: ":7070"
+    volumes:
+      - storage_data:/data
+
+  scanner:
+    image: clamav/clamav:1.5.5
+    volumes:
+      - scanner_signatures:/var/lib/clamav
+
+volumes:
+  postgres_data:
+  storage_data:
+  scanner_signatures:

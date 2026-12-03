@@ -1,10 +1,12 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
-using Microsoft.Extensions.Diagnostics.HealthChecks;
 using SmartHire.Api.Errors;
+using SmartHire.Api.Health;
+using SmartHire.Infrastructure.Persistence;
 
 var builder = WebApplication.CreateBuilder(args);
-builder.Services.AddHealthChecks();
+builder.Services.AddSmartHirePostgres(builder.Configuration);
+builder.Services.AddHealthChecks().AddCheck<PostgresReadinessCheck>("postgres", tags: [HealthEndpoints.ReadinessTag], timeout: TimeSpan.FromSeconds(5));
 builder.Services.AddProblemDetails(options => options.CustomizeProblemDetails = ApiProblemDetails.Customize);
 builder.Services.AddSingleton(TimeProvider.System);
 builder.Services.AddControllers().AddJsonOptions(options =>
@@ -26,15 +28,7 @@ if (app.Environment.IsDevelopment())
     app.UseSwaggerUI(options => options.SwaggerEndpoint("../openapi/v1.json", "SmartHire v1"));
 }
 
-app.MapGet("/health/live", async (HttpContext context, HealthCheckService healthChecks, CancellationToken cancellationToken) =>
-    {
-        // Liveness must remain independent of external services.
-        var report = await healthChecks.CheckHealthAsync(_ => false, cancellationToken);
-        context.Response.Headers.CacheControl = "no-store";
-        return Results.Text(report.Status.ToString(), "text/plain");
-    })
-    .WithSummary("Check that the API process is responding")
-    .Produces<string>(StatusCodes.Status200OK, "text/plain");
+app.MapSmartHireHealth();
 
 app.Run();
 

@@ -2,6 +2,7 @@ using System.Net;
 using System.Text.Json;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
 using SmartHire.Domain.Identity;
@@ -76,6 +77,23 @@ public sealed class OperationalEndpointsTests(WebApplicationFactory<Program> fac
             Assert.Equal(UserRole.HiringManager, JsonSerializer.Deserialize<UserRole>("\"hiringManager\"", options));
             Assert.Throws<JsonException>(() => JsonSerializer.Deserialize<UserRole>("2", options));
         }
+    }
+
+    [Fact]
+    public async Task UnconfiguredPostgresFailsReadinessWithoutExposingInternalDetails()
+    {
+        using var unconfigured = factory.WithWebHostBuilder(builder =>
+            builder.ConfigureAppConfiguration((_, configuration) => configuration.AddInMemoryCollection(
+                new Dictionary<string, string?> { ["ConnectionStrings:Postgres"] = "" })));
+        using var client = unconfigured.CreateClient();
+        using var response = await client.GetAsync("/health/ready", TestContext.Current.CancellationToken);
+        using var body = await response.Content.ReadAsStreamAsync(TestContext.Current.CancellationToken);
+        using var document = await JsonDocument.ParseAsync(body, cancellationToken: TestContext.Current.CancellationToken);
+
+        Assert.Equal(HttpStatusCode.ServiceUnavailable, response.StatusCode);
+        Assert.True(response.Headers.CacheControl?.NoStore);
+        Assert.Equal("service_unavailable", document.RootElement.GetProperty("code").GetString());
+        Assert.Equal("A required service is unavailable.", document.RootElement.GetProperty("detail").GetString());
     }
 
     [Theory]

@@ -18,5 +18,13 @@ jobs:
       - run: dotnet restore SmartHire.slnx --locked-mode
       - run: dotnet build SmartHire.slnx --configuration Release --no-restore
       - run: dotnet test SmartHire.slnx --configuration Release --no-build
+        env:
+          SMARTHIRE_TEST_CONTAINERS: '1'
+      - run: docker compose config --quiet
+        env:
+          POSTGRES_PASSWORD: ci-validation-only
+          SMARTHIRE_POSTGRES_CONNECTION: Host=postgres;Database=smarthire;Username=smarthire;Password=ci-validation-only
+          STORAGE_ACCESS_KEY: ci-validation-only
+          STORAGE_SECRET_KEY: ci-validation-only
       - run: dotnet format SmartHire.slnx --no-restore --verify-no-changes
       - run: git diff --exit-code -- docs/openapi.json

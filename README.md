@@ -13,7 +13,21 @@ $env:ASPNETCORE_ENVIRONMENT = 'Development'
 dotnet run --project src/SmartHire.Api --no-build --urls http://127.0.0.1:5080
 ```
 
-Поддерживаемый операционный маршрут — `GET /health/live`. В окружении `Development` доступны `/swagger/index.html` и `/openapi/v1.json`. Сборка обновляет выгрузку `docs/openapi.json`.
+Операционные маршруты — `GET /health/live` и `GET /health/ready`. Readiness возвращает 503 до настройки и миграции PostgreSQL. В окружении `Development` доступны `/swagger/index.html` и `/openapi/v1.json`. Сборка обновляет выгрузку `docs/openapi.json`.
+
+## Запуск PostgreSQL и зависимостей
+
+1. Скопируйте `.env.example` в `.env`. Заполните локальные пароли и ключи. Для API в Compose укажите `Host=postgres` в строке подключения.
+2. Выполните `docker compose config --quiet` и `docker compose up -d --build`. Compose публикует API и PostgreSQL на loopback. Redis, S3-хранилище и ClamAV доступны в сети Compose.
+3. Передайте в терминал `ConnectionStrings__Postgres` для той же БД с `Host=127.0.0.1`. Примените миграции отдельной командой на предназначенной для проекта базе.
+
+```powershell
+dotnet tool restore
+dotnet ef database update --project src/SmartHire.Infrastructure --startup-project src/SmartHire.Api
+Invoke-WebRequest http://127.0.0.1:5080/health/ready
+```
+
+Для локального запуска API без Compose используется та же переменная окружения. Состояние схемы описано в [документации PostgreSQL](docs/database-schema.md).
 
 ## Проверки
 
@@ -21,6 +35,8 @@ dotnet run --project src/SmartHire.Api --no-build --urls http://127.0.0.1:5080
 dotnet test SmartHire.slnx --no-build
 dotnet format SmartHire.slnx --no-restore --verify-no-changes
 ```
+
+`SMARTHIRE_TEST_CONTAINERS=1` включает проверку на PostgreSQL через Testcontainers. Для проверки на уже запущенном локальном PostgreSQL задайте `SMARTHIRE_TEST_POSTGRES` со строкой подключения к отдельной пустой базе с именем `smarthire_test_*`.
 
 Структура решения описана в [архитектуре](docs/architecture.md). Требования к `/api/v1` зафиксированы в [общем контракте версии 1.0](docs/SHARED_CONTRACT.md).
 
