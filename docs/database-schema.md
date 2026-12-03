@@ -24,10 +24,27 @@ erDiagram
     uuid user_id FK
     varchar role
   }
+  refresh_sessions {
+    uuid id PK
+    uuid user_id FK
+    uuid membership_id FK
+    timestamptz expires_at
+    timestamptz revoked_at
+  }
+  refresh_tokens {
+    varchar hash PK
+    uuid session_id FK
+    timestamptz consumed_at
+  }
   organizations ||--o{ memberships : has
   AspNetUsers ||--o{ memberships : has
+  AspNetUsers ||--o{ refresh_sessions : authenticates
+  memberships o|--o{ refresh_sessions : scopes
+  refresh_sessions ||--o{ refresh_tokens : rotates
 ```
 
 Миграция `IdentityAndMemberships` добавляет пользователей Identity с уникальным нормализованным email и членства с ключом уникальности по организации, пользователю и роли. Служебные роли задаются в контексте членства. Кандидатский аккаунт глобален.
+
+Миграция `RefreshSessions` добавляет сессии, хеши токенов и события безопасности. Уникальный частичный индекс разрешает один неиспользованный refresh token на сессию. Ротация блокирует строку сессии, а повторное использование потреблённого токена отзывает сессию и создаёт событие аудита в одной транзакции.
 
 Миграции применяются отдельной командой. Проверка `/health/ready` подтверждает доступ к таблице и отсутствие неприменённых миграций.

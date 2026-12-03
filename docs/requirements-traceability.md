@@ -4,7 +4,7 @@
 
 | Требование | Задачи, включая общую приёмку BE-030 | План проверки | Файлы и коммиты | Статус |
 |---|---|---|---|---|
-| FR01 | BE-001, BE-005, BE-006, BE-012 | E2E01 | — | TODO |
+| FR01 | BE-001, BE-005, BE-006, BE-012 | E2E01 | `821393b`, `AuthSessionTests` | IN_PROGRESS |
 | FR02 | BE-007, BE-008 | E2E01 | — | TODO |
 | FR03 | BE-007, BE-009, BE-010, BE-017 | E2E01, E2E02, E2E05 | — | TODO |
 | FR04 | BE-009, BE-011 | E2E01, E2E03, E2E06 | — | TODO |
@@ -15,8 +15,8 @@
 | FR09 | BE-016, BE-017, BE-019 | E2E01, E2E05 | — | TODO |
 | FR10 | BE-019, BE-020 | E2E06 | — | TODO |
 | FR11 | BE-012, BE-021, BE-025 | E2E01, E2E06 | — | TODO |
-| FR12 | BE-003, BE-005, BE-006, BE-017, BE-022, BE-026, BE-029 | E2E02, E2E04, E2E05, E2E06 | — | TODO |
-| FR13 | BE-001, BE-002, BE-003, BE-012, BE-023, BE-024, BE-025, BE-027, BE-028, BE-029 | E2E01, E2E06 | — | TODO |
+| FR12 | BE-003, BE-005, BE-006, BE-017, BE-022, BE-026, BE-029 | E2E02, E2E04, E2E05, E2E06 | `AuthSessionTests`, `PostgresMigrationTests` | IN_PROGRESS |
+| FR13 | BE-001, BE-002, BE-003, BE-012, BE-023, BE-024, BE-025, BE-027, BE-028, BE-029 | E2E01, E2E06 | `3f1ebe0`, `d087baf`, `b248745` | IN_PROGRESS |
 | FR14 | BE-007, BE-012 | E2E01 | — | TODO |
-| FR15 | BE-004, BE-006, BE-011, BE-020, BE-022, BE-023, BE-024, BE-028 | E2E02, E2E06 | — | TODO |
+| FR15 | BE-004, BE-006, BE-011, BE-020, BE-022, BE-023, BE-024, BE-028 | E2E02, E2E06 | `821393b`, `DemoSeedTests` | IN_PROGRESS |
 | FR16 | BE-010, BE-020 | E2E06 | — | TODO |

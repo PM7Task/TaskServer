@@ -4,11 +4,15 @@ namespace SmartHire.Application.Common;
 
 public sealed record PageRequest
 {
-    [Range(1, int.MaxValue)]
-    public int Page { get; init; } = 1;
+    public const int DefaultPage = 1;
+    public const int DefaultPageSize = 20;
+    public const int MaxPageSize = 100;
 
-    [Range(1, 100)]
-    public int PageSize { get; init; } = 20;
+    [Range(1, int.MaxValue)]
+    public int Page { get; init; } = DefaultPage;
+
+    [Range(1, MaxPageSize)]
+    public int PageSize { get; init; } = DefaultPageSize;
 }
 
 public sealed record PagedResult<T>(IReadOnlyList<T> Items, int Page, int PageSize, long Total);

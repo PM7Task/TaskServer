@@ -6,6 +6,7 @@ services:
     environment:
       ASPNETCORE_ENVIRONMENT: Development
       ConnectionStrings__Postgres: ${SMARTHIRE_POSTGRES_CONNECTION:?Set the API connection string in .env}
+      Auth__SigningKey: ${AUTH_SIGNING_KEY:-}
     ports:
       - "127.0.0.1:5080:8080"
     depends_on:

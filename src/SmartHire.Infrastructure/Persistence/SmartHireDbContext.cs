@@ -11,12 +11,18 @@ public sealed class SmartHireDbContext(DbContextOptions<SmartHireDbContext> opti
 {
     public DbSet<Organization> Organizations => Set<Organization>();
     public DbSet<Membership> Memberships => Set<Membership>();
+    public DbSet<StoredSession> RefreshSessions => Set<StoredSession>();
+    public DbSet<StoredRefreshToken> RefreshTokens => Set<StoredRefreshToken>();
+    public DbSet<StoredSecurityEvent> SecurityEvents => Set<StoredSecurityEvent>();
 
     protected override void OnModelCreating(ModelBuilder builder)
     {
         base.OnModelCreating(builder);
         ConfigureOrganizations(builder);
         ConfigureMemberships(builder);
+        builder.ApplyConfiguration(new SessionConfiguration());
+        builder.ApplyConfiguration(new RefreshTokenConfiguration());
+        builder.ApplyConfiguration(new SecurityEventConfiguration());
 
         var user = builder.Entity<SmartHireUser>();
         user.Property(account => account.Email).IsRequired();
