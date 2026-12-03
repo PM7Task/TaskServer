@@ -37,14 +37,14 @@
     },
     "/api/v1/me": {
       "get": {"tags":["Me"],"x-implementation-status":"available","responses":{"default":{"$ref":"#/components/responses/SeeRuntimeContract"}}},
-      "patch": {"tags":["Me"],"x-implementation-status":"planned","responses":{"default":{"$ref":"#/components/responses/SeeRuntimeContract"}}}
+      "patch": {"tags":["Me"],"x-implementation-status":"available","responses":{"default":{"$ref":"#/components/responses/SeeRuntimeContract"}}}
     },
     "/api/v1/me/memberships": {
       "get": {"tags":["Me"],"x-implementation-status":"available","responses":{"default":{"$ref":"#/components/responses/SeeRuntimeContract"}}}
     },
     "/api/v1/me/preferences": {
-      "get": {"tags":["Me"],"x-implementation-status":"planned","responses":{"default":{"$ref":"#/components/responses/SeeRuntimeContract"}}},
-      "patch": {"tags":["Me"],"x-implementation-status":"planned","responses":{"default":{"$ref":"#/components/responses/SeeRuntimeContract"}}}
+      "get": {"tags":["Me"],"x-implementation-status":"available","responses":{"default":{"$ref":"#/components/responses/SeeRuntimeContract"}}},
+      "patch": {"tags":["Me"],"x-implementation-status":"available","responses":{"default":{"$ref":"#/components/responses/SeeRuntimeContract"}}}
     },
     "/api/v1/me/consents": {
       "get": {"tags":["Me"],"x-implementation-status":"planned","responses":{"default":{"$ref":"#/components/responses/SeeRuntimeContract"}}},

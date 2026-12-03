@@ -18,7 +18,11 @@ internal sealed class AccountQueries(SmartHireDbContext database, OrganizationPr
         }
 
         var permissions = provisioners.PermissionsFor(actor.UserId, actor.Role);
-        var actions = new List<string> { "session.list", "session.revoke", "session.logout", "session.logoutAll" };
+        var actions = new List<string>
+        {
+            "session.list", "session.revoke", "session.logout", "session.logoutAll",
+            "profile.update", "preferences.read", "preferences.update"
+        };
         if (actor.Role != UserRole.Candidate || await database.Memberships.AnyAsync(row => row.UserId == actor.UserId && row.IsActive, cancellationToken))
         {
             actions.Add("account.switchContext");

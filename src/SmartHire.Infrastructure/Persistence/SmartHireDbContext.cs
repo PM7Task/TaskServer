@@ -16,6 +16,7 @@ public sealed class SmartHireDbContext(DbContextOptions<SmartHireDbContext> opti
     public DbSet<StoredRefreshToken> RefreshTokens => Set<StoredRefreshToken>();
     public DbSet<StoredSecurityEvent> SecurityEvents => Set<StoredSecurityEvent>();
     public DbSet<AccountGrant> AccountGrants => Set<AccountGrant>();
+    public DbSet<UserPreferences> UserPreferences => Set<UserPreferences>();
 
     protected override void OnModelCreating(ModelBuilder builder)
     {
@@ -46,6 +47,16 @@ public sealed class SmartHireDbContext(DbContextOptions<SmartHireDbContext> opti
         user.Property(account => account.NormalizedEmail).IsRequired();
         user.HasIndex(account => account.NormalizedEmail).IsUnique();
         user.Property(account => account.DisplayName).HasMaxLength(SmartHireUser.MaxDisplayNameLength).IsRequired();
+
+        var preferences = builder.Entity<UserPreferences>();
+        preferences.ToTable("user_preferences", table => table.HasCheckConstraint("ck_user_preferences_locale", "locale IN ('ru', 'kk', 'en')"));
+        preferences.HasKey(row => row.UserId);
+        preferences.Property(row => row.UserId).HasColumnName("user_id").ValueGeneratedNever();
+        preferences.Property(row => row.Locale).HasColumnName("locale").HasMaxLength(16).IsRequired();
+        preferences.Property(row => row.TimeZone).HasColumnName("time_zone").HasMaxLength(64).IsRequired();
+        preferences.Property(row => row.PushEnabled).HasColumnName("push_enabled");
+        preferences.Property(row => row.EmailEnabled).HasColumnName("email_enabled");
+        preferences.HasOne<SmartHireUser>().WithOne().HasForeignKey<UserPreferences>(row => row.UserId).OnDelete(DeleteBehavior.Cascade);
     }
 
     private static void ConfigureOrganizations(ModelBuilder modelBuilder)

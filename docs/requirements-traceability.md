@@ -6,7 +6,7 @@
 |---|---|---|---|---|
 | FR01 | BE-001, BE-005, BE-006, BE-012 | E2E01 | `821393b`, `AuthSessionTests` | IN_PROGRESS |
 | FR02 | BE-007, BE-008 | E2E01 | — | TODO |
-| FR03 | BE-007, BE-009, BE-010, BE-017 | E2E01, E2E02, E2E05 | — | TODO |
+| FR03 | BE-007, BE-009, BE-010, BE-017 | E2E01, E2E02, E2E05 | `AccountProfile`, `AccountWorkflowTests` | IN_PROGRESS |
 | FR04 | BE-009, BE-011 | E2E01, E2E03, E2E06 | — | TODO |
 | FR05 | BE-013, BE-014 | E2E01, E2E03 | — | TODO |
 | FR06 | BE-014, BE-015 | E2E01, E2E02 | — | TODO |

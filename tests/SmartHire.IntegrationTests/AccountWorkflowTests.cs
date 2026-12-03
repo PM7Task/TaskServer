@@ -450,6 +450,59 @@ public sealed class AccountWorkflowTests
         Assert.Equal(UserRole.Admin, context.Context.Role);
     }
 
+    [Fact(SkipUnless = nameof(DatabaseAvailable), Skip = "Requires Docker or a disposable PostgreSQL instance.")]
+    public async Task UsersCanUpdateOnlyTheirOwnWhitelistedProfileAndPreferences()
+    {
+        var cancellation = TestContext.Current.CancellationToken;
+        await using var postgres = await PostgresTestDatabase.StartAsync(cancellation);
+        using var mailbox = new TestMailbox();
+        await using var application = new WebApplicationFactory<Program>();
+        await using var factory = Configure(application, postgres, mailbox);
+        var password = Password();
+        await PrepareAsync(factory, password, cancellation);
+        using var client = factory.CreateClient();
+
+        var candidate = await LoginAsync(client, "candidate@example.invalid", password, cancellation);
+        var hr = await LoginAsync(client, "hr@example.invalid", password, cancellation);
+        Authorize(client, candidate);
+        using var unexpected = await client.PatchAsJsonAsync("/api/v1/me",
+            new { displayName = "Attempted escalation", role = "admin", userId = hr.User.Id }, cancellation);
+        Assert.Equal(HttpStatusCode.BadRequest, unexpected.StatusCode);
+
+        using var changed = await client.PatchAsJsonAsync("/api/v1/me", new UpdateMyProfileRequest("  New Candidate Name  "), cancellation);
+        var profile = await ReadAsync<MyAccount>(changed, cancellation);
+        Assert.Equal("New Candidate Name", profile.User.DisplayName);
+        Assert.Equal(candidate.User.Id, profile.User.Id);
+        Assert.Equal(UserRole.Candidate, profile.Context.Role);
+        Assert.Contains("profile.update", profile.AllowedActions);
+        Assert.Contains("preferences.update", profile.AllowedActions);
+        Assert.True(changed.Headers.CacheControl?.NoStore);
+
+        using var defaultResponse = await client.GetAsync("/api/v1/me/preferences", cancellation);
+        var defaults = await ReadAsync<MyPreferences>(defaultResponse, cancellation);
+        Assert.Equal(new MyPreferences("ru", "Etc/UTC", false, false), defaults);
+        using var invalid = await client.PatchAsJsonAsync("/api/v1/me/preferences",
+            new UpdateMyPreferencesRequest(TimeZone: "Unknown/InvalidZone"), cancellation);
+        Assert.Equal(HttpStatusCode.BadRequest, invalid.StatusCode);
+
+        var updates = await Task.WhenAll(
+            client.PatchAsJsonAsync("/api/v1/me/preferences", new UpdateMyPreferencesRequest("kk", "Asia/Qyzylorda"), cancellation),
+            client.PatchAsJsonAsync("/api/v1/me/preferences", new UpdateMyPreferencesRequest(PushEnabled: true), cancellation));
+        using var localeUpdate = updates[0];
+        using var pushUpdate = updates[1];
+        Assert.Equal(HttpStatusCode.OK, localeUpdate.StatusCode);
+        Assert.Equal(HttpStatusCode.OK, pushUpdate.StatusCode);
+        using var currentResponse = await client.GetAsync("/api/v1/me/preferences", cancellation);
+        Assert.Equal(new MyPreferences("kk", "Asia/Qyzylorda", true, false),
+            await ReadAsync<MyPreferences>(currentResponse, cancellation));
+
+        Authorize(client, hr);
+        using var unaffected = await client.GetAsync("/api/v1/me/preferences", cancellation);
+        Assert.Equal(defaults, await ReadAsync<MyPreferences>(unaffected, cancellation));
+        using var hrProfile = await client.GetAsync("/api/v1/me", cancellation);
+        Assert.Equal(hr.User, (await ReadAsync<MyAccount>(hrProfile, cancellation)).User);
+    }
+
     private static WebApplicationFactory<Program> Configure(WebApplicationFactory<Program> application, PostgresTestDatabase postgres,
         TestMailbox mailbox)
     {
