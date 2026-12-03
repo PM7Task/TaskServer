@@ -1,13 +1,24 @@
+using System.Text.Json;
+using System.Text.Json.Serialization;
 using Microsoft.Extensions.Diagnostics.HealthChecks;
+using SmartHire.Api.Errors;
 
 var builder = WebApplication.CreateBuilder(args);
 builder.Services.AddHealthChecks();
-builder.Services.AddProblemDetails();
+builder.Services.AddProblemDetails(options => options.CustomizeProblemDetails = ApiProblemDetails.Customize);
+builder.Services.AddSingleton(TimeProvider.System);
+builder.Services.AddControllers().AddJsonOptions(options =>
+{
+    options.AllowInputFormatterExceptionMessages = false;
+    ConfigureJson(options.JsonSerializerOptions);
+});
+builder.Services.ConfigureHttpJsonOptions(options => ConfigureJson(options.SerializerOptions));
 builder.Services.AddOpenApi();
 
 var app = builder.Build();
 app.UseExceptionHandler();
 app.UseStatusCodePages();
+app.MapControllers();
 
 if (app.Environment.IsDevelopment())
 {
@@ -26,5 +37,11 @@ app.MapGet("/health/live", async (HttpContext context, HealthCheckService health
     .Produces<string>(StatusCodes.Status200OK, "text/plain");
 
 app.Run();
+
+static void ConfigureJson(JsonSerializerOptions options)
+{
+    options.PropertyNamingPolicy = JsonNamingPolicy.CamelCase;
+    options.Converters.Add(new JsonStringEnumConverter(JsonNamingPolicy.CamelCase, allowIntegerValues: false));
+}
 
 public partial class Program { }

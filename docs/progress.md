@@ -34,3 +34,11 @@
 По критериям BE-001 добавлены ADR и `.editorconfig`. Матрица компетенций и трассировка заведены по исходным идентификаторам. Хеши SHA-256 локальных копий и Git blob-идентификаторы совпали с вложениями. Коммит документов `060112c` подтверждён в GitHub.
 
 `dotnet format SmartHire.slnx --no-restore --verify-no-changes`, `dotnet build SmartHire.slnx -c Release --no-restore --disable-build-servers -m:1` и `dotnet test SmartHire.slnx -c Release --no-build --disable-build-servers -m:1` прошли на SDK 10.0.404. Сборка без ошибок и предупреждений, 10 тестов пройдено. BE-001 закрыта, следующий срез — BE-002.
+
+## 3 декабря 2026 года — BE-002
+
+Добавлены доменные состояния и роли, целочисленные денежные суммы, общий тип результата, проверяемая пагинация, `TimeProvider` и общая настройка JSON для контроллеров и минимальных маршрутов. Ошибки используют Problem Details со стабильным `code`, `traceId` и путём без строки запроса.
+
+В `docs/openapi-planned.json` описаны 182 операции на 143 путях. Неявные маршруты дочерних ресурсов развёрнуты под соответствующими родителями в черновом плане. OpenAPI рабочего сервера генерируется отдельно в `docs/openapi.json`.
+
+`dotnet restore SmartHire.slnx`, сборка Release, `dotnet test SmartHire.slnx -c Release --no-build --disable-build-servers -m:1` и `dotnet format SmartHire.slnx --no-restore --verify-no-changes` прошли. Анализатор CA1507 при первом прогоне потребовал `nameof` в проверке денежного типа, повторная сборка прошла без предупреждений и ошибок. Успешно 21 тест, включая ошибку 404, enum JSON, границы пагинации, параметры путей и архитектуру. Следующий срез — BE-003.

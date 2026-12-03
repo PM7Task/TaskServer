@@ -23,3 +23,5 @@ dotnet format SmartHire.slnx --no-restore --verify-no-changes
 ```
 
 Структура решения описана в [архитектуре](docs/architecture.md). Требования к `/api/v1` зафиксированы в [общем контракте версии 1.0](docs/SHARED_CONTRACT.md).
+
+Для согласования с Android доступен [план OpenAPI](docs/openapi-planned.json) с маршрутами и примерами из контракта. [Схема работающих маршрутов](docs/openapi.json) формируется при сборке. Детальные DTO каждой операции уточняются при реализации её сценария.

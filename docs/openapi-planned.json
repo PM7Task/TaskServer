@@ -1,0 +1,518 @@
+{
+  "openapi": "3.1.0",
+  "info": {"title":"SmartHire REST API route plan","version":"1.0","description":"Planning inventory from SHARED_CONTRACT.md. Consult openapi.json for implemented operations and actual runtime schemas."},
+  "paths": {
+    "/api/v1/auth/register": {
+      "post": {"tags":["Auth"],"x-implementation-status":"planned","responses":{"default":{"$ref":"#/components/responses/SeeRuntimeContract"}}}
+    },
+    "/api/v1/auth/login": {
+      "post": {"tags":["Auth"],"x-implementation-status":"planned","responses":{"default":{"$ref":"#/components/responses/SeeRuntimeContract"}}}
+    },
+    "/api/v1/auth/refresh": {
+      "post": {"tags":["Auth"],"x-implementation-status":"planned","responses":{"default":{"$ref":"#/components/responses/SeeRuntimeContract"}}}
+    },
+    "/api/v1/auth/logout": {
+      "post": {"tags":["Auth"],"x-implementation-status":"planned","responses":{"default":{"$ref":"#/components/responses/SeeRuntimeContract"}}}
+    },
+    "/api/v1/auth/logout-all": {
+      "post": {"tags":["Auth"],"x-implementation-status":"planned","responses":{"default":{"$ref":"#/components/responses/SeeRuntimeContract"}}}
+    },
+    "/api/v1/auth/switch-context": {
+      "post": {"tags":["Auth"],"x-implementation-status":"planned","responses":{"default":{"$ref":"#/components/responses/SeeRuntimeContract"}}}
+    },
+    "/api/v1/auth/accept-invitation": {
+      "post": {"tags":["Auth"],"x-implementation-status":"planned","responses":{"default":{"$ref":"#/components/responses/SeeRuntimeContract"}}}
+    },
+    "/api/v1/auth/forgot-password": {
+      "post": {"tags":["Auth"],"x-implementation-status":"planned","responses":{"default":{"$ref":"#/components/responses/SeeRuntimeContract"}}}
+    },
+    "/api/v1/auth/reset-password": {
+      "post": {"tags":["Auth"],"x-implementation-status":"planned","responses":{"default":{"$ref":"#/components/responses/SeeRuntimeContract"}}}
+    },
+    "/api/v1/auth/sessions": {
+      "get": {"tags":["Auth"],"x-implementation-status":"planned","responses":{"default":{"$ref":"#/components/responses/SeeRuntimeContract"}}}
+    },
+    "/api/v1/auth/sessions/{id}": {
+      "delete": {"tags":["Auth"],"x-implementation-status":"planned","parameters":[{"name":"id","in":"path","required":true,"schema":{"type":"string","format":"uuid"}}],"responses":{"default":{"$ref":"#/components/responses/SeeRuntimeContract"}}}
+    },
+    "/api/v1/me": {
+      "get": {"tags":["Me"],"x-implementation-status":"planned","responses":{"default":{"$ref":"#/components/responses/SeeRuntimeContract"}}},
+      "patch": {"tags":["Me"],"x-implementation-status":"planned","responses":{"default":{"$ref":"#/components/responses/SeeRuntimeContract"}}}
+    },
+    "/api/v1/me/memberships": {
+      "get": {"tags":["Me"],"x-implementation-status":"planned","responses":{"default":{"$ref":"#/components/responses/SeeRuntimeContract"}}}
+    },
+    "/api/v1/me/preferences": {
+      "get": {"tags":["Me"],"x-implementation-status":"planned","responses":{"default":{"$ref":"#/components/responses/SeeRuntimeContract"}}},
+      "patch": {"tags":["Me"],"x-implementation-status":"planned","responses":{"default":{"$ref":"#/components/responses/SeeRuntimeContract"}}}
+    },
+    "/api/v1/me/consents": {
+      "get": {"tags":["Me"],"x-implementation-status":"planned","responses":{"default":{"$ref":"#/components/responses/SeeRuntimeContract"}}},
+      "post": {"tags":["Me"],"x-implementation-status":"planned","responses":{"default":{"$ref":"#/components/responses/SeeRuntimeContract"}}}
+    },
+    "/api/v1/me/tasks": {
+      "get": {"tags":["Me"],"x-implementation-status":"planned","responses":{"default":{"$ref":"#/components/responses/SeeRuntimeContract"}}}
+    },
+    "/api/v1/me/interviews": {
+      "get": {"tags":["Me"],"x-implementation-status":"planned","responses":{"default":{"$ref":"#/components/responses/SeeRuntimeContract"}}}
+    },
+    "/api/v1/me/offers": {
+      "get": {"tags":["Me"],"x-implementation-status":"planned","responses":{"default":{"$ref":"#/components/responses/SeeRuntimeContract"}}}
+    },
+    "/api/v1/me/assessments": {
+      "get": {"tags":["Me"],"x-implementation-status":"planned","responses":{"default":{"$ref":"#/components/responses/SeeRuntimeContract"}}}
+    },
+    "/api/v1/me/onboarding": {
+      "get": {"tags":["Me"],"x-implementation-status":"planned","responses":{"default":{"$ref":"#/components/responses/SeeRuntimeContract"}}}
+    },
+    "/api/v1/me/messages": {
+      "get": {"tags":["Me"],"x-implementation-status":"planned","responses":{"default":{"$ref":"#/components/responses/SeeRuntimeContract"}}}
+    },
+    "/api/v1/me/documents": {
+      "get": {"tags":["Me"],"x-implementation-status":"planned","responses":{"default":{"$ref":"#/components/responses/SeeRuntimeContract"}}}
+    },
+    "/api/v1/me/consents/{id}/revoke": {
+      "post": {"tags":["Me"],"x-implementation-status":"planned","parameters":[{"name":"id","in":"path","required":true,"schema":{"type":"string","format":"uuid"}}],"responses":{"default":{"$ref":"#/components/responses/SeeRuntimeContract"}}}
+    },
+    "/api/v1/me/privacy-requests": {
+      "post": {"tags":["Me"],"x-implementation-status":"planned","responses":{"default":{"$ref":"#/components/responses/SeeRuntimeContract"}}}
+    },
+    "/api/v1/organizations": {
+      "get": {"tags":["Organizations"],"x-implementation-status":"planned","responses":{"default":{"$ref":"#/components/responses/SeeRuntimeContract"}}},
+      "post": {"tags":["Organizations"],"x-implementation-status":"planned","responses":{"default":{"$ref":"#/components/responses/SeeRuntimeContract"}}}
+    },
+    "/api/v1/organizations/{id}": {
+      "get": {"tags":["Organizations"],"x-implementation-status":"planned","parameters":[{"name":"id","in":"path","required":true,"schema":{"type":"string","format":"uuid"}}],"responses":{"default":{"$ref":"#/components/responses/SeeRuntimeContract"}}},
+      "patch": {"tags":["Organizations"],"x-implementation-status":"planned","parameters":[{"name":"id","in":"path","required":true,"schema":{"type":"string","format":"uuid"}}],"responses":{"default":{"$ref":"#/components/responses/SeeRuntimeContract"}}}
+    },
+    "/api/v1/organizations/{id}/departments": {
+      "get": {"tags":["Organizations"],"x-implementation-status":"planned","parameters":[{"name":"id","in":"path","required":true,"schema":{"type":"string","format":"uuid"}}],"responses":{"default":{"$ref":"#/components/responses/SeeRuntimeContract"}}},
+      "post": {"tags":["Organizations"],"x-implementation-status":"planned","parameters":[{"name":"id","in":"path","required":true,"schema":{"type":"string","format":"uuid"}}],"responses":{"default":{"$ref":"#/components/responses/SeeRuntimeContract"}}}
+    },
+    "/api/v1/organizations/{id}/legal-entities": {
+      "get": {"tags":["Organizations"],"x-implementation-status":"planned","parameters":[{"name":"id","in":"path","required":true,"schema":{"type":"string","format":"uuid"}}],"responses":{"default":{"$ref":"#/components/responses/SeeRuntimeContract"}}},
+      "post": {"tags":["Organizations"],"x-implementation-status":"planned","parameters":[{"name":"id","in":"path","required":true,"schema":{"type":"string","format":"uuid"}}],"responses":{"default":{"$ref":"#/components/responses/SeeRuntimeContract"}}}
+    },
+    "/api/v1/organizations/{id}/brands": {
+      "get": {"tags":["Organizations"],"x-implementation-status":"planned","parameters":[{"name":"id","in":"path","required":true,"schema":{"type":"string","format":"uuid"}}],"responses":{"default":{"$ref":"#/components/responses/SeeRuntimeContract"}}},
+      "post": {"tags":["Organizations"],"x-implementation-status":"planned","parameters":[{"name":"id","in":"path","required":true,"schema":{"type":"string","format":"uuid"}}],"responses":{"default":{"$ref":"#/components/responses/SeeRuntimeContract"}}}
+    },
+    "/api/v1/organizations/{id}/regions": {
+      "get": {"tags":["Organizations"],"x-implementation-status":"planned","parameters":[{"name":"id","in":"path","required":true,"schema":{"type":"string","format":"uuid"}}],"responses":{"default":{"$ref":"#/components/responses/SeeRuntimeContract"}}},
+      "post": {"tags":["Organizations"],"x-implementation-status":"planned","parameters":[{"name":"id","in":"path","required":true,"schema":{"type":"string","format":"uuid"}}],"responses":{"default":{"$ref":"#/components/responses/SeeRuntimeContract"}}}
+    },
+    "/api/v1/organizations/{id}/memberships": {
+      "get": {"tags":["Organizations"],"x-implementation-status":"planned","parameters":[{"name":"id","in":"path","required":true,"schema":{"type":"string","format":"uuid"}}],"responses":{"default":{"$ref":"#/components/responses/SeeRuntimeContract"}}},
+      "post": {"tags":["Organizations"],"x-implementation-status":"planned","parameters":[{"name":"id","in":"path","required":true,"schema":{"type":"string","format":"uuid"}}],"responses":{"default":{"$ref":"#/components/responses/SeeRuntimeContract"}}}
+    },
+    "/api/v1/organizations/{id}/invitations": {
+      "post": {"tags":["Organizations"],"x-implementation-status":"planned","parameters":[{"name":"id","in":"path","required":true,"schema":{"type":"string","format":"uuid"}}],"responses":{"default":{"$ref":"#/components/responses/SeeRuntimeContract"}}}
+    },
+    "/api/v1/organizations/{id}/departments/{departmentId}": {
+      "patch": {"tags":["Organizations"],"x-implementation-status":"planned","parameters":[{"name":"id","in":"path","required":true,"schema":{"type":"string","format":"uuid"}},{"name":"departmentId","in":"path","required":true,"schema":{"type":"string","format":"uuid"}}],"responses":{"default":{"$ref":"#/components/responses/SeeRuntimeContract"}}}
+    },
+    "/api/v1/organizations/{id}/legal-entities/{legalEntityId}": {
+      "patch": {"tags":["Organizations"],"x-implementation-status":"planned","parameters":[{"name":"id","in":"path","required":true,"schema":{"type":"string","format":"uuid"}},{"name":"legalEntityId","in":"path","required":true,"schema":{"type":"string","format":"uuid"}}],"responses":{"default":{"$ref":"#/components/responses/SeeRuntimeContract"}}}
+    },
+    "/api/v1/organizations/{id}/brands/{brandId}": {
+      "patch": {"tags":["Organizations"],"x-implementation-status":"planned","parameters":[{"name":"id","in":"path","required":true,"schema":{"type":"string","format":"uuid"}},{"name":"brandId","in":"path","required":true,"schema":{"type":"string","format":"uuid"}}],"responses":{"default":{"$ref":"#/components/responses/SeeRuntimeContract"}}}
+    },
+    "/api/v1/organizations/{id}/regions/{regionId}": {
+      "patch": {"tags":["Organizations"],"x-implementation-status":"planned","parameters":[{"name":"id","in":"path","required":true,"schema":{"type":"string","format":"uuid"}},{"name":"regionId","in":"path","required":true,"schema":{"type":"string","format":"uuid"}}],"responses":{"default":{"$ref":"#/components/responses/SeeRuntimeContract"}}}
+    },
+    "/api/v1/organizations/{id}/memberships/{membershipId}": {
+      "patch": {"tags":["Organizations"],"x-implementation-status":"planned","parameters":[{"name":"id","in":"path","required":true,"schema":{"type":"string","format":"uuid"}},{"name":"membershipId","in":"path","required":true,"schema":{"type":"string","format":"uuid"}}],"responses":{"default":{"$ref":"#/components/responses/SeeRuntimeContract"}}},
+      "delete": {"tags":["Organizations"],"x-implementation-status":"planned","parameters":[{"name":"id","in":"path","required":true,"schema":{"type":"string","format":"uuid"}},{"name":"membershipId","in":"path","required":true,"schema":{"type":"string","format":"uuid"}}],"responses":{"default":{"$ref":"#/components/responses/SeeRuntimeContract"}}}
+    },
+    "/api/v1/public/vacancies": {
+      "get": {"tags":["Vacancies"],"x-implementation-status":"planned","responses":{"default":{"$ref":"#/components/responses/SeeRuntimeContract"}}}
+    },
+    "/api/v1/public/vacancies/{id}": {
+      "get": {"tags":["Vacancies"],"x-implementation-status":"planned","parameters":[{"name":"id","in":"path","required":true,"schema":{"type":"string","format":"uuid"}}],"responses":{"default":{"$ref":"#/components/responses/SeeRuntimeContract"}}}
+    },
+    "/api/v1/vacancies": {
+      "get": {"tags":["Vacancies"],"x-implementation-status":"planned","responses":{"default":{"$ref":"#/components/responses/SeeRuntimeContract"}}},
+      "post": {"tags":["Vacancies"],"x-implementation-status":"planned","responses":{"default":{"$ref":"#/components/responses/SeeRuntimeContract"}}}
+    },
+    "/api/v1/vacancies/{id}": {
+      "get": {"tags":["Vacancies"],"x-implementation-status":"planned","parameters":[{"name":"id","in":"path","required":true,"schema":{"type":"string","format":"uuid"}}],"responses":{"default":{"$ref":"#/components/responses/SeeRuntimeContract"}}},
+      "patch": {"tags":["Vacancies"],"x-implementation-status":"planned","parameters":[{"name":"id","in":"path","required":true,"schema":{"type":"string","format":"uuid"}}],"responses":{"default":{"$ref":"#/components/responses/SeeRuntimeContract"}}}
+    },
+    "/api/v1/vacancies/{id}/publications": {
+      "get": {"tags":["Vacancies"],"x-implementation-status":"planned","parameters":[{"name":"id","in":"path","required":true,"schema":{"type":"string","format":"uuid"}}],"responses":{"default":{"$ref":"#/components/responses/SeeRuntimeContract"}}},
+      "post": {"tags":["Vacancies"],"x-implementation-status":"planned","parameters":[{"name":"id","in":"path","required":true,"schema":{"type":"string","format":"uuid"}}],"responses":{"default":{"$ref":"#/components/responses/SeeRuntimeContract"}}}
+    },
+    "/api/v1/vacancies/{id}/submit": {
+      "post": {"tags":["Vacancies"],"x-implementation-status":"planned","parameters":[{"name":"id","in":"path","required":true,"schema":{"type":"string","format":"uuid"}}],"responses":{"default":{"$ref":"#/components/responses/SeeRuntimeContract"}}}
+    },
+    "/api/v1/vacancies/{id}/approve": {
+      "post": {"tags":["Vacancies"],"x-implementation-status":"planned","parameters":[{"name":"id","in":"path","required":true,"schema":{"type":"string","format":"uuid"}}],"responses":{"default":{"$ref":"#/components/responses/SeeRuntimeContract"}}}
+    },
+    "/api/v1/vacancies/{id}/reject-approval": {
+      "post": {"tags":["Vacancies"],"x-implementation-status":"planned","parameters":[{"name":"id","in":"path","required":true,"schema":{"type":"string","format":"uuid"}}],"responses":{"default":{"$ref":"#/components/responses/SeeRuntimeContract"}}}
+    },
+    "/api/v1/vacancies/{id}/publish": {
+      "post": {"tags":["Vacancies"],"x-implementation-status":"planned","parameters":[{"name":"id","in":"path","required":true,"schema":{"type":"string","format":"uuid"}}],"responses":{"default":{"$ref":"#/components/responses/SeeRuntimeContract"}}}
+    },
+    "/api/v1/vacancies/{id}/pause": {
+      "post": {"tags":["Vacancies"],"x-implementation-status":"planned","parameters":[{"name":"id","in":"path","required":true,"schema":{"type":"string","format":"uuid"}}],"responses":{"default":{"$ref":"#/components/responses/SeeRuntimeContract"}}}
+    },
+    "/api/v1/vacancies/{id}/reopen": {
+      "post": {"tags":["Vacancies"],"x-implementation-status":"planned","parameters":[{"name":"id","in":"path","required":true,"schema":{"type":"string","format":"uuid"}}],"responses":{"default":{"$ref":"#/components/responses/SeeRuntimeContract"}}}
+    },
+    "/api/v1/vacancies/{id}/close": {
+      "post": {"tags":["Vacancies"],"x-implementation-status":"planned","parameters":[{"name":"id","in":"path","required":true,"schema":{"type":"string","format":"uuid"}}],"responses":{"default":{"$ref":"#/components/responses/SeeRuntimeContract"}}}
+    },
+    "/api/v1/vacancies/{id}/archive": {
+      "post": {"tags":["Vacancies"],"x-implementation-status":"planned","parameters":[{"name":"id","in":"path","required":true,"schema":{"type":"string","format":"uuid"}}],"responses":{"default":{"$ref":"#/components/responses/SeeRuntimeContract"}}}
+    },
+    "/api/v1/vacancies/{id}/publications/{publicationId}": {
+      "patch": {"tags":["Vacancies"],"x-implementation-status":"planned","parameters":[{"name":"id","in":"path","required":true,"schema":{"type":"string","format":"uuid"}},{"name":"publicationId","in":"path","required":true,"schema":{"type":"string","format":"uuid"}}],"responses":{"default":{"$ref":"#/components/responses/SeeRuntimeContract"}}}
+    },
+    "/api/v1/candidates": {
+      "get": {"tags":["Candidates"],"x-implementation-status":"planned","responses":{"default":{"$ref":"#/components/responses/SeeRuntimeContract"}}},
+      "post": {"tags":["Candidates"],"x-implementation-status":"planned","responses":{"default":{"$ref":"#/components/responses/SeeRuntimeContract"}}}
+    },
+    "/api/v1/candidates/{id}": {
+      "get": {"tags":["Candidates"],"x-implementation-status":"planned","parameters":[{"name":"id","in":"path","required":true,"schema":{"type":"string","format":"uuid"}}],"responses":{"default":{"$ref":"#/components/responses/SeeRuntimeContract"}}},
+      "patch": {"tags":["Candidates"],"x-implementation-status":"planned","parameters":[{"name":"id","in":"path","required":true,"schema":{"type":"string","format":"uuid"}}],"responses":{"default":{"$ref":"#/components/responses/SeeRuntimeContract"}}}
+    },
+    "/api/v1/candidates/{id}/timeline": {
+      "get": {"tags":["Candidates"],"x-implementation-status":"planned","parameters":[{"name":"id","in":"path","required":true,"schema":{"type":"string","format":"uuid"}}],"responses":{"default":{"$ref":"#/components/responses/SeeRuntimeContract"}}}
+    },
+    "/api/v1/candidates/duplicates": {
+      "get": {"tags":["Candidates"],"x-implementation-status":"planned","responses":{"default":{"$ref":"#/components/responses/SeeRuntimeContract"}}}
+    },
+    "/api/v1/candidate-segments": {
+      "get": {"tags":["Candidates"],"x-implementation-status":"planned","responses":{"default":{"$ref":"#/components/responses/SeeRuntimeContract"}}},
+      "post": {"tags":["Candidates"],"x-implementation-status":"planned","responses":{"default":{"$ref":"#/components/responses/SeeRuntimeContract"}}}
+    },
+    "/api/v1/candidate-segments/{id}/candidates": {
+      "get": {"tags":["Candidates"],"x-implementation-status":"planned","parameters":[{"name":"id","in":"path","required":true,"schema":{"type":"string","format":"uuid"}}],"responses":{"default":{"$ref":"#/components/responses/SeeRuntimeContract"}}}
+    },
+    "/api/v1/candidates/{id}/tags": {
+      "post": {"tags":["Candidates"],"x-implementation-status":"planned","parameters":[{"name":"id","in":"path","required":true,"schema":{"type":"string","format":"uuid"}}],"responses":{"default":{"$ref":"#/components/responses/SeeRuntimeContract"}}}
+    },
+    "/api/v1/candidates/{id}/reserve": {
+      "post": {"tags":["Candidates"],"x-implementation-status":"planned","parameters":[{"name":"id","in":"path","required":true,"schema":{"type":"string","format":"uuid"}}],"responses":{"default":{"$ref":"#/components/responses/SeeRuntimeContract"}}},
+      "delete": {"tags":["Candidates"],"x-implementation-status":"planned","parameters":[{"name":"id","in":"path","required":true,"schema":{"type":"string","format":"uuid"}}],"responses":{"default":{"$ref":"#/components/responses/SeeRuntimeContract"}}}
+    },
+    "/api/v1/candidates/merge": {
+      "post": {"tags":["Candidates"],"x-implementation-status":"planned","responses":{"default":{"$ref":"#/components/responses/SeeRuntimeContract"}}}
+    },
+    "/api/v1/candidate-segments/{id}": {
+      "patch": {"tags":["Candidates"],"x-implementation-status":"planned","parameters":[{"name":"id","in":"path","required":true,"schema":{"type":"string","format":"uuid"}}],"responses":{"default":{"$ref":"#/components/responses/SeeRuntimeContract"}}},
+      "delete": {"tags":["Candidates"],"x-implementation-status":"planned","parameters":[{"name":"id","in":"path","required":true,"schema":{"type":"string","format":"uuid"}}],"responses":{"default":{"$ref":"#/components/responses/SeeRuntimeContract"}}}
+    },
+    "/api/v1/candidates/{id}/tags/{tagId}": {
+      "delete": {"tags":["Candidates"],"x-implementation-status":"planned","parameters":[{"name":"id","in":"path","required":true,"schema":{"type":"string","format":"uuid"}},{"name":"tagId","in":"path","required":true,"schema":{"type":"string","format":"uuid"}}],"responses":{"default":{"$ref":"#/components/responses/SeeRuntimeContract"}}}
+    },
+    "/api/v1/me/applications": {
+      "get": {"tags":["Applications"],"x-implementation-status":"planned","responses":{"default":{"$ref":"#/components/responses/SeeRuntimeContract"}}}
+    },
+    "/api/v1/applications": {
+      "get": {"tags":["Applications"],"x-implementation-status":"planned","responses":{"default":{"$ref":"#/components/responses/SeeRuntimeContract"}}},
+      "post": {"tags":["Applications"],"x-implementation-status":"planned","parameters":[{"$ref":"#/components/parameters/IdempotencyKey"}],"responses":{"default":{"$ref":"#/components/responses/SeeRuntimeContract"}}}
+    },
+    "/api/v1/applications/{id}": {
+      "get": {"tags":["Applications"],"x-implementation-status":"planned","parameters":[{"name":"id","in":"path","required":true,"schema":{"type":"string","format":"uuid"}}],"responses":{"default":{"$ref":"#/components/responses/SeeRuntimeContract"}}}
+    },
+    "/api/v1/applications/{id}/timeline": {
+      "get": {"tags":["Applications"],"x-implementation-status":"planned","parameters":[{"name":"id","in":"path","required":true,"schema":{"type":"string","format":"uuid"}}],"responses":{"default":{"$ref":"#/components/responses/SeeRuntimeContract"}}}
+    },
+    "/api/v1/applications/{id}/transition": {
+      "post": {"tags":["Applications"],"x-implementation-status":"planned","parameters":[{"name":"id","in":"path","required":true,"schema":{"type":"string","format":"uuid"}}],"responses":{"default":{"$ref":"#/components/responses/SeeRuntimeContract"}}}
+    },
+    "/api/v1/applications/{id}/withdraw": {
+      "post": {"tags":["Applications"],"x-implementation-status":"planned","parameters":[{"name":"id","in":"path","required":true,"schema":{"type":"string","format":"uuid"}}],"responses":{"default":{"$ref":"#/components/responses/SeeRuntimeContract"}}}
+    },
+    "/api/v1/applications/{id}/transfer": {
+      "post": {"tags":["Applications"],"x-implementation-status":"planned","parameters":[{"name":"id","in":"path","required":true,"schema":{"type":"string","format":"uuid"}}],"responses":{"default":{"$ref":"#/components/responses/SeeRuntimeContract"}}}
+    },
+    "/api/v1/applications/{id}/decision": {
+      "post": {"tags":["Applications"],"x-implementation-status":"planned","parameters":[{"name":"id","in":"path","required":true,"schema":{"type":"string","format":"uuid"}}],"responses":{"default":{"$ref":"#/components/responses/SeeRuntimeContract"}}}
+    },
+    "/api/v1/applications/bulk-transition": {
+      "post": {"tags":["Applications"],"x-implementation-status":"planned","parameters":[{"$ref":"#/components/parameters/IdempotencyKey"}],"responses":{"default":{"$ref":"#/components/responses/SeeRuntimeContract"}}}
+    },
+    "/api/v1/templates/{kind}": {
+      "get": {"tags":["Templates"],"x-implementation-status":"planned","parameters":[{"name":"kind","in":"path","required":true,"schema":{"type":"string","enum":["vacancy","pipeline","interview","assessment","message","offer","onboarding"]}}],"responses":{"default":{"$ref":"#/components/responses/SeeRuntimeContract"}}},
+      "post": {"tags":["Templates"],"x-implementation-status":"planned","parameters":[{"name":"kind","in":"path","required":true,"schema":{"type":"string","enum":["vacancy","pipeline","interview","assessment","message","offer","onboarding"]}}],"responses":{"default":{"$ref":"#/components/responses/SeeRuntimeContract"}}}
+    },
+    "/api/v1/templates/{kind}/{id}": {
+      "get": {"tags":["Templates"],"x-implementation-status":"planned","parameters":[{"name":"kind","in":"path","required":true,"schema":{"type":"string","enum":["vacancy","pipeline","interview","assessment","message","offer","onboarding"]}},{"name":"id","in":"path","required":true,"schema":{"type":"string","format":"uuid"}}],"responses":{"default":{"$ref":"#/components/responses/SeeRuntimeContract"}}},
+      "patch": {"tags":["Templates"],"x-implementation-status":"planned","parameters":[{"name":"kind","in":"path","required":true,"schema":{"type":"string","enum":["vacancy","pipeline","interview","assessment","message","offer","onboarding"]}},{"name":"id","in":"path","required":true,"schema":{"type":"string","format":"uuid"}}],"responses":{"default":{"$ref":"#/components/responses/SeeRuntimeContract"}}},
+      "delete": {"tags":["Templates"],"x-implementation-status":"planned","parameters":[{"name":"kind","in":"path","required":true,"schema":{"type":"string","enum":["vacancy","pipeline","interview","assessment","message","offer","onboarding"]}},{"name":"id","in":"path","required":true,"schema":{"type":"string","format":"uuid"}}],"responses":{"default":{"$ref":"#/components/responses/SeeRuntimeContract"}}}
+    },
+    "/api/v1/vacancies/{id}/pipeline": {
+      "get": {"tags":["Templates"],"x-implementation-status":"planned","parameters":[{"name":"id","in":"path","required":true,"schema":{"type":"string","format":"uuid"}}],"responses":{"default":{"$ref":"#/components/responses/SeeRuntimeContract"}}},
+      "patch": {"tags":["Templates"],"x-implementation-status":"planned","parameters":[{"name":"id","in":"path","required":true,"schema":{"type":"string","format":"uuid"}}],"responses":{"default":{"$ref":"#/components/responses/SeeRuntimeContract"}}}
+    },
+    "/api/v1/interviews": {
+      "get": {"tags":["Interviews"],"x-implementation-status":"planned","responses":{"default":{"$ref":"#/components/responses/SeeRuntimeContract"}}},
+      "post": {"tags":["Interviews"],"x-implementation-status":"planned","responses":{"default":{"$ref":"#/components/responses/SeeRuntimeContract"}}}
+    },
+    "/api/v1/interviews/{id}": {
+      "get": {"tags":["Interviews"],"x-implementation-status":"planned","parameters":[{"name":"id","in":"path","required":true,"schema":{"type":"string","format":"uuid"}}],"responses":{"default":{"$ref":"#/components/responses/SeeRuntimeContract"}}},
+      "patch": {"tags":["Interviews"],"x-implementation-status":"planned","parameters":[{"name":"id","in":"path","required":true,"schema":{"type":"string","format":"uuid"}}],"responses":{"default":{"$ref":"#/components/responses/SeeRuntimeContract"}}}
+    },
+    "/api/v1/interviews/{id}/slots": {
+      "get": {"tags":["Interviews"],"x-implementation-status":"planned","parameters":[{"name":"id","in":"path","required":true,"schema":{"type":"string","format":"uuid"}}],"responses":{"default":{"$ref":"#/components/responses/SeeRuntimeContract"}}},
+      "post": {"tags":["Interviews"],"x-implementation-status":"planned","parameters":[{"name":"id","in":"path","required":true,"schema":{"type":"string","format":"uuid"}}],"responses":{"default":{"$ref":"#/components/responses/SeeRuntimeContract"}}}
+    },
+    "/api/v1/interviews/{id}/evaluations": {
+      "get": {"tags":["Interviews"],"x-implementation-status":"planned","parameters":[{"name":"id","in":"path","required":true,"schema":{"type":"string","format":"uuid"}}],"responses":{"default":{"$ref":"#/components/responses/SeeRuntimeContract"}}},
+      "post": {"tags":["Interviews"],"x-implementation-status":"planned","parameters":[{"name":"id","in":"path","required":true,"schema":{"type":"string","format":"uuid"}}],"responses":{"default":{"$ref":"#/components/responses/SeeRuntimeContract"}}}
+    },
+    "/api/v1/interviews/{id}/book": {
+      "post": {"tags":["Interviews"],"x-implementation-status":"planned","parameters":[{"name":"id","in":"path","required":true,"schema":{"type":"string","format":"uuid"}},{"$ref":"#/components/parameters/IdempotencyKey"}],"responses":{"default":{"$ref":"#/components/responses/SeeRuntimeContract"}}}
+    },
+    "/api/v1/interviews/{id}/confirm": {
+      "post": {"tags":["Interviews"],"x-implementation-status":"planned","parameters":[{"name":"id","in":"path","required":true,"schema":{"type":"string","format":"uuid"}}],"responses":{"default":{"$ref":"#/components/responses/SeeRuntimeContract"}}}
+    },
+    "/api/v1/interviews/{id}/cancel": {
+      "post": {"tags":["Interviews"],"x-implementation-status":"planned","parameters":[{"name":"id","in":"path","required":true,"schema":{"type":"string","format":"uuid"}}],"responses":{"default":{"$ref":"#/components/responses/SeeRuntimeContract"}}}
+    },
+    "/api/v1/interviews/{id}/complete": {
+      "post": {"tags":["Interviews"],"x-implementation-status":"planned","parameters":[{"name":"id","in":"path","required":true,"schema":{"type":"string","format":"uuid"}}],"responses":{"default":{"$ref":"#/components/responses/SeeRuntimeContract"}}}
+    },
+    "/api/v1/interviews/{id}/reschedule": {
+      "post": {"tags":["Interviews"],"x-implementation-status":"planned","parameters":[{"name":"id","in":"path","required":true,"schema":{"type":"string","format":"uuid"}}],"responses":{"default":{"$ref":"#/components/responses/SeeRuntimeContract"}}}
+    },
+    "/api/v1/interviews/{id}/no-show": {
+      "post": {"tags":["Interviews"],"x-implementation-status":"planned","parameters":[{"name":"id","in":"path","required":true,"schema":{"type":"string","format":"uuid"}}],"responses":{"default":{"$ref":"#/components/responses/SeeRuntimeContract"}}}
+    },
+    "/api/v1/interviews/{id}/evaluations/{evaluationId}/submit": {
+      "post": {"tags":["Interviews"],"x-implementation-status":"planned","parameters":[{"name":"id","in":"path","required":true,"schema":{"type":"string","format":"uuid"}},{"name":"evaluationId","in":"path","required":true,"schema":{"type":"string","format":"uuid"}}],"responses":{"default":{"$ref":"#/components/responses/SeeRuntimeContract"}}}
+    },
+    "/api/v1/interviews/{id}/close-evaluation-round": {
+      "post": {"tags":["Interviews"],"x-implementation-status":"planned","parameters":[{"name":"id","in":"path","required":true,"schema":{"type":"string","format":"uuid"}}],"responses":{"default":{"$ref":"#/components/responses/SeeRuntimeContract"}}}
+    },
+    "/api/v1/interviews/{id}/evaluations/{evaluationId}": {
+      "patch": {"tags":["Interviews"],"x-implementation-status":"planned","parameters":[{"name":"id","in":"path","required":true,"schema":{"type":"string","format":"uuid"}},{"name":"evaluationId","in":"path","required":true,"schema":{"type":"string","format":"uuid"}}],"responses":{"default":{"$ref":"#/components/responses/SeeRuntimeContract"}}}
+    },
+    "/api/v1/assessments": {
+      "get": {"tags":["Assessments"],"x-implementation-status":"planned","responses":{"default":{"$ref":"#/components/responses/SeeRuntimeContract"}}},
+      "post": {"tags":["Assessments"],"x-implementation-status":"planned","responses":{"default":{"$ref":"#/components/responses/SeeRuntimeContract"}}}
+    },
+    "/api/v1/assessments/{id}": {
+      "get": {"tags":["Assessments"],"x-implementation-status":"planned","parameters":[{"name":"id","in":"path","required":true,"schema":{"type":"string","format":"uuid"}}],"responses":{"default":{"$ref":"#/components/responses/SeeRuntimeContract"}}}
+    },
+    "/api/v1/vacancies/{id}/candidate-comparison": {
+      "get": {"tags":["Assessments"],"x-implementation-status":"planned","parameters":[{"name":"id","in":"path","required":true,"schema":{"type":"string","format":"uuid"}}],"responses":{"default":{"$ref":"#/components/responses/SeeRuntimeContract"}}}
+    },
+    "/api/v1/assessments/{id}/submit": {
+      "post": {"tags":["Assessments"],"x-implementation-status":"planned","parameters":[{"name":"id","in":"path","required":true,"schema":{"type":"string","format":"uuid"}}],"responses":{"default":{"$ref":"#/components/responses/SeeRuntimeContract"}}}
+    },
+    "/api/v1/assessments/{id}/review": {
+      "post": {"tags":["Assessments"],"x-implementation-status":"planned","parameters":[{"name":"id","in":"path","required":true,"schema":{"type":"string","format":"uuid"}}],"responses":{"default":{"$ref":"#/components/responses/SeeRuntimeContract"}}}
+    },
+    "/api/v1/assessments/{id}/cancel": {
+      "post": {"tags":["Assessments"],"x-implementation-status":"planned","parameters":[{"name":"id","in":"path","required":true,"schema":{"type":"string","format":"uuid"}}],"responses":{"default":{"$ref":"#/components/responses/SeeRuntimeContract"}}}
+    },
+    "/api/v1/applications/{id}/messages": {
+      "get": {"tags":["Communication"],"x-implementation-status":"planned","parameters":[{"name":"id","in":"path","required":true,"schema":{"type":"string","format":"uuid"}}],"responses":{"default":{"$ref":"#/components/responses/SeeRuntimeContract"}}},
+      "post": {"tags":["Communication"],"x-implementation-status":"planned","parameters":[{"name":"id","in":"path","required":true,"schema":{"type":"string","format":"uuid"}}],"responses":{"default":{"$ref":"#/components/responses/SeeRuntimeContract"}}}
+    },
+    "/api/v1/applications/{id}/comments": {
+      "get": {"tags":["Communication"],"x-implementation-status":"planned","parameters":[{"name":"id","in":"path","required":true,"schema":{"type":"string","format":"uuid"}}],"responses":{"default":{"$ref":"#/components/responses/SeeRuntimeContract"}}},
+      "post": {"tags":["Communication"],"x-implementation-status":"planned","parameters":[{"name":"id","in":"path","required":true,"schema":{"type":"string","format":"uuid"}}],"responses":{"default":{"$ref":"#/components/responses/SeeRuntimeContract"}}}
+    },
+    "/api/v1/messages/{id}/delivery": {
+      "get": {"tags":["Communication"],"x-implementation-status":"planned","parameters":[{"name":"id","in":"path","required":true,"schema":{"type":"string","format":"uuid"}}],"responses":{"default":{"$ref":"#/components/responses/SeeRuntimeContract"}}}
+    },
+    "/api/v1/messages/{id}/reply": {
+      "post": {"tags":["Communication"],"x-implementation-status":"planned","parameters":[{"name":"id","in":"path","required":true,"schema":{"type":"string","format":"uuid"}}],"responses":{"default":{"$ref":"#/components/responses/SeeRuntimeContract"}}}
+    },
+    "/api/v1/messages/{id}/follow-up": {
+      "post": {"tags":["Communication"],"x-implementation-status":"planned","parameters":[{"name":"id","in":"path","required":true,"schema":{"type":"string","format":"uuid"}}],"responses":{"default":{"$ref":"#/components/responses/SeeRuntimeContract"}}}
+    },
+    "/api/v1/offers": {
+      "get": {"tags":["Offers"],"x-implementation-status":"planned","responses":{"default":{"$ref":"#/components/responses/SeeRuntimeContract"}}},
+      "post": {"tags":["Offers"],"x-implementation-status":"planned","parameters":[{"$ref":"#/components/parameters/IdempotencyKey"}],"responses":{"default":{"$ref":"#/components/responses/SeeRuntimeContract"}}}
+    },
+    "/api/v1/offers/{id}": {
+      "get": {"tags":["Offers"],"x-implementation-status":"planned","parameters":[{"name":"id","in":"path","required":true,"schema":{"type":"string","format":"uuid"}}],"responses":{"default":{"$ref":"#/components/responses/SeeRuntimeContract"}}},
+      "patch": {"tags":["Offers"],"x-implementation-status":"planned","parameters":[{"name":"id","in":"path","required":true,"schema":{"type":"string","format":"uuid"}}],"responses":{"default":{"$ref":"#/components/responses/SeeRuntimeContract"}}}
+    },
+    "/api/v1/offers/{id}/versions": {
+      "get": {"tags":["Offers"],"x-implementation-status":"planned","parameters":[{"name":"id","in":"path","required":true,"schema":{"type":"string","format":"uuid"}}],"responses":{"default":{"$ref":"#/components/responses/SeeRuntimeContract"}}}
+    },
+    "/api/v1/offers/{id}/submit": {
+      "post": {"tags":["Offers"],"x-implementation-status":"planned","parameters":[{"name":"id","in":"path","required":true,"schema":{"type":"string","format":"uuid"}}],"responses":{"default":{"$ref":"#/components/responses/SeeRuntimeContract"}}}
+    },
+    "/api/v1/offers/{id}/approve": {
+      "post": {"tags":["Offers"],"x-implementation-status":"planned","parameters":[{"name":"id","in":"path","required":true,"schema":{"type":"string","format":"uuid"}}],"responses":{"default":{"$ref":"#/components/responses/SeeRuntimeContract"}}}
+    },
+    "/api/v1/offers/{id}/reject-approval": {
+      "post": {"tags":["Offers"],"x-implementation-status":"planned","parameters":[{"name":"id","in":"path","required":true,"schema":{"type":"string","format":"uuid"}}],"responses":{"default":{"$ref":"#/components/responses/SeeRuntimeContract"}}}
+    },
+    "/api/v1/offers/{id}/send": {
+      "post": {"tags":["Offers"],"x-implementation-status":"planned","parameters":[{"name":"id","in":"path","required":true,"schema":{"type":"string","format":"uuid"}}],"responses":{"default":{"$ref":"#/components/responses/SeeRuntimeContract"}}}
+    },
+    "/api/v1/offers/{id}/revise": {
+      "post": {"tags":["Offers"],"x-implementation-status":"planned","parameters":[{"name":"id","in":"path","required":true,"schema":{"type":"string","format":"uuid"}}],"responses":{"default":{"$ref":"#/components/responses/SeeRuntimeContract"}}}
+    },
+    "/api/v1/offers/{id}/respond": {
+      "post": {"tags":["Offers"],"x-implementation-status":"planned","parameters":[{"name":"id","in":"path","required":true,"schema":{"type":"string","format":"uuid"}},{"$ref":"#/components/parameters/IdempotencyKey"}],"responses":{"default":{"$ref":"#/components/responses/SeeRuntimeContract"}}}
+    },
+    "/api/v1/offers/{id}/withdraw": {
+      "post": {"tags":["Offers"],"x-implementation-status":"planned","parameters":[{"name":"id","in":"path","required":true,"schema":{"type":"string","format":"uuid"}}],"responses":{"default":{"$ref":"#/components/responses/SeeRuntimeContract"}}}
+    },
+    "/api/v1/documents/{id}": {
+      "get": {"tags":["Documents"],"x-implementation-status":"planned","parameters":[{"name":"id","in":"path","required":true,"schema":{"type":"string","format":"uuid"}}],"responses":{"default":{"$ref":"#/components/responses/SeeRuntimeContract"}}},
+      "delete": {"tags":["Documents"],"x-implementation-status":"planned","parameters":[{"name":"id","in":"path","required":true,"schema":{"type":"string","format":"uuid"}}],"responses":{"default":{"$ref":"#/components/responses/SeeRuntimeContract"}}}
+    },
+    "/api/v1/documents/{id}/download": {
+      "get": {"tags":["Documents"],"x-implementation-status":"planned","parameters":[{"name":"id","in":"path","required":true,"schema":{"type":"string","format":"uuid"}}],"responses":{"default":{"$ref":"#/components/responses/SeeRuntimeContract"}}}
+    },
+    "/api/v1/documents": {
+      "post": {"tags":["Documents"],"x-implementation-status":"planned","responses":{"default":{"$ref":"#/components/responses/SeeRuntimeContract"}}}
+    },
+    "/api/v1/onboardings": {
+      "get": {"tags":["Onboarding"],"x-implementation-status":"planned","responses":{"default":{"$ref":"#/components/responses/SeeRuntimeContract"}}}
+    },
+    "/api/v1/onboardings/{id}": {
+      "get": {"tags":["Onboarding"],"x-implementation-status":"planned","parameters":[{"name":"id","in":"path","required":true,"schema":{"type":"string","format":"uuid"}}],"responses":{"default":{"$ref":"#/components/responses/SeeRuntimeContract"}}},
+      "patch": {"tags":["Onboarding"],"x-implementation-status":"planned","parameters":[{"name":"id","in":"path","required":true,"schema":{"type":"string","format":"uuid"}}],"responses":{"default":{"$ref":"#/components/responses/SeeRuntimeContract"}}}
+    },
+    "/api/v1/onboardings/{id}/tasks": {
+      "get": {"tags":["Onboarding"],"x-implementation-status":"planned","parameters":[{"name":"id","in":"path","required":true,"schema":{"type":"string","format":"uuid"}}],"responses":{"default":{"$ref":"#/components/responses/SeeRuntimeContract"}}},
+      "post": {"tags":["Onboarding"],"x-implementation-status":"planned","parameters":[{"name":"id","in":"path","required":true,"schema":{"type":"string","format":"uuid"}}],"responses":{"default":{"$ref":"#/components/responses/SeeRuntimeContract"}}}
+    },
+    "/api/v1/onboardings/{id}/start": {
+      "post": {"tags":["Onboarding"],"x-implementation-status":"planned","parameters":[{"name":"id","in":"path","required":true,"schema":{"type":"string","format":"uuid"}}],"responses":{"default":{"$ref":"#/components/responses/SeeRuntimeContract"}}}
+    },
+    "/api/v1/onboardings/{id}/no-show": {
+      "post": {"tags":["Onboarding"],"x-implementation-status":"planned","parameters":[{"name":"id","in":"path","required":true,"schema":{"type":"string","format":"uuid"}}],"responses":{"default":{"$ref":"#/components/responses/SeeRuntimeContract"}}}
+    },
+    "/api/v1/onboardings/{id}/probation-feedback": {
+      "post": {"tags":["Onboarding"],"x-implementation-status":"planned","parameters":[{"name":"id","in":"path","required":true,"schema":{"type":"string","format":"uuid"}}],"responses":{"default":{"$ref":"#/components/responses/SeeRuntimeContract"}}}
+    },
+    "/api/v1/onboardings/{id}/tasks/{taskId}": {
+      "patch": {"tags":["Onboarding"],"x-implementation-status":"planned","parameters":[{"name":"id","in":"path","required":true,"schema":{"type":"string","format":"uuid"}},{"name":"taskId","in":"path","required":true,"schema":{"type":"string","format":"uuid"}}],"responses":{"default":{"$ref":"#/components/responses/SeeRuntimeContract"}}}
+    },
+    "/api/v1/analytics/overview": {
+      "get": {"tags":["Analytics"],"x-implementation-status":"planned","responses":{"default":{"$ref":"#/components/responses/SeeRuntimeContract"}}}
+    },
+    "/api/v1/analytics/funnel": {
+      "get": {"tags":["Analytics"],"x-implementation-status":"planned","responses":{"default":{"$ref":"#/components/responses/SeeRuntimeContract"}}}
+    },
+    "/api/v1/analytics/sources": {
+      "get": {"tags":["Analytics"],"x-implementation-status":"planned","responses":{"default":{"$ref":"#/components/responses/SeeRuntimeContract"}}}
+    },
+    "/api/v1/analytics/recruiters": {
+      "get": {"tags":["Analytics"],"x-implementation-status":"planned","responses":{"default":{"$ref":"#/components/responses/SeeRuntimeContract"}}}
+    },
+    "/api/v1/analytics/offers": {
+      "get": {"tags":["Analytics"],"x-implementation-status":"planned","responses":{"default":{"$ref":"#/components/responses/SeeRuntimeContract"}}}
+    },
+    "/api/v1/analytics/quality": {
+      "get": {"tags":["Analytics"],"x-implementation-status":"planned","responses":{"default":{"$ref":"#/components/responses/SeeRuntimeContract"}}}
+    },
+    "/api/v1/analytics/reserve": {
+      "get": {"tags":["Analytics"],"x-implementation-status":"planned","responses":{"default":{"$ref":"#/components/responses/SeeRuntimeContract"}}}
+    },
+    "/api/v1/analytics/export": {
+      "get": {"tags":["Analytics"],"x-implementation-status":"planned","responses":{"default":{"$ref":"#/components/responses/SeeRuntimeContract"}}}
+    },
+    "/api/v1/notifications": {
+      "get": {"tags":["Notifications"],"x-implementation-status":"planned","responses":{"default":{"$ref":"#/components/responses/SeeRuntimeContract"}}}
+    },
+    "/api/v1/notifications/{id}/read": {
+      "post": {"tags":["Notifications"],"x-implementation-status":"planned","parameters":[{"name":"id","in":"path","required":true,"schema":{"type":"string","format":"uuid"}}],"responses":{"default":{"$ref":"#/components/responses/SeeRuntimeContract"}}}
+    },
+    "/api/v1/notifications/read-all": {
+      "post": {"tags":["Notifications"],"x-implementation-status":"planned","responses":{"default":{"$ref":"#/components/responses/SeeRuntimeContract"}}}
+    },
+    "/api/v1/devices": {
+      "post": {"tags":["Notifications"],"x-implementation-status":"planned","responses":{"default":{"$ref":"#/components/responses/SeeRuntimeContract"}}}
+    },
+    "/api/v1/devices/{id}": {
+      "delete": {"tags":["Notifications"],"x-implementation-status":"planned","parameters":[{"name":"id","in":"path","required":true,"schema":{"type":"string","format":"uuid"}}],"responses":{"default":{"$ref":"#/components/responses/SeeRuntimeContract"}}}
+    },
+    "/api/v1/audit-logs": {
+      "get": {"tags":["Administration"],"x-implementation-status":"planned","responses":{"default":{"$ref":"#/components/responses/SeeRuntimeContract"}}}
+    },
+    "/api/v1/security-events": {
+      "get": {"tags":["Administration"],"x-implementation-status":"planned","responses":{"default":{"$ref":"#/components/responses/SeeRuntimeContract"}}}
+    },
+    "/api/v1/privacy-requests": {
+      "get": {"tags":["Administration"],"x-implementation-status":"planned","responses":{"default":{"$ref":"#/components/responses/SeeRuntimeContract"}}}
+    },
+    "/api/v1/retention-policies": {
+      "get": {"tags":["Administration"],"x-implementation-status":"planned","responses":{"default":{"$ref":"#/components/responses/SeeRuntimeContract"}}},
+      "patch": {"tags":["Administration"],"x-implementation-status":"planned","responses":{"default":{"$ref":"#/components/responses/SeeRuntimeContract"}}}
+    },
+    "/api/v1/integrations": {
+      "get": {"tags":["Administration"],"x-implementation-status":"planned","responses":{"default":{"$ref":"#/components/responses/SeeRuntimeContract"}}},
+      "post": {"tags":["Administration"],"x-implementation-status":"planned","responses":{"default":{"$ref":"#/components/responses/SeeRuntimeContract"}}}
+    },
+    "/api/v1/integrations/{id}/deliveries": {
+      "get": {"tags":["Administration"],"x-implementation-status":"planned","parameters":[{"name":"id","in":"path","required":true,"schema":{"type":"string","format":"uuid"}}],"responses":{"default":{"$ref":"#/components/responses/SeeRuntimeContract"}}}
+    },
+    "/api/v1/privacy-requests/{id}/resolve": {
+      "post": {"tags":["Administration"],"x-implementation-status":"planned","parameters":[{"name":"id","in":"path","required":true,"schema":{"type":"string","format":"uuid"}}],"responses":{"default":{"$ref":"#/components/responses/SeeRuntimeContract"}}}
+    },
+    "/api/v1/integrations/{id}/deliveries/{deliveryId}/retry": {
+      "post": {"tags":["Administration"],"x-implementation-status":"planned","parameters":[{"name":"id","in":"path","required":true,"schema":{"type":"string","format":"uuid"}},{"name":"deliveryId","in":"path","required":true,"schema":{"type":"string","format":"uuid"}}],"responses":{"default":{"$ref":"#/components/responses/SeeRuntimeContract"}}}
+    },
+    "/api/v1/integrations/{id}": {
+      "patch": {"tags":["Administration"],"x-implementation-status":"planned","parameters":[{"name":"id","in":"path","required":true,"schema":{"type":"string","format":"uuid"}}],"responses":{"default":{"$ref":"#/components/responses/SeeRuntimeContract"}}},
+      "delete": {"tags":["Administration"],"x-implementation-status":"planned","parameters":[{"name":"id","in":"path","required":true,"schema":{"type":"string","format":"uuid"}}],"responses":{"default":{"$ref":"#/components/responses/SeeRuntimeContract"}}}
+    },
+    "/health/live": {
+      "get": {"tags":["Operations"],"x-implementation-status":"available","responses":{"default":{"$ref":"#/components/responses/SeeRuntimeContract"}}}
+    },
+    "/health/ready": {
+      "get": {"tags":["Operations"],"x-implementation-status":"planned","responses":{"default":{"$ref":"#/components/responses/SeeRuntimeContract"}}}
+    },
+    "/openapi/v1.json": {
+      "get": {"tags":["Operations"],"x-implementation-status":"available","responses":{"default":{"$ref":"#/components/responses/SeeRuntimeContract"}}}
+    }
+  },
+  "components": {
+    "parameters": {
+      "IdempotencyKey": {
+        "name": "Idempotency-Key",
+        "in": "header",
+        "required": true,
+        "schema": {
+          "type": "string",
+          "format": "uuid"
+        }
+      }
+    },
+    "responses": {
+      "SeeRuntimeContract": {
+        "description": "Operation-specific response schema and status codes are published in the generated runtime contract."
+      }
+    },
+    "examples": {
+      "Page": {
+        "value": {
+          "items": [],
+          "page": 1,
+          "pageSize": 20,
+          "total": 0
+        }
+      },
+      "Conflict": {
+        "value": {
+          "type": "about:blank",
+          "title": "Conflict",
+          "status": 409,
+          "instance": "/api/v1/offers/321f6a69-d88e-401a-bbbb-75011f6767f3",
+          "code": "version_conflict",
+          "traceId": "example-trace"
+        }
+      },
+      "Money": {
+        "value": {
+          "compensationMinor": 35000000,
+          "currency": "KZT"
+        }
+      }
+    }
+  }
+}

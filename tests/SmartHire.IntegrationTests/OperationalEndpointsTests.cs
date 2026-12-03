@@ -2,6 +2,9 @@ using System.Net;
 using System.Text.Json;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Options;
+using SmartHire.Domain.Identity;
 using Xunit;
 
 namespace SmartHire.IntegrationTests;
@@ -42,6 +45,37 @@ public sealed class OperationalEndpointsTests(WebApplicationFactory<Program> fac
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         Assert.Equal("text/html", response.Content.Headers.ContentType?.MediaType);
         Assert.Contains("Swagger UI", await response.Content.ReadAsStringAsync(TestContext.Current.CancellationToken));
+    }
+
+    [Fact]
+    public async Task MissingRouteReturnsStableProblemFieldsWithoutQueryString()
+    {
+        using var client = factory.CreateClient();
+        using var response = await client.GetAsync("/api/v1/missing?private=value", TestContext.Current.CancellationToken);
+        using var body = await response.Content.ReadAsStreamAsync(TestContext.Current.CancellationToken);
+        using var document = await JsonDocument.ParseAsync(body, cancellationToken: TestContext.Current.CancellationToken);
+
+        var problem = document.RootElement;
+        Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
+        Assert.Equal("application/problem+json", response.Content.Headers.ContentType?.MediaType);
+        Assert.Equal("not_found", problem.GetProperty("code").GetString());
+        Assert.Equal("/api/v1/missing", problem.GetProperty("instance").GetString());
+        Assert.False(string.IsNullOrWhiteSpace(problem.GetProperty("traceId").GetString()));
+    }
+
+    [Fact]
+    public void ControllerAndMinimalEndpointsShareTheRoleWireFormat()
+    {
+        var services = factory.Services;
+        var mvc = services.GetRequiredService<IOptions<Microsoft.AspNetCore.Mvc.JsonOptions>>().Value.JsonSerializerOptions;
+        var http = services.GetRequiredService<IOptions<Microsoft.AspNetCore.Http.Json.JsonOptions>>().Value.SerializerOptions;
+
+        foreach (var options in new[] { mvc, http })
+        {
+            Assert.Equal("\"hiringManager\"", JsonSerializer.Serialize(UserRole.HiringManager, options));
+            Assert.Equal(UserRole.HiringManager, JsonSerializer.Deserialize<UserRole>("\"hiringManager\"", options));
+            Assert.Throws<JsonException>(() => JsonSerializer.Deserialize<UserRole>("2", options));
+        }
     }
 
     [Theory]

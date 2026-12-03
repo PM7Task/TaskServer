@@ -6,6 +6,7 @@
     <Project Path="src/SmartHire.Infrastructure/SmartHire.Infrastructure.csproj" />
   </Folder>
   <Folder Name="/tests/">
+    <Project Path="tests/SmartHire.UnitTests/SmartHire.UnitTests.csproj" />
     <Project Path="tests/SmartHire.IntegrationTests/SmartHire.IntegrationTests.csproj" />
     <Project Path="tests/SmartHire.ArchitectureTests/SmartHire.ArchitectureTests.csproj" />
   </Folder>

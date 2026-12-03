@@ -12,4 +12,7 @@
   <ItemGroup>
     <ProjectReference Include="../../src/SmartHire.Api/SmartHire.Api.csproj" />
   </ItemGroup>
+  <ItemGroup>
+    <None Include="../../docs/openapi-planned.json" Link="openapi-planned.json" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
 </Project>
