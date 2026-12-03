@@ -1,0 +1,12 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/SmartHire.Api/SmartHire.Api.csproj" />
+    <Project Path="src/SmartHire.Application/SmartHire.Application.csproj" />
+    <Project Path="src/SmartHire.Domain/SmartHire.Domain.csproj" />
+    <Project Path="src/SmartHire.Infrastructure/SmartHire.Infrastructure.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/SmartHire.IntegrationTests/SmartHire.IntegrationTests.csproj" />
+    <Project Path="tests/SmartHire.ArchitectureTests/SmartHire.ArchitectureTests.csproj" />
+  </Folder>
+</Solution>

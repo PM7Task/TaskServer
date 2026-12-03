@@ -1,0 +1,5 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <ItemGroup>
+    <ProjectReference Include="../SmartHire.Application/SmartHire.Application.csproj" />
+  </ItemGroup>
+</Project>

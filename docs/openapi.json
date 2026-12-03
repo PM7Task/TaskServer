@@ -1,0 +1,34 @@
+{
+  "openapi": "3.1.1",
+  "info": {
+    "title": "SmartHire.Api | v1",
+    "version": "1.0.0"
+  },
+  "paths": {
+    "/health/live": {
+      "get": {
+        "tags": [
+          "SmartHire.Api"
+        ],
+        "summary": "Check that the API process is responding",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "tags": [
+    {
+      "name": "SmartHire.Api"
+    }
+  ]
+}
