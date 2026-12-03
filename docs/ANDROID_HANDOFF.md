@@ -1,0 +1,128 @@
+# SmartHire Android Handoff
+
+## Подключение
+
+| Окружение | Base URL клиента | Порт |
+|---|---|---:|
+| Android Emulator, API на компьютере | `http://10.0.2.2:5080/api/v1` | 5080 |
+| Терминал или браузер на компьютере | `http://127.0.0.1:5080/api/v1` | 5080 |
+| Физический телефон по USB с `adb reverse tcp:5080 tcp:5080` | `http://127.0.0.1:5080/api/v1` | 5080 |
+
+Порт 5080 используется в примерах и в Compose по умолчанию. Меняя порт, обновите Base URL клиента и обе стороны `adb reverse`. Для SDK на компьютере `/health/live` проверяет процесс, а `/health/ready` — связь с PostgreSQL и миграции.
+
+OpenAPI работает по `http://127.0.0.1:5080/openapi/v1.json`, Swagger UI — по `http://127.0.0.1:5080/swagger/index.html`. Оба маршрута доступны в `Development`. В репозитории [схема опубликованных операций](openapi.json) и [инвентарь планируемых маршрутов](openapi-planned.json). Интеграция должна опираться на опубликованные DTO.
+
+HTTP предназначен для локального отладочного подключения. Для Android разрешайте cleartext только в отладочной сборке с локальной конфигурацией. Публичная среда и её HTTPS Base URL пока не предоставлены.
+
+## Аутентификация и аккаунт
+
+Пути в таблице относительны к `/api/v1`. POST-запросы с JSON передаются с `Content-Type: application/json`. Для защищённых операций передавайте `Authorization: Bearer <accessToken>`.
+
+| Метод и путь | Доступ | Запрос | Успешный ответ |
+|---|---|---|---|
+| POST `/auth/register` | Публичный | `{email,password,displayName}` | 201, `AuthResponse`. Создаёт кандидата |
+| POST `/auth/login` | Публичный | `{email,password,membershipId?}` | 200, `AuthResponse` |
+| POST `/auth/refresh` | Публичный с refresh token | `{refreshToken}` | 200, `AuthResponse` с новой парой |
+| POST `/auth/switch-context` | Bearer | `{membershipId}`, UUID или null | 200, `AuthResponse` |
+| POST `/auth/logout` | Bearer | Без тела | 204 |
+| POST `/auth/logout-all` | Bearer | Без тела | 204 |
+| GET `/auth/sessions` | Bearer | `page`, `pageSize` | 200, пагинированные сессии |
+| DELETE `/auth/sessions/{id}` | Bearer | UUID своей сессии | 204 |
+| POST `/organizations/{id}/invitations` | Admin активной организации | `{email,role}` | 201, `{id,role,expiresAt}` |
+| POST `/auth/accept-invitation` | Публичный с одноразовым токеном | `{token,password,displayName}` | 200, `AuthResponse` с контекстом приглашения |
+| POST `/auth/forgot-password` | Публичный | `{email}` | 204 при настроенной доставке для известного и неизвестного адреса |
+| POST `/auth/reset-password` | Публичный с одноразовым токеном | `{token,newPassword}` | 204, прежние сессии отозваны |
+| GET `/me` | Bearer | Без тела | 200, `MyAccount` |
+| GET `/me/memberships` | Bearer | `page`, `pageSize` | 200, членства текущего пользователя |
+| GET `/organizations`, GET `/organizations/{id}` | Активный служебный контекст | Для списка `page`, `pageSize` | 200, активная организация |
+| GET `/security-events` | Admin активной организации | `page`, `pageSize` | 200, события безопасности своей организации |
+
+В `AuthResponse` поля `accessToken` и `refreshToken` — строки, `expiresIn` — число секунд, `user` содержит UUID `id` и строку `displayName`, `context` имеет вид ниже. Элемент списка сессий содержит `id`, nullable `membershipId`, `createdAt`, `expiresAt` и `current`. Элемент списка членств содержит `id`, `organizationId`, `organizationName` и `role`. Списки обёрнуты в `{items,page,pageSize,total}`. Нумерация начинается с 1, стандартный размер 20, максимум 100.
+
+Пример ответа `GET /me` для кандидата.
+
+```json
+{
+  "user": {
+    "id": "05dc722a-5d5c-4f7c-a68b-24858775c8cc",
+    "displayName": "Demo Candidate"
+  },
+  "context": {
+    "organizationId": null,
+    "membershipId": null,
+    "role": "candidate",
+    "permissions": []
+  },
+  "allowedActions": ["session.list", "session.revoke", "session.logout", "session.logoutAll"]
+}
+```
+
+Для сотрудников `role` принимает значение `hr`, `hiringManager`, `interviewer` или `admin`. Контекст содержит UUID организации и членства. Права и действия вычисляет сервер. Для сотрудника это включает просмотр активной организации, для администратора — приглашения и просмотр событий. Проверяйте `allowedActions` при показе действий. Сервер заново проверяет полномочие при запросе.
+
+## JWT, обновление и организации
+
+- Access token — подписанный JWT HS256 с `sub`, `sid`, `jti`, `iss`, `aud`, `iat`, `nbf`, `exp`, `role`, `permissions` и, для сотрудника, `organizationId` и `membershipId`. Сервер проверяет подпись, срок, издателя, аудиторию и активную сессию. Номинальный срок access token — 15 минут.
+- Refresh token — непрозрачная строка Base64URL. Сессия действует до 30 дней с момента выдачи. Каждый refresh возвращает новую пару. Сериализуйте refresh и смену контекста для одной сессии. После успеха атомарно замените оба токена. При повторном использовании ротированного refresh сервер отзывает семейство. При `refresh_reuse` или окончательном 401 обновления очистите локальную сессию и направьте пользователя на вход.
+- Один активный контекст действует на одну сессию. Для сотрудника с несколькими членствами передайте `membershipId` при входе или переключитесь на UUID из своего `GET /me/memberships`. `null` при переключении выбирает личный контекст пользователя с кандидатским аккаунтом. После удачного переключения замените пару токенов и перечитайте `/me` с новым access token. Заголовки клиента не задают организацию.
+- Чужая организация возвращает 404, отсутствие права в известном контексте — 403. Ошибки имеют формат `application/problem+json` с `status`, `code`, `traceId` и полями Problem Details. При ошибке валидации может быть `errors`. При 429 учитывайте `Retry-After`. Текст `detail` предназначен для диагностики и интерфейса. Для логики используйте `code` и HTTP-статус.
+
+## Приглашения и демонстрационные пользователи
+
+Администратор может пригласить `hr`, `hiringManager` или `interviewer` в активную организацию. Срок приглашения — 48 часов, восстановительного токена — 30 минут. Оба токена одноразовые. При принятии приглашения владельцем существующего аккаунта требуется его текущий пароль. Ответы API содержат результат, ссылка или токен доставляются отдельно.
+
+В `Development` и `Testing` задайте серверу `AuthDelivery__Directory` как абсолютный приватный каталог с доступом только у оператора. Файлы доставки содержат токен, получателя и время истечения. Передавайте содержимое только адресату через утверждённый защищённый канал. Держите каталог вне публичных директорий, Git и APK. В `Production` файловая доставка отключена, внешний транспорт ещё не подключён.
+
+На подготовленной локальной БД оператор задаёт пароль через `DemoSeed__Password` и выполняет `dotnet run --project src/SmartHire.Api -- --seed-demo` в `Development`. Логины пяти ролей — `candidate@example.invalid`, `hr@example.invalid`, `manager@example.invalid`, `interviewer@example.invalid`, `admin@example.invalid`. `second-hr@example.invalid` принадлежит второй организации. Пароль Android-команда получает через утверждённое хранилище секретов или задаёт самостоятельно на своём локальном seed. Пароль и секрет подписи JWT имеют разные назначения.
+
+## Примеры HTTP
+
+```http
+POST /api/v1/auth/login
+Content-Type: application/json
+
+{"email":"hr@example.invalid","password":"<полученный отдельно пароль>"}
+```
+
+```http
+GET /api/v1/me
+Authorization: Bearer <accessToken>
+```
+
+```http
+POST /api/v1/auth/refresh
+Content-Type: application/json
+
+{"refreshToken":"<текущий непрозрачный токен>"}
+```
+
+```http
+POST /api/v1/auth/switch-context
+Authorization: Bearer <accessToken>
+Content-Type: application/json
+
+{"membershipId":"<UUID из GET /me/memberships>"}
+```
+
+## Запуск из терминала
+
+PowerShell 7, из корня проекта. Нужен PostgreSQL и пустая база, предназначенная для SmartHire. Для SDK из `.tools/dotnet` добавьте её в начало `PATH`.
+
+```powershell
+$env:ASPNETCORE_ENVIRONMENT = 'Development'
+$env:ConnectionStrings__Postgres = Read-Host 'Строка Npgsql для локальной базы' -MaskInput
+$env:Auth__SigningKey = [Convert]::ToBase64String([Security.Cryptography.RandomNumberGenerator]::GetBytes(32))
+$env:AuthDelivery__Directory = Join-Path $env:LOCALAPPDATA 'SmartHire/dev-mailbox'
+dotnet restore SmartHire.slnx --locked-mode
+dotnet tool restore
+dotnet ef database update --project src/SmartHire.Infrastructure --startup-project src/SmartHire.Api
+$env:DemoSeed__Password = Read-Host 'Отдельный пароль демонстрационных аккаунтов' -MaskInput
+dotnet run --project src/SmartHire.Api -- --seed-demo
+Remove-Item Env:DemoSeed__Password
+dotnet run --project src/SmartHire.Api --no-launch-profile --urls http://127.0.0.1:5080
+```
+
+В другом терминале выполните `curl.exe -i http://127.0.0.1:5080/health/ready` и `curl.exe -fsS http://127.0.0.1:5080/openapi/v1.json`. Для Docker используйте [инструкции запуска Compose](../README.md#запуск-postgresql-и-зависимостей).
+
+## Результаты и границы проверки
+
+Пройдено 29 локальных тестов. Интеграционные сценарии использовали PostgreSQL 17.12. На запущенном Kestrel подтверждены вход и `/me` для пяти ролей, ответ 404 на запрос чужой организации, scoped-аудит, приглашение, сброс пароля и отказ на повторное использование токенов. Подробности и состояние проверки полного Compose-стека находятся в [журнале разработки](progress.md). Android-сборка и физическое устройство пока не участвовали в проверке. Изменение профиля, предпочтения, согласия и полный набор операций организаций входят в следующие срезы.

@@ -20,8 +20,11 @@ public sealed class StoredRefreshToken
 public sealed class StoredSecurityEvent
 {
     public Guid Id { get; init; }
-    public Guid UserId { get; init; }
-    public Guid SessionId { get; init; }
+    public Guid? UserId { get; init; }
+    public Guid? SessionId { get; init; }
+    public Guid? OrganizationId { get; init; }
     public required string Code { get; init; }
+    public bool Succeeded { get; init; }
+    public string? TraceId { get; init; }
     public DateTimeOffset OccurredAt { get; init; }
 }

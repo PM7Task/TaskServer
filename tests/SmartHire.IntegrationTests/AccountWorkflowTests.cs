@@ -1,0 +1,231 @@
+using System.Net;
+using System.Net.Http.Headers;
+using System.Net.Http.Json;
+using System.Security.Cryptography;
+using System.Text.Json;
+using System.Text.Json.Serialization;
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
+using SmartHire.Application.Common;
+using SmartHire.Application.Identity;
+using SmartHire.Domain.Identity;
+using SmartHire.Infrastructure.Identity;
+using SmartHire.Infrastructure.Persistence;
+using Xunit;
+
+namespace SmartHire.IntegrationTests;
+
+public sealed class AccountWorkflowTests
+{
+    private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web)
+    {
+        Converters = { new JsonStringEnumConverter(JsonNamingPolicy.CamelCase, allowIntegerValues: false) }
+    };
+
+    public static bool DatabaseAvailable => PostgresTestDatabase.IsAvailable;
+
+    [Fact(SkipUnless = nameof(DatabaseAvailable), Skip = "Requires Docker or a disposable PostgreSQL instance.")]
+    public async Task InvitationMeAndAuditRespectRoleAndTenantBoundaries()
+    {
+        var cancellation = TestContext.Current.CancellationToken;
+        await using var postgres = await PostgresTestDatabase.StartAsync(cancellation);
+        using var mailbox = new TestMailbox();
+        await using var application = new WebApplicationFactory<Program>();
+        await using var factory = Configure(application, postgres, mailbox);
+        var demoPassword = Password();
+        await PrepareAsync(factory, demoPassword, cancellation);
+        using var client = factory.CreateClient();
+
+        var roles = new[] { (UserRole.Candidate, "candidate"), (UserRole.Hr, "hr"), (UserRole.HiringManager, "manager"),
+            (UserRole.Interviewer, "interviewer"), (UserRole.Admin, "admin") };
+        var identities = new Dictionary<UserRole, AuthResponse>();
+        foreach (var (role, account) in roles)
+        {
+            var identity = await LoginAsync(client, $"{account}@example.invalid", demoPassword, cancellation);
+            identities[role] = identity;
+            Authorize(client, identity);
+            using var response = await client.GetAsync("/api/v1/me", cancellation);
+            var me = await ReadAsync<MyAccount>(response, cancellation);
+            Assert.Equal(identity.User, me.User);
+            Assert.Equal(identity.Context.OrganizationId, me.Context.OrganizationId);
+            Assert.Equal(identity.Context.MembershipId, me.Context.MembershipId);
+            Assert.Equal(role, me.Context.Role);
+            Assert.Equal(identity.Context.Permissions, me.Context.Permissions);
+            Assert.Contains("session.logout", me.AllowedActions);
+            Assert.True(response.Headers.CacheControl?.NoStore);
+
+            using var organizations = await client.GetAsync("/api/v1/organizations", cancellation);
+            using var audit = await client.GetAsync("/api/v1/security-events", cancellation);
+            Assert.Equal(role == UserRole.Candidate ? HttpStatusCode.Forbidden : HttpStatusCode.OK, organizations.StatusCode);
+            Assert.Equal(role == UserRole.Admin ? HttpStatusCode.OK : HttpStatusCode.Forbidden, audit.StatusCode);
+            if (role != UserRole.Candidate)
+            {
+                var page = await ReadAsync<PagedResult<OrganizationSummary>>(organizations, cancellation);
+                Assert.Equal(me.Context.OrganizationId, Assert.Single(page.Items).Id);
+            }
+        }
+
+        var second = await LoginAsync(client, "second-hr@example.invalid", demoPassword, cancellation);
+        var org = identities[UserRole.Admin].Context.OrganizationId!.Value;
+        var otherOrg = second.Context.OrganizationId!.Value;
+        Assert.NotEqual(org, otherOrg);
+        var invite = new InviteStaffRequest("new-staff@example.invalid", UserRole.Interviewer);
+
+        Authorize(client, identities[UserRole.Hr]);
+        using var forbidden = await client.PostAsJsonAsync($"/api/v1/organizations/{org}/invitations", invite, Json, cancellation);
+        Assert.Equal(HttpStatusCode.Forbidden, forbidden.StatusCode);
+        Authorize(client, second);
+        using var hidden = await client.GetAsync($"/api/v1/organizations/{org}", cancellation);
+        Assert.Equal(HttpStatusCode.NotFound, hidden.StatusCode);
+        Authorize(client, identities[UserRole.Admin]);
+        using var crossInvite = await client.PostAsJsonAsync($"/api/v1/organizations/{otherOrg}/invitations", invite, Json, cancellation);
+        Assert.Equal(HttpStatusCode.NotFound, crossInvite.StatusCode);
+        using var elevate = await client.PostAsJsonAsync($"/api/v1/organizations/{org}/invitations",
+            invite with { Role = UserRole.Admin }, Json, cancellation);
+        Assert.Equal(HttpStatusCode.Forbidden, elevate.StatusCode);
+        Assert.Empty(mailbox.Messages());
+
+        using var created = await client.PostAsJsonAsync($"/api/v1/organizations/{org}/invitations", invite, Json, cancellation);
+        Assert.Equal(HttpStatusCode.Created, created.StatusCode);
+        var receipt = await ReadAsync<InvitationReceipt>(created, cancellation);
+        var delivered = Assert.Single(mailbox.Messages());
+        Assert.Equal(receipt.ExpiresAt, delivered.ExpiresAt);
+        Assert.Equal(invite.Email, delivered.Recipient);
+
+        Authorize(client, null);
+        var request = new AcceptInvitationRequest(delivered.Token, Password(), "New Interviewer");
+        var attempts = await Task.WhenAll(
+            client.PostAsJsonAsync("/api/v1/auth/accept-invitation", request, cancellation),
+            client.PostAsJsonAsync("/api/v1/auth/accept-invitation", request, cancellation));
+        using var accepted = Assert.Single(attempts, row => row.StatusCode == HttpStatusCode.OK);
+        using var rejected = Assert.Single(attempts, row => row.StatusCode == HttpStatusCode.BadRequest);
+        var invited = await ReadAsync<AuthResponse>(accepted, cancellation);
+        Assert.Equal(UserRole.Interviewer, invited.Context.Role);
+        Assert.Equal(org, invited.Context.OrganizationId);
+        Authorize(client, invited);
+        using var list = await client.GetAsync("/api/v1/me/memberships", cancellation);
+        Assert.Equal(org, Assert.Single((await ReadAsync<PagedResult<MembershipSummary>>(list, cancellation)).Items).OrganizationId);
+
+        Authorize(client, identities[UserRole.Admin]);
+        using var result = await client.GetAsync("/api/v1/security-events", cancellation);
+        var events = (await ReadAsync<PagedResult<SecurityEventSummary>>(result, cancellation)).Items;
+        Assert.Contains(events, row => row.Code == "invitation_created" && row.Succeeded && row.TraceId is { Length: 32 });
+        Assert.Contains(events, row => row.Code == "invitation_accepted" && row.UserId == invited.User.Id);
+        Assert.DoesNotContain(events, row => row.UserId == second.User.Id);
+
+        await using var scope = factory.Services.CreateAsyncScope();
+        var database = scope.ServiceProvider.GetRequiredService<SmartHireDbContext>();
+        var grant = await database.AccountGrants.SingleAsync(cancellation);
+        Assert.Equal(64, grant.Hash.Length);
+        Assert.False(string.Equals(delivered.Token, grant.Hash, StringComparison.Ordinal));
+        Assert.NotNull(grant.ConsumedAt);
+    }
+
+    [Fact(SkipUnless = nameof(DatabaseAvailable), Skip = "Requires Docker or a disposable PostgreSQL instance.")]
+    public async Task PasswordResetIsGenericAndOneTimeAndRevokesAllExistingSessions()
+    {
+        var cancellation = TestContext.Current.CancellationToken;
+        await using var postgres = await PostgresTestDatabase.StartAsync(cancellation);
+        using var mailbox = new TestMailbox();
+        await using var application = new WebApplicationFactory<Program>();
+        await using var factory = Configure(application, postgres, mailbox);
+        var demoPassword = Password();
+        await PrepareAsync(factory, demoPassword, cancellation);
+        using var client = factory.CreateClient();
+        const string email = "candidate@example.invalid";
+
+        var old = await LoginAsync(client, email, demoPassword, cancellation);
+        using var unknown = await client.PostAsJsonAsync("/api/v1/auth/forgot-password",
+            new ForgotPasswordRequest("unknown@example.invalid"), cancellation);
+        Assert.Equal(HttpStatusCode.NoContent, unknown.StatusCode);
+        Assert.Empty(mailbox.Messages());
+
+        using var requested = await client.PostAsJsonAsync("/api/v1/auth/forgot-password", new ForgotPasswordRequest(email), cancellation);
+        Assert.Equal(unknown.StatusCode, requested.StatusCode);
+        var message = Assert.Single(mailbox.Messages());
+        Assert.Equal("password_reset", message.Kind);
+        var nextPassword = Password();
+        var request = new ResetPasswordRequest(message.Token, nextPassword);
+        var attempts = await Task.WhenAll(client.PostAsJsonAsync("/api/v1/auth/reset-password", request, cancellation),
+            client.PostAsJsonAsync("/api/v1/auth/reset-password", request, cancellation));
+        using var accepted = Assert.Single(attempts, row => row.StatusCode == HttpStatusCode.NoContent);
+        using var replay = Assert.Single(attempts, row => row.StatusCode == HttpStatusCode.BadRequest);
+
+        Authorize(client, old);
+        using var revoked = await client.GetAsync("/api/v1/me", cancellation);
+        Assert.Equal(HttpStatusCode.Unauthorized, revoked.StatusCode);
+        Authorize(client, null);
+        using var refresh = await client.PostAsJsonAsync("/api/v1/auth/refresh", new RefreshRequest(old.RefreshToken), cancellation);
+        Assert.Equal(HttpStatusCode.Unauthorized, refresh.StatusCode);
+        using var wrong = await client.PostAsJsonAsync("/api/v1/auth/login", new LoginRequest(email, demoPassword), cancellation);
+        Assert.Equal(HttpStatusCode.Unauthorized, wrong.StatusCode);
+        Assert.Equal(old.User.Id, (await LoginAsync(client, email, nextPassword, cancellation)).User.Id);
+
+        await using var scope = factory.Services.CreateAsyncScope();
+        var database = scope.ServiceProvider.GetRequiredService<SmartHireDbContext>();
+        Assert.Single(await database.SecurityEvents.Where(row => row.Code == "password_reset_completed").ToArrayAsync(cancellation));
+        Assert.Single(await database.SecurityEvents.Where(row => row.Code == "password_reset_rejected").ToArrayAsync(cancellation));
+    }
+
+    private static WebApplicationFactory<Program> Configure(WebApplicationFactory<Program> application, PostgresTestDatabase postgres,
+        TestMailbox mailbox)
+    {
+        var values = new Dictionary<string, string?>
+        {
+            ["ConnectionStrings:Postgres"] = postgres.ConnectionString,
+            ["Auth:SigningKey"] = Convert.ToBase64String(RandomNumberGenerator.GetBytes(32)),
+            ["AuthDelivery:Directory"] = mailbox.Path
+        };
+        return application.WithWebHostBuilder(builder => builder.UseEnvironment("Testing")
+            .ConfigureAppConfiguration((_, configuration) => configuration.AddInMemoryCollection(values)));
+    }
+
+    private static async Task PrepareAsync(WebApplicationFactory<Program> factory, string password, CancellationToken cancellationToken)
+    {
+        await using var scope = factory.Services.CreateAsyncScope();
+        await scope.ServiceProvider.GetRequiredService<SmartHireDbContext>().Database.MigrateAsync(cancellationToken);
+        await scope.ServiceProvider.GetRequiredService<DemoDataSeeder>().SeedAsync(password, cancellationToken);
+    }
+
+    private static async Task<AuthResponse> LoginAsync(HttpClient client, string email, string password, CancellationToken cancellationToken)
+    {
+        Authorize(client, null);
+        using var response = await client.PostAsJsonAsync("/api/v1/auth/login", new LoginRequest(email, password), cancellationToken);
+        return await ReadAsync<AuthResponse>(response, cancellationToken);
+    }
+
+    private static async Task<T> ReadAsync<T>(HttpResponseMessage response, CancellationToken cancellationToken)
+    {
+        response.EnsureSuccessStatusCode();
+        return Assert.IsType<T>(await response.Content.ReadFromJsonAsync<T>(Json, cancellationToken));
+    }
+
+    private static void Authorize(HttpClient client, AuthResponse? auth) =>
+        client.DefaultRequestHeaders.Authorization = auth is null ? null : new AuthenticationHeaderValue("Bearer", auth.AccessToken);
+
+    private static string Password() => $"Aa1!{Convert.ToHexString(RandomNumberGenerator.GetBytes(20))}";
+
+    private sealed class TestMailbox : IDisposable
+    {
+        private static readonly EnumerationOptions FilesOnly = new();
+        private readonly DirectoryInfo directory = Directory.CreateTempSubdirectory("smarthire-mailbox-");
+
+        public string Path => directory.FullName;
+
+        public AccountDelivery[] Messages() => directory.EnumerateFiles("*.json", FilesOnly)
+            .Select(file => JsonSerializer.Deserialize<AccountDelivery>(File.ReadAllText(file.FullName), Json)!).ToArray();
+
+        public void Dispose()
+        {
+            foreach (var file in directory.EnumerateFiles())
+            {
+                file.Delete();
+            }
+
+            directory.Delete();
+        }
+    }
+}

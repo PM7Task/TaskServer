@@ -1,8 +1,10 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using Microsoft.AspNetCore.Identity;
 using SmartHire.Api.Errors;
 using SmartHire.Api.Health;
 using SmartHire.Api.Identity;
+using SmartHire.Application.Identity;
 using SmartHire.Infrastructure.Identity;
 using SmartHire.Infrastructure.Persistence;
 
@@ -10,6 +12,9 @@ var seedDemo = args is ["--seed-demo"];
 var builder = WebApplication.CreateBuilder(seedDemo ? [] : args);
 builder.Services.AddSmartHirePostgres(builder.Configuration);
 builder.Services.AddSmartHireIdentity();
+new IdentityBuilder(typeof(SmartHireUser), builder.Services).AddDefaultTokenProviders();
+builder.Services.AddDataProtection();
+builder.Services.AddSingleton<IAccountDelivery, LocalAccountDelivery>();
 builder.AddSmartHireAuth();
 builder.Services.AddHealthChecks().AddCheck<PostgresReadinessCheck>("postgres", tags: [HealthEndpoints.ReadinessTag], timeout: TimeSpan.FromSeconds(5));
 builder.Services.AddProblemDetails(options => options.CustomizeProblemDetails = ApiProblemDetails.Customize);

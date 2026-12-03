@@ -20,7 +20,7 @@
 | 14 | SQL и моделирование | ERD, keys/indexes, SQL queries and explain | TODO | — | — | — |
 | 15 | ORM, migrations | EF Core, versioned migrations, migration smoke test | PASS | `PostgresMigrationTests`, миграции EF Core | Нативный PostgreSQL 17.12 | CI с Testcontainers для BE-004 прошёл |
 | 16 | Транзакции, конкурентность | row version, unique constraints, atomic outbox, race tests | TODO | — | — | — |
-| 17 | Аутентификация | Identity, JWT, refresh rotation/revoke | IN_PROGRESS | `AuthController`, `AuthSessionTests` | JWT, refresh и отзыв проверены на PostgreSQL | Приглашения и восстановление пароля в работе |
+| 17 | Аутентификация | Identity, JWT, refresh rotation/revoke | PASS | `AuthController`, `AuthSessionTests`, `AccountWorkflowTests` | JWT, refresh и отзыв проверены на PostgreSQL | Приглашения и восстановление проверены по HTTP на Kestrel |
 | 18 | Авторизация | RBAC, policies, tenant and object-level denial tests | TODO | — | — | — |
 | 19 | Защита API | rate limit, mass assignment, validation, PII redaction | TODO | — | — | — |
 | 20 | HTTP clients и устойчивость | HttpClientFactory, retries/timeouts/breaker, failure tests | TODO | — | — | — |

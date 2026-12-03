@@ -3,6 +3,7 @@ using Microsoft.Extensions.Options;
 using Microsoft.IdentityModel.JsonWebTokens;
 using Microsoft.IdentityModel.Tokens;
 using SmartHire.Application.Identity;
+using SmartHire.Domain.Identity;
 
 namespace SmartHire.Api.Identity;
 
@@ -66,6 +67,25 @@ internal sealed class JwtAccessTokens(IOptions<AccessTokenOptions> options) : IA
         }
 
         return true;
+    }
+
+    public static SessionActor? GetActor(ClaimsPrincipal? principal)
+    {
+        if (!TryGetSession(principal, out var sessionId, out var userId, out var membershipId)
+            || !Enum.TryParse<UserRole>(principal?.FindFirstValue("role"), ignoreCase: true, out var role) || !Enum.IsDefined(role))
+        {
+            return null;
+        }
+
+        var organization = principal?.FindFirstValue("organizationId");
+        if (organization is null)
+        {
+            return membershipId is null && role == UserRole.Candidate ? new SessionActor(userId, sessionId, null, null, role) : null;
+        }
+
+        return Guid.TryParse(organization, out var organizationId) && membershipId is not null && role != UserRole.Candidate
+            ? new SessionActor(userId, sessionId, organizationId, membershipId, role)
+            : null;
     }
 }
 

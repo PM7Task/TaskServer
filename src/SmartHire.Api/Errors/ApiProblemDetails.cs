@@ -1,9 +1,17 @@
 using System.Diagnostics;
+using Microsoft.AspNetCore.Mvc;
 
 namespace SmartHire.Api.Errors;
 
 internal static class ApiProblemDetails
 {
+    internal static ObjectResult ForCode(ControllerBase controller, int status, string code)
+    {
+        var problem = controller.ProblemDetailsFactory.CreateProblemDetails(controller.HttpContext, status);
+        problem.Extensions["code"] = code;
+        return new ObjectResult(problem) { StatusCode = status, ContentTypes = { "application/problem+json" } };
+    }
+
     public static void Customize(ProblemDetailsContext context)
     {
         var problem = context.ProblemDetails;

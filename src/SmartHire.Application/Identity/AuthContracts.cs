@@ -42,7 +42,7 @@ public interface IAuthSessions
     Task<Result<AuthResponse>> SwitchAsync(Guid sessionId, Guid userId, Guid? currentMembershipId, Guid? membershipId, CancellationToken cancellationToken);
     Task<bool> IsActiveAsync(Guid sessionId, Guid userId, Guid? membershipId, Guid? organizationId, UserRole role,
         CancellationToken cancellationToken);
-    Task<bool> RevokeAsync(Guid sessionId, Guid userId, CancellationToken cancellationToken);
-    Task RevokeAllAsync(Guid userId, CancellationToken cancellationToken);
+    Task<bool> RevokeAsync(Guid sessionId, SessionActor actor, CancellationToken cancellationToken);
+    Task RevokeAllAsync(SessionActor actor, CancellationToken cancellationToken);
     Task<PagedResult<SessionSummary>> ListAsync(Guid sessionId, Guid userId, PageRequest page, CancellationToken cancellationToken);
 }

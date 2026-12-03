@@ -2,6 +2,7 @@ using System.ComponentModel.DataAnnotations;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.RateLimiting;
+using SmartHire.Api.Errors;
 using SmartHire.Application.Common;
 using SmartHire.Application.Identity;
 
@@ -10,7 +11,7 @@ namespace SmartHire.Api.Identity;
 [ApiController]
 [Authorize]
 [Route("api/v1/auth")]
-public sealed class AuthController(IAuthSessions sessions) : ControllerBase
+public sealed class AuthController(IAuthSessions sessions, IAccountWorkflows workflows) : ControllerBase
 {
     [AllowAnonymous]
     [EnableRateLimiting(AuthConfiguration.RateLimitPolicy)]
@@ -43,6 +44,45 @@ public sealed class AuthController(IAuthSessions sessions) : ControllerBase
     public async Task<IActionResult> Refresh(RefreshRequest request, CancellationToken cancellationToken) =>
         TokenResponse(await sessions.RefreshAsync(request, cancellationToken));
 
+    [AllowAnonymous]
+    [EnableRateLimiting(AuthConfiguration.RateLimitPolicy)]
+    [HttpPost("accept-invitation")]
+    [ProducesResponseType<AuthResponse>(StatusCodes.Status200OK)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status503ServiceUnavailable)]
+    public async Task<IActionResult> AcceptInvitation(AcceptInvitationRequest request, CancellationToken cancellationToken) =>
+        TokenResponse(await workflows.AcceptInvitationAsync(request, cancellationToken));
+
+    [AllowAnonymous]
+    [EnableRateLimiting(AuthConfiguration.RateLimitPolicy)]
+    [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
+    [HttpPost("forgot-password")]
+    [ProducesResponseType(StatusCodes.Status204NoContent)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status503ServiceUnavailable)]
+    public async Task<IActionResult> ForgotPassword(ForgotPasswordRequest request, CancellationToken cancellationToken) =>
+        await workflows.StartPasswordResetAsync(request, cancellationToken)
+            ? NoContent() : Problem(statusCode: StatusCodes.Status503ServiceUnavailable);
+
+    [AllowAnonymous]
+    [EnableRateLimiting(AuthConfiguration.RateLimitPolicy)]
+    [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
+    [HttpPost("reset-password")]
+    [ProducesResponseType(StatusCodes.Status204NoContent)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status503ServiceUnavailable)]
+    public async Task<IActionResult> ResetPassword(ResetPasswordRequest request, CancellationToken cancellationToken)
+    {
+        var result = await workflows.ResetPasswordAsync(request, cancellationToken);
+        if (result is Result<bool>.Success)
+        {
+            return NoContent();
+        }
+
+        var code = ((Result<bool>.Failure)result).Code;
+        var status = code == "service_unavailable" ? StatusCodes.Status503ServiceUnavailable : StatusCodes.Status400BadRequest;
+        return ApiProblemDetails.ForCode(this, status, code);
+    }
+
     [HttpPost("switch-context")]
     [ProducesResponseType<AuthResponse>(StatusCodes.Status200OK)]
     [ProducesResponseType<ProblemDetails>(StatusCodes.Status403Forbidden)]
@@ -60,12 +100,13 @@ public sealed class AuthController(IAuthSessions sessions) : ControllerBase
     [ProducesResponseType(StatusCodes.Status204NoContent)]
     public async Task<IActionResult> Logout(CancellationToken cancellationToken)
     {
-        if (!JwtAccessTokens.TryGetSession(User, out var sessionId, out var userId, out _))
+        var actor = JwtAccessTokens.GetActor(User);
+        if (actor is null)
         {
             return Unauthorized();
         }
 
-        await sessions.RevokeAsync(sessionId, userId, cancellationToken);
+        await sessions.RevokeAsync(actor.SessionId, actor, cancellationToken);
         return NoContent();
     }
 
@@ -73,12 +114,13 @@ public sealed class AuthController(IAuthSessions sessions) : ControllerBase
     [ProducesResponseType(StatusCodes.Status204NoContent)]
     public async Task<IActionResult> LogoutAll(CancellationToken cancellationToken)
     {
-        if (!JwtAccessTokens.TryGetSession(User, out _, out var userId, out _))
+        var actor = JwtAccessTokens.GetActor(User);
+        if (actor is null)
         {
             return Unauthorized();
         }
 
-        await sessions.RevokeAllAsync(userId, cancellationToken);
+        await sessions.RevokeAllAsync(actor, cancellationToken);
         return NoContent();
     }
 
@@ -103,12 +145,13 @@ public sealed class AuthController(IAuthSessions sessions) : ControllerBase
     [ProducesResponseType<ProblemDetails>(StatusCodes.Status404NotFound)]
     public async Task<IActionResult> RevokeSession(Guid id, CancellationToken cancellationToken)
     {
-        if (!JwtAccessTokens.TryGetSession(User, out _, out var userId, out _))
+        var actor = JwtAccessTokens.GetActor(User);
+        if (actor is null)
         {
             return Unauthorized();
         }
 
-        return await sessions.RevokeAsync(id, userId, cancellationToken) ? NoContent() : NotFound();
+        return await sessions.RevokeAsync(id, actor, cancellationToken) ? NoContent() : NotFound();
     }
 
     private ObjectResult TokenResponse(Result<AuthResponse> result, int successStatus = StatusCodes.Status200OK)
@@ -123,12 +166,10 @@ public sealed class AuthController(IAuthSessions sessions) : ControllerBase
         var status = code switch
         {
             "service_unavailable" => StatusCodes.Status503ServiceUnavailable,
-            "registration_failed" => StatusCodes.Status400BadRequest,
+            "registration_failed" or "invalid_invitation" => StatusCodes.Status400BadRequest,
             "context_required" or "context_forbidden" => StatusCodes.Status403Forbidden,
             _ => StatusCodes.Status401Unauthorized
         };
-        var problem = ProblemDetailsFactory.CreateProblemDetails(HttpContext, status);
-        problem.Extensions["code"] = code;
-        return new ObjectResult(problem) { StatusCode = status, ContentTypes = { "application/problem+json" } };
+        return ApiProblemDetails.ForCode(this, status, code);
     }
 }

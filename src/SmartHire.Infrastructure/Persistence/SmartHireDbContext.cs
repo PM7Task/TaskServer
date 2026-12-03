@@ -14,6 +14,7 @@ public sealed class SmartHireDbContext(DbContextOptions<SmartHireDbContext> opti
     public DbSet<StoredSession> RefreshSessions => Set<StoredSession>();
     public DbSet<StoredRefreshToken> RefreshTokens => Set<StoredRefreshToken>();
     public DbSet<StoredSecurityEvent> SecurityEvents => Set<StoredSecurityEvent>();
+    public DbSet<AccountGrant> AccountGrants => Set<AccountGrant>();
 
     protected override void OnModelCreating(ModelBuilder builder)
     {
@@ -23,6 +24,16 @@ public sealed class SmartHireDbContext(DbContextOptions<SmartHireDbContext> opti
         builder.ApplyConfiguration(new SessionConfiguration());
         builder.ApplyConfiguration(new RefreshTokenConfiguration());
         builder.ApplyConfiguration(new SecurityEventConfiguration());
+        var grant = builder.Entity<AccountGrant>();
+        grant.ToTable("account_grants", table => table.HasCheckConstraint("ck_account_grants_expiry", "\"ExpiresAt\" > \"CreatedAt\""));
+        grant.HasKey(item => item.Id);
+        grant.HasIndex(item => item.Hash).IsUnique();
+        grant.HasIndex(item => new { item.UserId, item.Kind });
+        grant.Property(item => item.Hash).HasMaxLength(64);
+        grant.Property(item => item.Kind).HasMaxLength(32);
+        grant.Property(item => item.Email).HasMaxLength(254);
+        grant.HasOne<Organization>().WithMany().HasForeignKey(item => item.OrganizationId).OnDelete(DeleteBehavior.Restrict);
+        grant.HasOne<SmartHireUser>().WithMany().HasForeignKey(item => item.UserId).OnDelete(DeleteBehavior.Cascade);
 
         var user = builder.Entity<SmartHireUser>();
         user.Property(account => account.Email).IsRequired();

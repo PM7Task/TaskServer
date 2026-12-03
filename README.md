@@ -46,6 +46,8 @@ dotnet format SmartHire.slnx --no-restore --verify-no-changes
 
 Для входа задайте `Auth__SigningKey` в окружении API или `AUTH_SIGNING_KEY` в `.env` для Compose. Значение состоит из 32–64 случайных байт в Base64. При необходимости задайте `Auth__Issuer` и `Auth__Audience`. Отправьте email и пароль в `POST /api/v1/auth/login` и используйте ответ `accessToken` в заголовке `Authorization: Bearer …`. При нескольких служебных членствах передайте `membershipId`. Контракт поддерживаемых операций опубликован в [OpenAPI](docs/openapi.json).
 
+Инструкции для мобильной команды и настройка локальной доставки приглашений и восстановления находятся в [ANDROID_HANDOFF.md](docs/ANDROID_HANDOFF.md).
+
 Access token действует до 15 минут. Refresh token ротируется, срок сессии ограничен 30 днями. При повторном использовании уже ротированного токена сервер отзывает сессию. Клиент должен сериализовать запросы refresh для каждой сессии и хранить только последнюю пару токенов.
 
 Структура решения описана в [архитектуре](docs/architecture.md). Требования к `/api/v1` зафиксированы в [общем контракте версии 1.0](docs/SHARED_CONTRACT.md).

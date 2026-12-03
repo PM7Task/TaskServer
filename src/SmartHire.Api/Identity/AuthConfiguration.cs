@@ -4,11 +4,10 @@ using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.Extensions.Options;
 using Microsoft.IdentityModel.Tokens;
 using SmartHire.Application.Identity;
-using SmartHire.Domain.Identity;
 
 namespace SmartHire.Api.Identity;
 
-internal static class AuthConfiguration
+internal static partial class AuthConfiguration
 {
     public const string RateLimitPolicy = "auth";
 
@@ -22,7 +21,9 @@ internal static class AuthConfiguration
             .ValidateOnStart();
         services.AddSingleton<IAccessTokenIssuer, JwtAccessTokens>();
         services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme).AddJwtBearer();
-        services.AddAuthorization();
+        services.AddAuthorizationBuilder()
+            .AddPolicy(AccountPermissions.ReadOrganization, policy => policy.RequireClaim("permissions", AccountPermissions.ReadOrganization))
+            .AddPolicy(AccountPermissions.ReadSecurityEvents, policy => policy.RequireClaim("permissions", AccountPermissions.ReadSecurityEvents));
 
         services.AddOptions<JwtBearerOptions>(JwtBearerDefaults.AuthenticationScheme).Configure<IOptions<AccessTokenOptions>>(
             (options, configuration) =>
@@ -48,18 +49,25 @@ internal static class AuthConfiguration
                 };
                 options.Events = new JwtBearerEvents
                 {
+                    OnAuthenticationFailed = context =>
+                    {
+                        LogSecurityEvent(context.HttpContext, "bearer_invalid");
+                        return Task.CompletedTask;
+                    },
+                    OnForbidden = context =>
+                    {
+                        LogSecurityEvent(context.HttpContext, "permission_denied");
+                        return Task.CompletedTask;
+                    },
                     OnTokenValidated = async context =>
                     {
                         var sessions = context.HttpContext.RequestServices.GetRequiredService<IAuthSessions>();
-                        var organization = context.Principal?.FindFirst("organizationId")?.Value;
-                        var organizationId = Guid.TryParse(organization, out var parsed) ? (Guid?)parsed : null;
-                        var role = context.Principal?.FindFirst("role")?.Value;
-                        if (!JwtAccessTokens.TryGetSession(context.Principal, out var sessionId, out var userId, out var membershipId)
-                            || !Enum.TryParse<UserRole>(role, ignoreCase: true, out var userRole)
-                            || (organization is not null && organizationId is null)
-                            || !await sessions.IsActiveAsync(sessionId, userId, membershipId, organizationId, userRole,
+                        var actor = JwtAccessTokens.GetActor(context.Principal);
+                        if (actor is null
+                            || !await sessions.IsActiveAsync(actor.SessionId, actor.UserId, actor.MembershipId, actor.OrganizationId, actor.Role,
                                 context.HttpContext.RequestAborted))
                         {
+                            LogSecurityEvent(context.HttpContext, "bearer_session_inactive");
                             context.Fail("The session is inactive.");
                         }
                     }
@@ -79,6 +87,7 @@ internal static class AuthConfiguration
                 }));
             options.OnRejected = async (context, cancellationToken) =>
             {
+                LogSecurityEvent(context.HttpContext, "auth_rate_limited");
                 if (context.Lease.TryGetMetadata(MetadataName.RetryAfter, out var retryAfter))
                 {
                     context.HttpContext.Response.Headers.RetryAfter =
@@ -89,4 +98,13 @@ internal static class AuthConfiguration
             };
         });
     }
+
+    private static void LogSecurityEvent(HttpContext context, string code)
+    {
+        var logger = context.RequestServices.GetRequiredService<ILoggerFactory>().CreateLogger("SmartHire.Security");
+        LogSecurityEvent(logger, code, context.TraceIdentifier);
+    }
+
+    [LoggerMessage(Level = LogLevel.Information, Message = "Authentication security event {Code} ({TraceId})")]
+    private static partial void LogSecurityEvent(ILogger logger, string code, string traceId);
 }

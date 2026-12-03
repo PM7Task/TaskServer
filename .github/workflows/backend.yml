@@ -30,3 +30,6 @@ jobs:
           STORAGE_SECRET_KEY: ci-validation-only
       - run: dotnet format SmartHire.slnx --no-restore --verify-no-changes
       - run: git diff --exit-code -- docs/openapi.json
+      - name: Start complete Compose stack and check real HTTP
+        if: github.event_name == 'push'
+        run: bash scripts/smoke-compose.sh

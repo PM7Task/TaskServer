@@ -1,5 +1,4 @@
 using System.Security.Cryptography;
-using System.Text;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
 using SmartHire.Application.Common;
@@ -13,6 +12,7 @@ internal sealed class AuthSessions(
     SmartHireDbContext database,
     UserManager<SmartHireUser> users,
     IAccessTokenIssuer accessTokens,
+    AuthPersistence persistence,
     TimeProvider clock) : IAuthSessions
 {
     private static readonly TimeSpan AccessLifetime = TimeSpan.FromMinutes(15);
@@ -45,16 +45,21 @@ internal sealed class AuthSessions(
             var result = await users.CreateAsync(user, request.Password);
             if (!result.Succeeded)
             {
+                await persistence.RecordAsync("registration_failed", false, cancellationToken);
+                await transaction.CommitAsync(cancellationToken);
                 return Failure("registration_failed");
             }
 
-            var response = CreateSession(user, CandidateContext(), now);
+            var response = CreateSession(user, CandidateContext(), now, "candidate_registered");
             await database.SaveChangesAsync(cancellationToken);
             await transaction.CommitAsync(cancellationToken);
             return new Result<AuthResponse>.Success(response);
         }
         catch (DbUpdateException ex) when (ex.InnerException is Npgsql.PostgresException { SqlState: Npgsql.PostgresErrorCodes.UniqueViolation })
         {
+            await transaction.RollbackAsync(cancellationToken);
+            database.ChangeTracker.Clear();
+            await persistence.RecordAsync("registration_failed", false, cancellationToken);
             return Failure("registration_failed");
         }
     }
@@ -66,16 +71,25 @@ internal sealed class AuthSessions(
             return Failure("service_unavailable");
         }
 
-        var user = await users.FindByEmailAsync(request.Email.Trim());
+        var normalizedEmail = users.NormalizeEmail(request.Email.Trim());
+        var userId = await database.Users.Where(user => user.NormalizedEmail == normalizedEmail)
+            .Select(user => (Guid?)user.Id).SingleOrDefaultAsync(cancellationToken);
+        await using var transaction = await database.Database.BeginTransactionAsync(cancellationToken);
+        var user = userId is Guid id ? await persistence.LockUserAsync(id, cancellationToken) : null;
         if (user is null || await users.IsLockedOutAsync(user))
         {
             users.PasswordHasher.VerifyHashedPassword(DummyAccount, DummyHash, request.Password);
+            await persistence.RecordAsync(user is null ? "login_failed" : "login_locked", false, cancellationToken, userId);
+            await transaction.CommitAsync(cancellationToken);
             return Failure("invalid_credentials");
         }
 
         if (!await users.CheckPasswordAsync(user, request.Password))
         {
             await users.AccessFailedAsync(user);
+            await persistence.RecordAsync(await users.IsLockedOutAsync(user) ? "login_locked" : "login_failed", false,
+                cancellationToken, user.Id);
+            await transaction.CommitAsync(cancellationToken);
             return Failure("invalid_credentials");
         }
 
@@ -88,11 +102,14 @@ internal sealed class AuthSessions(
         var context = await ResolveContextAsync(user, request.MembershipId, useDefaultMembership: true, cancellationToken);
         if (context is null)
         {
+            await persistence.RecordAsync("login_context_denied", false, cancellationToken, user.Id);
+            await transaction.CommitAsync(cancellationToken);
             return Failure("context_required");
         }
 
-        var response = CreateSession(user, context, clock.GetUtcNow());
+        var response = CreateSession(user, context, clock.GetUtcNow(), "login_succeeded");
         await database.SaveChangesAsync(cancellationToken);
+        await transaction.CommitAsync(cancellationToken);
         return new Result<AuthResponse>.Success(response);
     }
 
@@ -103,11 +120,12 @@ internal sealed class AuthSessions(
             return Failure("service_unavailable");
         }
 
-        var hash = Hash(request.RefreshToken);
+        var hash = AuthPersistence.Hash(request.RefreshToken);
         var sessionId = await database.RefreshTokens.Where(token => token.Hash == hash)
             .Select(token => (Guid?)token.SessionId).SingleOrDefaultAsync(cancellationToken);
         if (sessionId is null)
         {
+            await persistence.RecordAsync("refresh_denied", false, cancellationToken);
             return Failure("invalid_refresh_token");
         }
 
@@ -116,6 +134,8 @@ internal sealed class AuthSessions(
         var now = clock.GetUtcNow();
         if (session is null || session.RevokedAt is not null || session.ExpiresAt <= now)
         {
+            await persistence.RecordAsync("refresh_denied", false, cancellationToken, session?.UserId, sessionId);
+            await transaction.CommitAsync(cancellationToken);
             return Failure("invalid_refresh_token");
         }
 
@@ -123,14 +143,8 @@ internal sealed class AuthSessions(
         if (token.ConsumedAt is not null)
         {
             session.RevokedAt = now;
-            database.SecurityEvents.Add(new StoredSecurityEvent
-            {
-                Id = Guid.NewGuid(),
-                UserId = session.UserId,
-                SessionId = session.Id,
-                Code = "refresh_reuse",
-                OccurredAt = now
-            });
+            persistence.AddEvent("refresh_reuse", false, session.UserId, session.Id,
+                await OrganizationForAsync(session.MembershipId, cancellationToken));
             await database.SaveChangesAsync(cancellationToken);
             await transaction.CommitAsync(cancellationToken);
             return Failure("refresh_reuse");
@@ -142,6 +156,7 @@ internal sealed class AuthSessions(
         if (context is null || user is null)
         {
             session.RevokedAt = now;
+            persistence.AddEvent("refresh_denied", false, session.UserId, session.Id);
             await database.SaveChangesAsync(cancellationToken);
             await transaction.CommitAsync(cancellationToken);
             return Failure("invalid_refresh_token");
@@ -150,6 +165,7 @@ internal sealed class AuthSessions(
         token.ConsumedAt = now;
         await database.SaveChangesAsync(cancellationToken);
         var response = Rotate(session, user, context, now);
+        persistence.AddEvent("refresh_rotated", true, user.Id, session.Id, context.OrganizationId);
         await database.SaveChangesAsync(cancellationToken);
         await transaction.CommitAsync(cancellationToken);
         return new Result<AuthResponse>.Success(response);
@@ -176,6 +192,9 @@ internal sealed class AuthSessions(
         var context = user is null ? null : await ResolveContextAsync(user, membershipId, useDefaultMembership: false, cancellationToken);
         if (context is null || user is null)
         {
+            await persistence.RecordAsync("context_switch_denied", false, cancellationToken, userId, sessionId,
+                await OrganizationForAsync(currentMembershipId, cancellationToken));
+            await transaction.CommitAsync(cancellationToken);
             return Failure("context_forbidden");
         }
 
@@ -183,6 +202,7 @@ internal sealed class AuthSessions(
             .ExecuteUpdateAsync(update => update.SetProperty(token => token.ConsumedAt, now), cancellationToken);
         session.MembershipId = membershipId;
         var response = Rotate(session, user, context, now);
+        persistence.AddEvent("context_switched", true, userId, sessionId, context.OrganizationId);
         await database.SaveChangesAsync(cancellationToken);
         await transaction.CommitAsync(cancellationToken);
         return new Result<AuthResponse>.Success(response);
@@ -201,20 +221,27 @@ internal sealed class AuthSessions(
             cancellationToken);
     }
 
-    public async Task<bool> RevokeAsync(Guid sessionId, Guid userId, CancellationToken cancellationToken)
+    public async Task<bool> RevokeAsync(Guid sessionId, SessionActor actor, CancellationToken cancellationToken)
     {
+        await using var transaction = await database.Database.BeginTransactionAsync(cancellationToken);
         var now = clock.GetUtcNow();
         var count = await database.RefreshSessions
-            .Where(session => session.Id == sessionId && session.UserId == userId && session.RevokedAt == null)
+            .Where(session => session.Id == sessionId && session.UserId == actor.UserId && session.RevokedAt == null)
             .ExecuteUpdateAsync(update => update.SetProperty(session => session.RevokedAt, now), cancellationToken);
+        await persistence.RecordAsync(sessionId == actor.SessionId ? "logout" : "session_revoked", count != 0,
+            cancellationToken, actor.UserId, sessionId, actor.OrganizationId);
+        await transaction.CommitAsync(cancellationToken);
         return count != 0;
     }
 
-    public async Task RevokeAllAsync(Guid userId, CancellationToken cancellationToken)
+    public async Task RevokeAllAsync(SessionActor actor, CancellationToken cancellationToken)
     {
+        await using var transaction = await database.Database.BeginTransactionAsync(cancellationToken);
         var now = clock.GetUtcNow();
-        await database.RefreshSessions.Where(session => session.UserId == userId && session.RevokedAt == null)
+        await database.RefreshSessions.Where(session => session.UserId == actor.UserId && session.RevokedAt == null)
             .ExecuteUpdateAsync(update => update.SetProperty(session => session.RevokedAt, now), cancellationToken);
+        await persistence.RecordAsync("logout_all", true, cancellationToken, actor.UserId, actor.SessionId, actor.OrganizationId);
+        await transaction.CommitAsync(cancellationToken);
     }
 
     public async Task<PagedResult<SessionSummary>> ListAsync(Guid sessionId, Guid userId, PageRequest page, CancellationToken cancellationToken)
@@ -243,7 +270,7 @@ internal sealed class AuthSessions(
         return rows.SingleOrDefault();
     }
 
-    private AuthResponse CreateSession(SmartHireUser user, AuthContext context, DateTimeOffset now)
+    internal AuthResponse CreateSession(SmartHireUser user, AuthContext context, DateTimeOffset now, string auditCode)
     {
         var session = new StoredSession
         {
@@ -254,14 +281,14 @@ internal sealed class AuthSessions(
             ExpiresAt = now.Add(RefreshLifetime)
         };
         database.RefreshSessions.Add(session);
+        persistence.AddEvent(auditCode, true, user.Id, session.Id, context.OrganizationId);
         return Rotate(session, user, context, now);
     }
 
     private AuthResponse Rotate(StoredSession session, SmartHireUser user, AuthContext context, DateTimeOffset now)
     {
-        var refreshToken = Convert.ToBase64String(RandomNumberGenerator.GetBytes(32)).TrimEnd('=')
-            .Replace('+', '-').Replace('/', '_');
-        database.RefreshTokens.Add(new StoredRefreshToken { Hash = Hash(refreshToken), SessionId = session.Id });
+        var refreshToken = AuthPersistence.NewToken();
+        database.RefreshTokens.Add(new StoredRefreshToken { Hash = AuthPersistence.Hash(refreshToken), SessionId = session.Id });
         var authUser = new AuthUser(user.Id, user.DisplayName);
         return new AuthResponse(accessTokens.Issue(session.Id, authUser, context, now, AccessLifetime), refreshToken,
             (int)AccessLifetime.TotalSeconds, authUser, context);
@@ -289,12 +316,14 @@ internal sealed class AuthSessions(
         }
 
         var selected = memberships[0];
-        return new AuthContext(selected.OrganizationId, selected.Id, selected.Role, []);
+        return new AuthContext(selected.OrganizationId, selected.Id, selected.Role, AccountPermissions.ForRole(selected.Role));
     }
 
     private static AuthContext CandidateContext() => new(null, null, UserRole.Candidate, []);
 
-    private static string Hash(string rawToken) => Convert.ToHexString(SHA256.HashData(Encoding.ASCII.GetBytes(rawToken)));
+    private Task<Guid?> OrganizationForAsync(Guid? membershipId, CancellationToken cancellationToken) =>
+        database.Memberships.Where(row => row.Id == membershipId).Select(row => (Guid?)row.OrganizationId)
+            .SingleOrDefaultAsync(cancellationToken);
 
     private static Result<AuthResponse>.Failure Failure(string code) => new(code);
 }

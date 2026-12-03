@@ -8,7 +8,7 @@ services:
       ConnectionStrings__Postgres: ${SMARTHIRE_POSTGRES_CONNECTION:?Set the API connection string in .env}
       Auth__SigningKey: ${AUTH_SIGNING_KEY:-}
     ports:
-      - "127.0.0.1:5080:8080"
+      - "127.0.0.1:${SMARTHIRE_HTTP_PORT:-5080}:8080"
     depends_on:
       postgres:
         condition: service_healthy
@@ -20,7 +20,7 @@ services:
       POSTGRES_USER: smarthire
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set a local PostgreSQL password in .env}
     ports:
-      - "127.0.0.1:5432:5432"
+      - "127.0.0.1:${SMARTHIRE_POSTGRES_PORT:-5432}:5432"
     volumes:
       - postgres_data:/var/lib/postgresql/data
     healthcheck:

@@ -18,7 +18,11 @@ public static class IdentityConfiguration
         }).AddEntityFrameworkStores<SmartHireDbContext>();
 
         services.AddScoped<DemoDataSeeder>();
-        services.AddScoped<IAuthSessions, AuthSessions>();
+        services.AddScoped<AuthPersistence>();
+        services.AddScoped<AuthSessions>();
+        services.AddScoped<IAuthSessions>(provider => provider.GetRequiredService<AuthSessions>());
+        services.AddScoped<IAccountWorkflows, AccountWorkflows>();
+        services.AddScoped<IAccountQueries, AccountQueries>();
         return services;
     }
 }

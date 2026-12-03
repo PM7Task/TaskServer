@@ -83,7 +83,7 @@ public sealed class AuthSessionTests
         Assert.Equal(2, rows.Length);
         Assert.All(rows, row => Assert.Equal(64, row.Hash.Length));
         Assert.DoesNotContain(rows, row => row.Hash == auth.RefreshToken || row.Hash == renewed.RefreshToken);
-        Assert.Equal("refresh_reuse", (await database.SecurityEvents.SingleAsync(cancellation)).Code);
+        Assert.Single(await database.SecurityEvents.Where(row => row.Code == "refresh_reuse").ToArrayAsync(cancellation));
 
         client.DefaultRequestHeaders.Authorization = null;
         for (var attemptNumber = 0; attemptNumber < 4; attemptNumber++)
