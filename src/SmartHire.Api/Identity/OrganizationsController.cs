@@ -5,14 +5,26 @@ using Microsoft.AspNetCore.RateLimiting;
 using SmartHire.Api.Errors;
 using SmartHire.Application.Common;
 using SmartHire.Application.Identity;
+using SmartHire.Application.Organizations;
 
 namespace SmartHire.Api.Identity;
 
 [ApiController]
 [Route("api/v1")]
 [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
-public sealed class OrganizationsController(IAccountQueries queries, IAccountWorkflows workflows) : ControllerBase
+public sealed class OrganizationsController(IAccountQueries queries, IAccountWorkflows workflows, IOrganizationStructure structure) : ControllerBase
 {
+    [Authorize(Policy = AccountPermissions.ProvisionOrganization)]
+    [HttpPost("organizations")]
+    [ProducesResponseType<OrganizationSummary>(StatusCodes.Status201Created)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status403Forbidden)]
+    public async Task<IActionResult> Provision(CreateOrganizationRequest request, CancellationToken cancellationToken)
+    {
+        var actor = JwtAccessTokens.GetActor(User);
+        return actor is null ? Unauthorized() :
+            StatusCode(StatusCodes.Status201Created, await structure.ProvisionAsync(actor, request, cancellationToken));
+    }
+
     [Authorize(Policy = AccountPermissions.ReadOrganization)]
     [HttpGet("organizations")]
     [ProducesResponseType<PagedResult<OrganizationSummary>>(StatusCodes.Status200OK)]

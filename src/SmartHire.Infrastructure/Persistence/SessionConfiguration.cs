@@ -14,6 +14,7 @@ internal sealed class SessionConfiguration : IEntityTypeConfiguration<StoredSess
         builder.Property(session => session.Id).HasColumnName("id").ValueGeneratedNever();
         builder.Property(session => session.UserId).HasColumnName("user_id");
         builder.Property(session => session.MembershipId).HasColumnName("membership_id");
+        builder.Property(session => session.MembershipVersion).HasColumnName("membership_version");
         builder.Property(session => session.CreatedAt).HasColumnName("created_at");
         builder.Property(session => session.ExpiresAt).HasColumnName("expires_at");
         builder.Property(session => session.RevokedAt).HasColumnName("revoked_at");

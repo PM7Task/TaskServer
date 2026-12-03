@@ -26,6 +26,7 @@ public static class IdentityConfiguration
         services.AddScoped<IAccountWorkflows, AccountWorkflows>();
         services.AddScoped<IAccountQueries, AccountQueries>();
         services.AddScoped<IOrganizationStructure, OrganizationStructure>();
+        services.AddScoped<IMembershipManagement, MembershipManagement>();
         services.AddScoped<IOrganizationCatalogs, OrganizationCatalogs>();
         return services;
     }

@@ -5,6 +5,7 @@ public sealed class StoredSession
     public Guid Id { get; init; }
     public Guid UserId { get; init; }
     public Guid? MembershipId { get; set; }
+    public int? MembershipVersion { get; set; }
     public DateTimeOffset CreatedAt { get; init; }
     public DateTimeOffset ExpiresAt { get; init; }
     public DateTimeOffset? RevokedAt { get; set; }

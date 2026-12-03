@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Threading.RateLimiting;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.Extensions.Options;
 using Microsoft.IdentityModel.Tokens;
 using SmartHire.Application.Identity;
@@ -21,8 +22,13 @@ internal static partial class AuthConfiguration
             .ValidateOnStart();
         services.AddSingleton<IAccessTokenIssuer, JwtAccessTokens>();
         services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme).AddJwtBearer();
+        services.AddSingleton(provider => new OrganizationProvisioning(provider.GetRequiredService<IConfiguration>()
+            .GetSection("OrganizationProvisioning:UserIds").Get<Guid[]>() ?? []));
+        services.AddSingleton<IAuthorizationHandler, ProvisionOrganizationHandler>();
         services.AddAuthorizationBuilder()
             .AddPolicy(AccountPermissions.ReadOrganization, policy => policy.RequireClaim("permissions", AccountPermissions.ReadOrganization))
+            .AddPolicy(AccountPermissions.ProvisionOrganization, policy => policy.RequireAuthenticatedUser()
+                .AddRequirements(new ProvisionOrganizationRequirement()))
             .AddPolicy(AccountPermissions.ReadSecurityEvents, policy => policy.RequireClaim("permissions", AccountPermissions.ReadSecurityEvents));
 
         services.AddOptions<JwtBearerOptions>(JwtBearerDefaults.AuthenticationScheme).Configure<IOptions<AccessTokenOptions>>(
@@ -64,8 +70,7 @@ internal static partial class AuthConfiguration
                         var sessions = context.HttpContext.RequestServices.GetRequiredService<IAuthSessions>();
                         var actor = JwtAccessTokens.GetActor(context.Principal);
                         if (actor is null
-                            || !await sessions.IsActiveAsync(actor.SessionId, actor.UserId, actor.MembershipId, actor.OrganizationId, actor.Role,
-                                context.HttpContext.RequestAborted))
+                            || !await sessions.IsActiveAsync(actor, context.HttpContext.RequestAborted))
                         {
                             LogSecurityEvent(context.HttpContext, "bearer_session_inactive");
                             context.Fail("The session is inactive.");
@@ -107,4 +112,21 @@ internal static partial class AuthConfiguration
 
     [LoggerMessage(Level = LogLevel.Information, Message = "Authentication security event {Code} ({TraceId})")]
     private static partial void LogSecurityEvent(ILogger logger, string code, string traceId);
+
+    private sealed class ProvisionOrganizationRequirement : IAuthorizationRequirement;
+
+    private sealed class ProvisionOrganizationHandler(OrganizationProvisioning provisioners)
+        : AuthorizationHandler<ProvisionOrganizationRequirement>
+    {
+        protected override Task HandleRequirementAsync(AuthorizationHandlerContext context, ProvisionOrganizationRequirement requirement)
+        {
+            if (JwtAccessTokens.GetActor(context.User) is { OrganizationId: not null } actor
+                && provisioners.Allows(actor.UserId, actor.Role))
+            {
+                context.Succeed(requirement);
+            }
+
+            return Task.CompletedTask;
+        }
+    }
 }

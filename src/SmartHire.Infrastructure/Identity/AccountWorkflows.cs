@@ -86,6 +86,11 @@ internal sealed class AccountWorkflows(
             return await RejectInvitationAsync();
         }
 
+        if (await database.LockOrganizationAsync(organizationId, cancellationToken) is null)
+        {
+            return await RejectInvitationAsync();
+        }
+
         var emailKey = users.NormalizeEmail(email);
         var existingId = await database.Users.Where(user => user.NormalizedEmail == emailKey)
             .Select(user => (Guid?)user.Id).SingleOrDefaultAsync(cancellationToken);
@@ -127,9 +132,21 @@ internal sealed class AccountWorkflows(
                 membership = new Membership(Guid.NewGuid(), organizationId, account.Id, role);
                 database.Memberships.Add(membership);
             }
+            else if (!membership.IsActive)
+            {
+                if (membership.RevokedAt is DateTimeOffset revokedAt && grant.CreatedAt <= revokedAt)
+                {
+                    return await RejectInvitationAsync(organizationId, account.Id);
+                }
+
+                membership.Configure(role, membership.DepartmentId);
+            }
 
             grant.ConsumedAt = now;
-            var context = new AuthContext(organizationId, membership.Id, role, AccountPermissions.ForRole(role));
+            var context = new AuthContext(organizationId, membership.Id, role, AccountPermissions.ForRole(role), membership.DepartmentId)
+            {
+                MembershipVersion = membership.Version
+            };
             var response = sessions.CreateSession(account, context, now, "invitation_accepted");
             await database.SaveChangesAsync(cancellationToken);
             await transaction.CommitAsync(cancellationToken);

@@ -40,6 +40,10 @@ HTTP предназначен для локального отладочного
 | POST `/organizations/{id}/departments` | Admin активной организации | `{name,parentId}`, `parentId` nullable | 201, созданное подразделение |
 | PATCH `/organizations/{id}/departments/{departmentId}` | Admin активной организации | `{name,parentId,version}` | 200, актуальное подразделение |
 | GET `/organizations/{id}/memberships` | Admin активной организации | `page`, `pageSize` | 200, список `{id,userId,displayName,role}` |
+| POST `/organizations` | Администратор с полномочием provisioning | `{name}` | 201, организация и отдельное членство создателя |
+| POST `/organizations/{id}/memberships` | Admin активной организации | `{userId,role,departmentId?}` для уже принятого сотрудника | 201, членство |
+| PATCH `/organizations/{id}/memberships/{membershipId}` | Admin активной организации | `{role,departmentId,version}` | 200, актуальное членство |
+| DELETE `/organizations/{id}/memberships/{membershipId}` | Admin активной организации | Без тела | 204, деактивированное членство |
 | GET `/organizations/{id}/legal-entities`, `/organizations/{id}/brands`, `/organizations/{id}/regions` | Активный служебный контекст | `page`, `pageSize` | 200, пагинированный справочник |
 | POST в те же справочники, PATCH элемента по его UUID | Admin активной организации | `{name,code}`, для PATCH также `version` | 201 при создании, 200 при изменении |
 | GET `/security-events` | Admin активной организации | `page`, `pageSize` | 200, события безопасности своей организации |
@@ -64,7 +68,7 @@ HTTP предназначен для локального отладочного
 }
 ```
 
-Для сотрудников `role` принимает значение `hr`, `hiringManager`, `interviewer` или `admin`. Контекст содержит UUID организации и членства. Права и действия вычисляет сервер. Для сотрудника это включает просмотр активной организации, для администратора — приглашения и просмотр событий. Проверяйте `allowedActions` при показе действий. Сервер заново проверяет полномочие при запросе.
+Для сотрудников `role` принимает значение `hr`, `hiringManager`, `interviewer` или `admin`. Контекст содержит UUID организации и членства. `departmentId` в контексте и в списке членств может быть null. Поля `departmentId` и `version` в административном списке нужны для изменения области членства. Права и действия вычисляет сервер. Изменение или отзыв членства прекращает действие access и refresh токенов связанных с ним сессий. Проверяйте `allowedActions` при показе действий. Сервер заново проверяет полномочие при запросе.
 
 ## JWT, обновление и организации
 

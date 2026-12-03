@@ -6,7 +6,7 @@ using SmartHire.Infrastructure.Persistence;
 
 namespace SmartHire.Infrastructure.Identity;
 
-internal sealed class AccountQueries(SmartHireDbContext database) : IAccountQueries
+internal sealed class AccountQueries(SmartHireDbContext database, OrganizationProvisioning provisioners) : IAccountQueries
 {
     public async Task<MyAccount?> GetMeAsync(SessionActor actor, CancellationToken cancellationToken)
     {
@@ -17,24 +17,24 @@ internal sealed class AccountQueries(SmartHireDbContext database) : IAccountQuer
             return null;
         }
 
-        var permissions = AccountPermissions.ForRole(actor.Role);
+        var permissions = provisioners.PermissionsFor(actor.UserId, actor.Role);
         var actions = new List<string> { "session.list", "session.revoke", "session.logout", "session.logoutAll" };
-        if (actor.Role != UserRole.Candidate || await database.Memberships.AnyAsync(row => row.UserId == actor.UserId, cancellationToken))
+        if (actor.Role != UserRole.Candidate || await database.Memberships.AnyAsync(row => row.UserId == actor.UserId && row.IsActive, cancellationToken))
         {
             actions.Add("account.switchContext");
         }
 
         actions.AddRange(permissions);
-        return new MyAccount(user, new AuthContext(actor.OrganizationId, actor.MembershipId, actor.Role, permissions), actions);
+        return new MyAccount(user, new AuthContext(actor.OrganizationId, actor.MembershipId, actor.Role, permissions, actor.DepartmentId), actions);
     }
 
     public Task<PagedResult<MembershipSummary>> ListMembershipsAsync(SessionActor actor, PageRequest page, CancellationToken cancellationToken)
     {
         var memberships = from membership in database.Memberships
-                          where membership.UserId == actor.UserId
+                          where membership.UserId == actor.UserId && membership.IsActive
                           join organization in database.Organizations on membership.OrganizationId equals organization.Id
                           orderby organization.Name, membership.Id
-                          select new MembershipSummary(membership.Id, organization.Id, organization.Name, membership.Role);
+                          select new MembershipSummary(membership.Id, organization.Id, organization.Name, membership.Role, membership.DepartmentId);
         return PageAsync(memberships, page, cancellationToken);
     }
 
@@ -55,7 +55,7 @@ internal sealed class AccountQueries(SmartHireDbContext database) : IAccountQuer
     private IQueryable<SmartHire.Domain.Organizations.Organization> OrganizationsInContext(SessionActor actor) =>
         database.Organizations.Where(row => row.Id == actor.OrganizationId
             && database.Memberships.Any(membership => membership.Id == actor.MembershipId && membership.UserId == actor.UserId
-                && membership.OrganizationId == row.Id && membership.Role == actor.Role));
+                && membership.OrganizationId == row.Id && membership.Role == actor.Role && membership.IsActive));
 
     private static async Task<PagedResult<T>> PageAsync<T>(IQueryable<T> query, PageRequest page, CancellationToken cancellationToken)
     {

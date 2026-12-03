@@ -30,6 +30,10 @@ internal sealed class JwtAccessTokens(IOptions<AccessTokenOptions> options) : IA
             claims["organizationId"] = organizationId.ToString();
             claims["membershipId"] = membershipId.ToString();
         }
+        if (context.DepartmentId is Guid departmentId)
+        {
+            claims["departmentId"] = departmentId.ToString();
+        }
 
         return new JsonWebTokenHandler().CreateToken(new SecurityTokenDescriptor
         {
@@ -77,14 +81,27 @@ internal sealed class JwtAccessTokens(IOptions<AccessTokenOptions> options) : IA
             return null;
         }
 
+        var department = principal?.FindFirstValue("departmentId");
+        Guid? departmentId = null;
+        if (department is not null)
+        {
+            if (!Guid.TryParse(department, out var parsedDepartment) || parsedDepartment == Guid.Empty)
+            {
+                return null;
+            }
+
+            departmentId = parsedDepartment;
+        }
+
         var organization = principal?.FindFirstValue("organizationId");
         if (organization is null)
         {
-            return membershipId is null && role == UserRole.Candidate ? new SessionActor(userId, sessionId, null, null, role) : null;
+            return membershipId is null && departmentId is null && role == UserRole.Candidate
+                ? new SessionActor(userId, sessionId, null, null, role) : null;
         }
 
         return Guid.TryParse(organization, out var organizationId) && membershipId is not null && role != UserRole.Candidate
-            ? new SessionActor(userId, sessionId, organizationId, membershipId, role)
+            ? new SessionActor(userId, sessionId, organizationId, membershipId, role, departmentId)
             : null;
     }
 }

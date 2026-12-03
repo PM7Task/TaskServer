@@ -316,6 +316,140 @@ public sealed class AccountWorkflowTests
         Assert.Equal(HttpStatusCode.Forbidden, deniedMembers.StatusCode);
     }
 
+    [Fact(SkipUnless = nameof(DatabaseAvailable), Skip = "Requires Docker or a disposable PostgreSQL instance.")]
+    public async Task MembershipMutationsRevokeOnlyAffectedSessionsAndConstrainDepartmentReads()
+    {
+        var cancellation = TestContext.Current.CancellationToken;
+        await using var postgres = await PostgresTestDatabase.StartAsync(cancellation);
+        using var mailbox = new TestMailbox();
+        await using var application = new WebApplicationFactory<Program>();
+        await using var factory = Configure(application, postgres, mailbox);
+        var password = Password();
+        await PrepareAsync(factory, password, cancellation);
+        using var client = factory.CreateClient();
+
+        var admin = await LoginAsync(client, "admin@example.invalid", password, cancellation);
+        var hr = await LoginAsync(client, "hr@example.invalid", password, cancellation);
+        var outsider = await LoginAsync(client, "second-hr@example.invalid", password, cancellation);
+        var org = admin.Context.OrganizationId!.Value;
+        var membership = hr.Context.MembershipId!.Value;
+        var basePath = $"/api/v1/organizations/{org}";
+        var outsideMembership = outsider.Context.MembershipId!.Value;
+
+        Authorize(client, admin);
+        using var foreign = await client.DeleteAsync($"{basePath}/memberships/{outsideMembership}", cancellation);
+        Assert.Equal(HttpStatusCode.NotFound, foreign.StatusCode);
+        using var outsideUser = await client.PostAsJsonAsync($"{basePath}/memberships",
+            new CreateMembershipRequest(outsider.User.Id, UserRole.Interviewer), Json, cancellation);
+        Assert.Equal(HttpStatusCode.NotFound, outsideUser.StatusCode);
+        using var elevation = await client.PostAsJsonAsync($"{basePath}/memberships",
+            new CreateMembershipRequest(hr.User.Id, UserRole.Admin), Json, cancellation);
+        Assert.Equal(HttpStatusCode.BadRequest, elevation.StatusCode);
+
+        var ancestor = await CreateDepartment("Ancestor", null);
+        var branch = await CreateDepartment("Scope", ancestor.Id);
+        var leaf = await CreateDepartment("Descendant", branch.Id);
+        await CreateDepartment("Sibling", ancestor.Id);
+
+        using var grant = await client.PostAsJsonAsync($"{basePath}/memberships",
+            new CreateMembershipRequest(hr.User.Id, UserRole.Interviewer), Json, cancellation);
+        Assert.Equal(HttpStatusCode.Created, grant.StatusCode);
+        using var duplicate = await client.PostAsJsonAsync($"{basePath}/memberships",
+            new CreateMembershipRequest(hr.User.Id, UserRole.Interviewer), Json, cancellation);
+        Assert.Equal(HttpStatusCode.Conflict, duplicate.StatusCode);
+
+        using var scopeChange = await client.PatchAsJsonAsync($"{basePath}/memberships/{membership}",
+            new UpdateMembershipRequest(UserRole.Hr, branch.Id, 1), Json, cancellation);
+        var updated = await ReadAsync<OrganizationMembershipSummary>(scopeChange, cancellation);
+        Assert.Equal(branch.Id, updated.DepartmentId);
+        Assert.Equal(2, updated.Version);
+        using var stale = await client.PatchAsJsonAsync($"{basePath}/memberships/{membership}",
+            new UpdateMembershipRequest(UserRole.Hr, null, 1), Json, cancellation);
+        Assert.Equal(HttpStatusCode.Conflict, stale.StatusCode);
+
+        Authorize(client, hr);
+        using var oldAccess = await client.GetAsync("/api/v1/me", cancellation);
+        Assert.Equal(HttpStatusCode.Unauthorized, oldAccess.StatusCode);
+        Authorize(client, null);
+        using var oldRefresh = await client.PostAsJsonAsync("/api/v1/auth/refresh", new RefreshRequest(hr.RefreshToken), cancellation);
+        Assert.Equal(HttpStatusCode.Unauthorized, oldRefresh.StatusCode);
+        var scoped = await LoginAsync(client, "hr@example.invalid", password, cancellation, membership);
+        Assert.Equal(branch.Id, scoped.Context.DepartmentId);
+        Authorize(client, scoped);
+        using var departments = await client.GetAsync($"{basePath}/departments", cancellation);
+        var rows = (await ReadAsync<PagedResult<DepartmentSummary>>(departments, cancellation)).Items;
+        Assert.Equal(2, rows.Count);
+        Assert.Null(Assert.Single(rows, row => row.Id == branch.Id).ParentId);
+        Assert.Equal(branch.Id, Assert.Single(rows, row => row.Id == leaf.Id).ParentId);
+
+        Authorize(client, admin);
+        using var issued = await client.PostAsJsonAsync($"{basePath}/invitations",
+            new InviteStaffRequest("hr@example.invalid", UserRole.Hr), Json, cancellation);
+        Assert.Equal(HttpStatusCode.Created, issued.StatusCode);
+        var previousInvitation = Assert.Single(mailbox.Messages());
+
+        using var revoked = await client.DeleteAsync($"{basePath}/memberships/{membership}", cancellation);
+        Assert.Equal(HttpStatusCode.NoContent, revoked.StatusCode);
+        Authorize(client, scoped);
+        using var removedAccess = await client.GetAsync("/api/v1/me", cancellation);
+        Assert.Equal(HttpStatusCode.Unauthorized, removedAccess.StatusCode);
+
+        var otherRole = await LoginAsync(client, "hr@example.invalid", password, cancellation);
+        Assert.Equal(UserRole.Interviewer, otherRole.Context.Role);
+        Authorize(client, otherRole);
+        using var myMemberships = await client.GetAsync("/api/v1/me/memberships", cancellation);
+        Assert.Equal(UserRole.Interviewer, Assert.Single((await ReadAsync<PagedResult<MembershipSummary>>(myMemberships, cancellation)).Items).Role);
+        Authorize(client, null);
+        using var retiredGrant = await client.PostAsJsonAsync("/api/v1/auth/accept-invitation",
+            new AcceptInvitationRequest(previousInvitation.Token, password, "Demo HR"), cancellation);
+        Assert.Equal(HttpStatusCode.BadRequest, retiredGrant.StatusCode);
+
+        async Task<DepartmentSummary> CreateDepartment(string name, Guid? parentId)
+        {
+            using var response = await client.PostAsJsonAsync($"{basePath}/departments", new CreateDepartmentRequest(name, parentId), cancellation);
+            return await ReadAsync<DepartmentSummary>(response, cancellation);
+        }
+    }
+
+    [Fact(SkipUnless = nameof(DatabaseAvailable), Skip = "Requires Docker or a disposable PostgreSQL instance.")]
+    public async Task OnlyAnExplicitProvisionerCanCreateAnOrganizationAndEnterItsContext()
+    {
+        var cancellation = TestContext.Current.CancellationToken;
+        await using var postgres = await PostgresTestDatabase.StartAsync(cancellation);
+        using var mailbox = new TestMailbox();
+        await using var application = new WebApplicationFactory<Program>();
+        await using var defaultFactory = Configure(application, postgres, mailbox);
+        var password = Password();
+        await PrepareAsync(defaultFactory, password, cancellation);
+        using var defaultClient = defaultFactory.CreateClient();
+        var admin = await LoginAsync(defaultClient, "admin@example.invalid", password, cancellation);
+        Authorize(defaultClient, admin);
+        using var denied = await defaultClient.PostAsJsonAsync("/api/v1/organizations", new CreateOrganizationRequest("Not provisioned"), cancellation);
+        Assert.Equal(HttpStatusCode.Forbidden, denied.StatusCode);
+
+        await using var factory = defaultFactory.WithWebHostBuilder(builder => builder.ConfigureAppConfiguration((_, configuration) =>
+            configuration.AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                ["OrganizationProvisioning:UserIds:0"] = admin.User.Id.ToString()
+            })));
+        using var client = factory.CreateClient();
+        var provisioner = await LoginAsync(client, "admin@example.invalid", password, cancellation);
+        Assert.Contains(AccountPermissions.ProvisionOrganization, provisioner.Context.Permissions);
+        Authorize(client, provisioner);
+        using var created = await client.PostAsJsonAsync("/api/v1/organizations", new CreateOrganizationRequest("Provisioned Organization"), cancellation);
+        Assert.Equal(HttpStatusCode.Created, created.StatusCode);
+        var organization = await ReadAsync<OrganizationSummary>(created, cancellation);
+        using var outsideContext = await client.GetAsync($"/api/v1/organizations/{organization.Id}", cancellation);
+        Assert.Equal(HttpStatusCode.NotFound, outsideContext.StatusCode);
+        using var memberships = await client.GetAsync("/api/v1/me/memberships", cancellation);
+        var choices = await ReadAsync<PagedResult<MembershipSummary>>(memberships, cancellation);
+        var newMembership = Assert.Single(choices.Items, row => row.OrganizationId == organization.Id);
+        using var switched = await client.PostAsJsonAsync("/api/v1/auth/switch-context", new SwitchContextRequest(newMembership.Id), cancellation);
+        var context = await ReadAsync<AuthResponse>(switched, cancellation);
+        Assert.Equal(organization.Id, context.Context.OrganizationId);
+        Assert.Equal(UserRole.Admin, context.Context.Role);
+    }
+
     private static WebApplicationFactory<Program> Configure(WebApplicationFactory<Program> application, PostgresTestDatabase postgres,
         TestMailbox mailbox)
     {
@@ -336,10 +470,11 @@ public sealed class AccountWorkflowTests
         await scope.ServiceProvider.GetRequiredService<DemoDataSeeder>().SeedAsync(password, cancellationToken);
     }
 
-    private static async Task<AuthResponse> LoginAsync(HttpClient client, string email, string password, CancellationToken cancellationToken)
+    private static async Task<AuthResponse> LoginAsync(HttpClient client, string email, string password, CancellationToken cancellationToken,
+        Guid? membershipId = null)
     {
         Authorize(client, null);
-        using var response = await client.PostAsJsonAsync("/api/v1/auth/login", new LoginRequest(email, password), cancellationToken);
+        using var response = await client.PostAsJsonAsync("/api/v1/auth/login", new LoginRequest(email, password, membershipId), cancellationToken);
         return await ReadAsync<AuthResponse>(response, cancellationToken);
     }
 

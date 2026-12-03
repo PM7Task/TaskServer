@@ -13,6 +13,7 @@ internal sealed class AuthSessions(
     UserManager<SmartHireUser> users,
     IAccessTokenIssuer accessTokens,
     AuthPersistence persistence,
+    OrganizationProvisioning provisioners,
     TimeProvider clock) : IAuthSessions
 {
     private static readonly TimeSpan AccessLifetime = TimeSpan.FromMinutes(15);
@@ -153,7 +154,7 @@ internal sealed class AuthSessions(
         var user = await users.FindByIdAsync(session.UserId.ToString());
         var context = user is null ? null
             : await ResolveContextAsync(user, session.MembershipId, useDefaultMembership: false, cancellationToken);
-        if (context is null || user is null)
+        if (context is null || user is null || context.MembershipVersion != session.MembershipVersion)
         {
             session.RevokedAt = now;
             persistence.AddEvent("refresh_denied", false, session.UserId, session.Id);
@@ -201,6 +202,7 @@ internal sealed class AuthSessions(
         await database.RefreshTokens.Where(token => token.SessionId == session.Id && token.ConsumedAt == null)
             .ExecuteUpdateAsync(update => update.SetProperty(token => token.ConsumedAt, now), cancellationToken);
         session.MembershipId = membershipId;
+        session.MembershipVersion = context.MembershipVersion;
         var response = Rotate(session, user, context, now);
         persistence.AddEvent("context_switched", true, userId, sessionId, context.OrganizationId);
         await database.SaveChangesAsync(cancellationToken);
@@ -208,16 +210,16 @@ internal sealed class AuthSessions(
         return new Result<AuthResponse>.Success(response);
     }
 
-    public Task<bool> IsActiveAsync(Guid sessionId, Guid userId, Guid? membershipId, Guid? organizationId, UserRole role,
-        CancellationToken cancellationToken)
+    public Task<bool> IsActiveAsync(SessionActor actor, CancellationToken cancellationToken)
     {
         var now = clock.GetUtcNow();
-        return database.RefreshSessions.AnyAsync(session => session.Id == sessionId && session.UserId == userId
-            && session.ExpiresAt > now && session.RevokedAt == null && session.MembershipId == membershipId
-            && (membershipId == null
-                ? organizationId == null && role == UserRole.Candidate && database.Users.Any(user => user.Id == userId && user.IsCandidate)
-                : database.Memberships.Any(membership => membership.Id == membershipId && membership.UserId == userId
-                    && membership.OrganizationId == organizationId && membership.Role == role)),
+        return database.RefreshSessions.AnyAsync(session => session.Id == actor.SessionId && session.UserId == actor.UserId
+            && session.ExpiresAt > now && session.RevokedAt == null && session.MembershipId == actor.MembershipId
+            && (actor.MembershipId == null
+                ? actor.OrganizationId == null && actor.Role == UserRole.Candidate && database.Users.Any(user => user.Id == actor.UserId && user.IsCandidate)
+                : database.Memberships.Any(membership => membership.Id == actor.MembershipId && membership.UserId == actor.UserId
+                    && membership.OrganizationId == actor.OrganizationId && membership.Role == actor.Role && membership.IsActive
+                    && membership.DepartmentId == actor.DepartmentId && membership.Version == session.MembershipVersion)),
             cancellationToken);
     }
 
@@ -277,6 +279,7 @@ internal sealed class AuthSessions(
             Id = Guid.NewGuid(),
             UserId = user.Id,
             MembershipId = context.MembershipId,
+            MembershipVersion = context.MembershipVersion,
             CreatedAt = now,
             ExpiresAt = now.Add(RefreshLifetime)
         };
@@ -287,6 +290,7 @@ internal sealed class AuthSessions(
 
     private AuthResponse Rotate(StoredSession session, SmartHireUser user, AuthContext context, DateTimeOffset now)
     {
+        context = context with { Permissions = provisioners.PermissionsFor(user.Id, context.Role) };
         var refreshToken = AuthPersistence.NewToken();
         database.RefreshTokens.Add(new StoredRefreshToken { Hash = AuthPersistence.Hash(refreshToken), SessionId = session.Id });
         var authUser = new AuthUser(user.Id, user.DisplayName);
@@ -307,7 +311,7 @@ internal sealed class AuthSessions(
             return null;
         }
 
-        var selected = await database.Memberships.Where(membership => membership.UserId == user.Id
+        var selected = await database.Memberships.Where(membership => membership.UserId == user.Id && membership.IsActive
                 && (membershipId == null || membership.Id == membershipId))
             .OrderBy(membership => membership.Role == UserRole.Admin)
             .ThenBy(membership => membership.OrganizationId).ThenBy(membership => membership.Id)
@@ -317,7 +321,10 @@ internal sealed class AuthSessions(
             return null;
         }
 
-        return new AuthContext(selected.OrganizationId, selected.Id, selected.Role, AccountPermissions.ForRole(selected.Role));
+        return new AuthContext(selected.OrganizationId, selected.Id, selected.Role, AccountPermissions.ForRole(selected.Role), selected.DepartmentId)
+        {
+            MembershipVersion = selected.Version
+        };
     }
 
     private static AuthContext CandidateContext() => new(null, null, UserRole.Candidate, []);

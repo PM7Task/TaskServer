@@ -68,15 +68,25 @@ public sealed class SmartHireDbContext(DbContextOptions<SmartHireDbContext> opti
     private static void ConfigureMemberships(ModelBuilder modelBuilder)
     {
         var builder = modelBuilder.Entity<Membership>();
-        builder.ToTable("memberships", table => table.HasCheckConstraint(
-            "ck_memberships_staff_role", "role IN ('Hr', 'HiringManager', 'Interviewer', 'Admin')"));
+        builder.ToTable("memberships", table =>
+        {
+            table.HasCheckConstraint("ck_memberships_staff_role", "role IN ('Hr', 'HiringManager', 'Interviewer', 'Admin')");
+            table.HasCheckConstraint("ck_memberships_admin_scope", "role <> 'Admin' OR department_id IS NULL");
+            table.HasCheckConstraint("ck_memberships_version", "version >= 1");
+        });
         builder.HasKey(membership => membership.Id);
         builder.Property(membership => membership.Id).HasColumnName("id").ValueGeneratedNever();
         builder.Property(membership => membership.OrganizationId).HasColumnName("organization_id");
         builder.Property(membership => membership.UserId).HasColumnName("user_id");
         builder.Property(membership => membership.Role).HasColumnName("role").HasConversion<string>().HasMaxLength(32);
+        builder.Property(membership => membership.DepartmentId).HasColumnName("department_id");
+        builder.Property(membership => membership.IsActive).HasColumnName("is_active").HasDefaultValue(true).HasSentinel(true);
+        builder.Property(membership => membership.Version).HasColumnName("version").HasDefaultValue(1).IsConcurrencyToken();
+        builder.Property(membership => membership.RevokedAt).HasColumnName("revoked_at");
         builder.HasIndex(membership => new { membership.OrganizationId, membership.UserId, membership.Role }).IsUnique();
         builder.HasOne<Organization>().WithMany().HasForeignKey(membership => membership.OrganizationId).OnDelete(DeleteBehavior.Restrict);
         builder.HasOne<SmartHireUser>().WithMany().HasForeignKey(membership => membership.UserId).OnDelete(DeleteBehavior.Restrict);
+        builder.HasOne<Department>().WithMany().HasForeignKey(membership => new { membership.OrganizationId, membership.DepartmentId })
+            .HasPrincipalKey(department => new { department.OrganizationId, department.Id }).OnDelete(DeleteBehavior.Restrict);
     }
 }

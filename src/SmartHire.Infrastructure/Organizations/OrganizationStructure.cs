@@ -11,6 +11,15 @@ namespace SmartHire.Infrastructure.Organizations;
 
 internal sealed class OrganizationStructure(SmartHireDbContext database, TimeProvider clock, AuthPersistence audit) : IOrganizationStructure
 {
+    public async Task<OrganizationSummary> ProvisionAsync(SessionActor actor, CreateOrganizationRequest request, CancellationToken cancellationToken)
+    {
+        var organization = new Organization(Guid.NewGuid(), request.Name, clock.GetUtcNow());
+        database.Organizations.Add(organization);
+        database.Memberships.Add(new Membership(Guid.NewGuid(), organization.Id, actor.UserId, UserRole.Admin));
+        await audit.RecordAsync("organization_provisioned", true, cancellationToken, actor.UserId, actor.SessionId, organization.Id);
+        return new OrganizationSummary(organization.Id, organization.Name, organization.Version, organization.UpdatedAt);
+    }
+
     public async Task<Result<OrganizationSummary>> UpdateAsync(SessionActor actor, Guid organizationId, UpdateOrganizationRequest request,
         CancellationToken cancellationToken)
     {
@@ -20,7 +29,7 @@ internal sealed class OrganizationStructure(SmartHireDbContext database, TimePro
         }
 
         await using var transaction = await database.Database.BeginTransactionAsync(cancellationToken);
-        var organization = await LockOrganizationAsync(organizationId, cancellationToken);
+        var organization = await database.LockOrganizationAsync(organizationId, cancellationToken);
         if (organization is null)
         {
             return new Result<OrganizationSummary>.Failure("not_found");
@@ -45,9 +54,26 @@ internal sealed class OrganizationStructure(SmartHireDbContext database, TimePro
             return new Result<PagedResult<DepartmentSummary>>.Failure("not_found");
         }
 
-        var query = database.Departments.Where(row => row.OrganizationId == organizationId)
+        var departments = database.Departments.Where(row => row.OrganizationId == organizationId);
+        if (actor.DepartmentId is Guid departmentId)
+        {
+            var subtree = database.Database.SqlQuery<Guid>($"""
+                WITH RECURSIVE subtree(id) AS (
+                  SELECT id FROM departments WHERE organization_id = {organizationId} AND id = {departmentId}
+                  UNION
+                  SELECT department.id FROM departments department
+                    JOIN subtree parent ON department.parent_id = parent.id
+                    WHERE department.organization_id = {organizationId}
+                )
+                SELECT id AS "Value" FROM subtree
+                """);
+            departments = departments.Where(row => subtree.Contains(row.Id));
+        }
+
+        var query = departments
             .OrderBy(row => row.Name).ThenBy(row => row.Id)
-            .Select(row => new DepartmentSummary(row.Id, row.OrganizationId, row.ParentId, row.Name, row.Version, row.UpdatedAt));
+            .Select(row => new DepartmentSummary(row.Id, row.OrganizationId, row.Id == actor.DepartmentId ? null : row.ParentId,
+                row.Name, row.Version, row.UpdatedAt));
         return await ToPageAsync(query, page, cancellationToken);
     }
 
@@ -60,10 +86,11 @@ internal sealed class OrganizationStructure(SmartHireDbContext database, TimePro
         }
 
         var query = from membership in database.Memberships
-                    where membership.OrganizationId == organizationId
+                    where membership.OrganizationId == organizationId && membership.IsActive
                     join user in database.Users on membership.UserId equals user.Id
                     orderby user.DisplayName, membership.Id
-                    select new OrganizationMembershipSummary(membership.Id, membership.UserId, user.DisplayName, membership.Role);
+                    select new OrganizationMembershipSummary(membership.Id, membership.UserId, user.DisplayName, membership.Role,
+                        membership.DepartmentId, membership.Version);
         return await ToPageAsync(query, page, cancellationToken);
     }
 
@@ -76,7 +103,7 @@ internal sealed class OrganizationStructure(SmartHireDbContext database, TimePro
         }
 
         await using var transaction = await database.Database.BeginTransactionAsync(cancellationToken);
-        if (await LockOrganizationAsync(organizationId, cancellationToken) is null)
+        if (await database.LockOrganizationAsync(organizationId, cancellationToken) is null)
         {
             return new Result<DepartmentSummary>.Failure("not_found");
         }
@@ -102,7 +129,7 @@ internal sealed class OrganizationStructure(SmartHireDbContext database, TimePro
         }
 
         await using var transaction = await database.Database.BeginTransactionAsync(cancellationToken);
-        if (await LockOrganizationAsync(organizationId, cancellationToken) is null)
+        if (await database.LockOrganizationAsync(organizationId, cancellationToken) is null)
         {
             return new Result<DepartmentSummary>.Failure("not_found");
         }
@@ -136,14 +163,6 @@ internal sealed class OrganizationStructure(SmartHireDbContext database, TimePro
         await audit.RecordAsync("department_updated", true, cancellationToken, actor.UserId, actor.SessionId, organizationId);
         await transaction.CommitAsync(cancellationToken);
         return new Result<DepartmentSummary>.Success(ToSummary(department));
-    }
-
-    private async Task<Organization?> LockOrganizationAsync(Guid organizationId, CancellationToken cancellationToken)
-    {
-        // One tenant row lock serializes changes to its department graph.
-        var rows = await database.Organizations.FromSql($"SELECT * FROM organizations WHERE id = {organizationId} FOR UPDATE")
-            .ToListAsync(cancellationToken);
-        return rows.SingleOrDefault();
     }
 
     private Task<bool> DepartmentExistsAsync(Guid organizationId, Guid departmentId, CancellationToken cancellationToken) =>

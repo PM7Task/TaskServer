@@ -15,9 +15,10 @@ public sealed record ResetPasswordRequest(
     [Required, StringLength(43, MinimumLength = 43)] string Token,
     [Required, StringLength(128, MinimumLength = 12)] string NewPassword);
 
-public sealed record SessionActor(Guid UserId, Guid SessionId, Guid? OrganizationId, Guid? MembershipId, UserRole Role);
+public sealed record SessionActor(Guid UserId, Guid SessionId, Guid? OrganizationId, Guid? MembershipId, UserRole Role,
+    Guid? DepartmentId = null);
 public sealed record MyAccount(AuthUser User, AuthContext Context, IReadOnlyList<string> AllowedActions);
-public sealed record MembershipSummary(Guid Id, Guid OrganizationId, string OrganizationName, UserRole Role);
+public sealed record MembershipSummary(Guid Id, Guid OrganizationId, string OrganizationName, UserRole Role, Guid? DepartmentId = null);
 public sealed record SecurityEventSummary(Guid Id, Guid? UserId, Guid? SessionId, string Code, bool Succeeded,
     DateTimeOffset OccurredAt, string? TraceId);
 public sealed record OrganizationSummary(Guid Id, string Name, int Version, DateTimeOffset UpdatedAt);
@@ -52,6 +53,7 @@ public static class AccountPermissions
     public const string ReadOrganization = "organization.read";
     public const string InviteStaff = "organization.inviteStaff";
     public const string ManageOrganization = "organization.manage";
+    public const string ProvisionOrganization = "organization.provision";
     public const string ReadSecurityEvents = "securityEvents.read";
 
     public static IReadOnlyList<string> ForRole(UserRole role) => role switch

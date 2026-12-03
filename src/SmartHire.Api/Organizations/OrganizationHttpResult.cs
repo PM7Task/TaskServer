@@ -19,7 +19,7 @@ internal static class OrganizationHttpResult
         {
             "not_found" => StatusCodes.Status404NotFound,
             "forbidden" => StatusCodes.Status403Forbidden,
-            "version_conflict" => StatusCodes.Status409Conflict,
+            "version_conflict" or "membership_exists" => StatusCodes.Status409Conflict,
             _ => StatusCodes.Status400BadRequest
         };
         return ApiProblemDetails.ForCode(controller, status, code);
