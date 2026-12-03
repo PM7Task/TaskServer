@@ -22,4 +22,4 @@ dotnet test SmartHire.slnx --no-build
 dotnet format SmartHire.slnx --no-restore --verify-no-changes
 ```
 
-Структура решения описана в [архитектуре](docs/architecture.md). Для реализации `/api/v1` требуется согласованный контракт мобильного приложения.
+Структура решения описана в [архитектуре](docs/architecture.md). Требования к `/api/v1` зафиксированы в [общем контракте версии 1.0](docs/SHARED_CONTRACT.md).
