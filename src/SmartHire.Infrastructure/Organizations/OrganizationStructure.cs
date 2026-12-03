@@ -1,0 +1,158 @@
+using Microsoft.EntityFrameworkCore;
+using SmartHire.Application.Common;
+using SmartHire.Application.Identity;
+using SmartHire.Application.Organizations;
+using SmartHire.Domain.Identity;
+using SmartHire.Domain.Organizations;
+using SmartHire.Infrastructure.Identity;
+using SmartHire.Infrastructure.Persistence;
+
+namespace SmartHire.Infrastructure.Organizations;
+
+internal sealed class OrganizationStructure(SmartHireDbContext database, TimeProvider clock, AuthPersistence audit) : IOrganizationStructure
+{
+    public async Task<Result<OrganizationSummary>> UpdateAsync(SessionActor actor, Guid organizationId, UpdateOrganizationRequest request,
+        CancellationToken cancellationToken)
+    {
+        if (MutationError(actor, organizationId) is string error)
+        {
+            return new Result<OrganizationSummary>.Failure(error);
+        }
+
+        await using var transaction = await database.Database.BeginTransactionAsync(cancellationToken);
+        var organization = await LockOrganizationAsync(organizationId, cancellationToken);
+        if (organization is null)
+        {
+            return new Result<OrganizationSummary>.Failure("not_found");
+        }
+
+        if (organization.Version != request.Version)
+        {
+            return new Result<OrganizationSummary>.Failure("version_conflict");
+        }
+
+        organization.Rename(request.Name, clock.GetUtcNow());
+        await audit.RecordAsync("organization_updated", true, cancellationToken, actor.UserId, actor.SessionId, organizationId);
+        await transaction.CommitAsync(cancellationToken);
+        return new Result<OrganizationSummary>.Success(new OrganizationSummary(organization.Id, organization.Name, organization.Version, organization.UpdatedAt));
+    }
+
+    public async Task<Result<PagedResult<DepartmentSummary>>> ListDepartmentsAsync(SessionActor actor, Guid organizationId, PageRequest page,
+        CancellationToken cancellationToken)
+    {
+        if (actor.OrganizationId != organizationId)
+        {
+            return new Result<PagedResult<DepartmentSummary>>.Failure("not_found");
+        }
+
+        var query = database.Departments.Where(row => row.OrganizationId == organizationId);
+        var total = await query.LongCountAsync(cancellationToken);
+        var offset = ((long)page.Page - 1) * page.PageSize;
+        var items = offset < total && offset <= int.MaxValue
+            ? await query.OrderBy(row => row.Name).ThenBy(row => row.Id).Skip((int)offset).Take(page.PageSize)
+                .Select(row => new DepartmentSummary(row.Id, row.OrganizationId, row.ParentId, row.Name, row.Version, row.UpdatedAt))
+                .ToArrayAsync(cancellationToken)
+            : [];
+        return new Result<PagedResult<DepartmentSummary>>.Success(new PagedResult<DepartmentSummary>(items, page.Page, page.PageSize, total));
+    }
+
+    public async Task<Result<DepartmentSummary>> CreateDepartmentAsync(SessionActor actor, Guid organizationId, CreateDepartmentRequest request,
+        CancellationToken cancellationToken)
+    {
+        if (MutationError(actor, organizationId) is string error)
+        {
+            return new Result<DepartmentSummary>.Failure(error);
+        }
+
+        await using var transaction = await database.Database.BeginTransactionAsync(cancellationToken);
+        if (await LockOrganizationAsync(organizationId, cancellationToken) is null)
+        {
+            return new Result<DepartmentSummary>.Failure("not_found");
+        }
+
+        if (request.ParentId is Guid parentId && !await DepartmentExistsAsync(organizationId, parentId, cancellationToken))
+        {
+            return new Result<DepartmentSummary>.Failure("invalid_parent_department");
+        }
+
+        var department = new Department(Guid.NewGuid(), organizationId, request.Name, request.ParentId, clock.GetUtcNow());
+        database.Departments.Add(department);
+        await audit.RecordAsync("department_created", true, cancellationToken, actor.UserId, actor.SessionId, organizationId);
+        await transaction.CommitAsync(cancellationToken);
+        return new Result<DepartmentSummary>.Success(ToSummary(department));
+    }
+
+    public async Task<Result<DepartmentSummary>> UpdateDepartmentAsync(SessionActor actor, Guid organizationId, Guid departmentId,
+        UpdateDepartmentRequest request, CancellationToken cancellationToken)
+    {
+        if (MutationError(actor, organizationId) is string error)
+        {
+            return new Result<DepartmentSummary>.Failure(error);
+        }
+
+        await using var transaction = await database.Database.BeginTransactionAsync(cancellationToken);
+        if (await LockOrganizationAsync(organizationId, cancellationToken) is null)
+        {
+            return new Result<DepartmentSummary>.Failure("not_found");
+        }
+
+        var department = await database.Departments.SingleOrDefaultAsync(
+            row => row.Id == departmentId && row.OrganizationId == organizationId, cancellationToken);
+        if (department is null)
+        {
+            return new Result<DepartmentSummary>.Failure("not_found");
+        }
+
+        if (department.Version != request.Version)
+        {
+            return new Result<DepartmentSummary>.Failure("version_conflict");
+        }
+
+        if (request.ParentId is Guid parentId)
+        {
+            if (!await DepartmentExistsAsync(organizationId, parentId, cancellationToken))
+            {
+                return new Result<DepartmentSummary>.Failure("invalid_parent_department");
+            }
+
+            if (await CreatesCycleAsync(organizationId, departmentId, parentId, cancellationToken))
+            {
+                return new Result<DepartmentSummary>.Failure("department_cycle");
+            }
+        }
+
+        department.Update(request.Name, request.ParentId, clock.GetUtcNow());
+        await audit.RecordAsync("department_updated", true, cancellationToken, actor.UserId, actor.SessionId, organizationId);
+        await transaction.CommitAsync(cancellationToken);
+        return new Result<DepartmentSummary>.Success(ToSummary(department));
+    }
+
+    private async Task<Organization?> LockOrganizationAsync(Guid organizationId, CancellationToken cancellationToken)
+    {
+        // One tenant row lock serializes changes to its department graph.
+        var rows = await database.Organizations.FromSql($"SELECT * FROM organizations WHERE id = {organizationId} FOR UPDATE")
+            .ToListAsync(cancellationToken);
+        return rows.SingleOrDefault();
+    }
+
+    private Task<bool> DepartmentExistsAsync(Guid organizationId, Guid departmentId, CancellationToken cancellationToken) =>
+        database.Departments.AnyAsync(row => row.OrganizationId == organizationId && row.Id == departmentId, cancellationToken);
+
+    private Task<bool> CreatesCycleAsync(Guid organizationId, Guid departmentId, Guid proposedParentId, CancellationToken cancellationToken) =>
+        database.Database.SqlQuery<Guid>($"""
+            WITH RECURSIVE ancestors(id, parent_id) AS (
+              SELECT id, parent_id FROM departments WHERE organization_id = {organizationId} AND id = {proposedParentId}
+              UNION
+              SELECT node.id, node.parent_id FROM departments node
+                JOIN ancestors path ON node.id = path.parent_id
+                WHERE node.organization_id = {organizationId}
+            )
+            SELECT id AS "Value" FROM ancestors
+            """).AnyAsync(id => id == departmentId, cancellationToken);
+
+    private static string? MutationError(SessionActor actor, Guid organizationId) =>
+        actor.OrganizationId != organizationId ? "not_found" : actor.Role == UserRole.Admin ? null : "forbidden";
+
+    private static DepartmentSummary ToSummary(Department department) =>
+        new(department.Id, department.OrganizationId, department.ParentId, department.Name, department.Version, department.UpdatedAt);
+}

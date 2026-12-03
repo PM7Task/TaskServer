@@ -10,6 +10,7 @@ public sealed class SmartHireDbContext(DbContextOptions<SmartHireDbContext> opti
     : IdentityDbContext<SmartHireUser, IdentityRole<Guid>, Guid>(options)
 {
     public DbSet<Organization> Organizations => Set<Organization>();
+    public DbSet<Department> Departments => Set<Department>();
     public DbSet<Membership> Memberships => Set<Membership>();
     public DbSet<StoredSession> RefreshSessions => Set<StoredSession>();
     public DbSet<StoredRefreshToken> RefreshTokens => Set<StoredRefreshToken>();
@@ -20,6 +21,7 @@ public sealed class SmartHireDbContext(DbContextOptions<SmartHireDbContext> opti
     {
         base.OnModelCreating(builder);
         ConfigureOrganizations(builder);
+        builder.ApplyConfiguration(new DepartmentConfiguration());
         ConfigureMemberships(builder);
         builder.ApplyConfiguration(new SessionConfiguration());
         builder.ApplyConfiguration(new RefreshTokenConfiguration());

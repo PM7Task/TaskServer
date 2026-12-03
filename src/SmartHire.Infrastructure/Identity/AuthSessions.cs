@@ -307,15 +307,16 @@ internal sealed class AuthSessions(
             return null;
         }
 
-        var memberships = await database.Memberships.Where(membership => membership.UserId == user.Id
+        var selected = await database.Memberships.Where(membership => membership.UserId == user.Id
                 && (membershipId == null || membership.Id == membershipId))
-            .Take(2).ToListAsync(cancellationToken);
-        if (memberships.Count != 1)
+            .OrderBy(membership => membership.Role == UserRole.Admin)
+            .ThenBy(membership => membership.OrganizationId).ThenBy(membership => membership.Id)
+            .FirstOrDefaultAsync(cancellationToken);
+        if (selected is null)
         {
             return null;
         }
 
-        var selected = memberships[0];
         return new AuthContext(selected.OrganizationId, selected.Id, selected.Role, AccountPermissions.ForRole(selected.Role));
     }
 

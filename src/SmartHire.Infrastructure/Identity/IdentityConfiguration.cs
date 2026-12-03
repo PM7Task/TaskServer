@@ -1,5 +1,7 @@
 using Microsoft.Extensions.DependencyInjection;
 using SmartHire.Application.Identity;
+using SmartHire.Application.Organizations;
+using SmartHire.Infrastructure.Organizations;
 using SmartHire.Infrastructure.Persistence;
 
 namespace SmartHire.Infrastructure.Identity;
@@ -23,6 +25,7 @@ public static class IdentityConfiguration
         services.AddScoped<IAuthSessions>(provider => provider.GetRequiredService<AuthSessions>());
         services.AddScoped<IAccountWorkflows, AccountWorkflows>();
         services.AddScoped<IAccountQueries, AccountQueries>();
+        services.AddScoped<IOrganizationStructure, OrganizationStructure>();
         return services;
     }
 }

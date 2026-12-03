@@ -44,7 +44,7 @@ dotnet format SmartHire.slnx --no-restore --verify-no-changes
 
 Кандидат, HR, руководитель, интервьюер и администратор используют адреса `candidate`, `hr`, `manager`, `interviewer` и `admin` в домене `@example.invalid`. `second-hr@example.invalid` относится ко второй организации. Повторный запуск сохраняет уже созданные записи и пароли.
 
-Для входа задайте `Auth__SigningKey` в окружении API или `AUTH_SIGNING_KEY` в `.env` для Compose. Значение состоит из 32–64 случайных байт в Base64. При необходимости задайте `Auth__Issuer` и `Auth__Audience`. Отправьте email и пароль в `POST /api/v1/auth/login` и используйте ответ `accessToken` в заголовке `Authorization: Bearer …`. При нескольких служебных членствах передайте `membershipId`. Контракт поддерживаемых операций опубликован в [OpenAPI](docs/openapi.json).
+Для входа задайте `Auth__SigningKey` в окружении API или `AUTH_SIGNING_KEY` в `.env` для Compose. Значение состоит из 32–64 случайных байт в Base64. При необходимости задайте `Auth__Issuer` и `Auth__Audience`. Отправьте email и пароль в `POST /api/v1/auth/login` и используйте ответ `accessToken` в заголовке `Authorization: Bearer …`. Для выбора конкретного служебного контекста передайте `membershipId`. Контракт поддерживаемых операций опубликован в [OpenAPI](docs/openapi.json).
 
 Инструкции для мобильной команды и настройка локальной доставки приглашений и восстановления находятся в [ANDROID_HANDOFF.md](docs/ANDROID_HANDOFF.md).
 

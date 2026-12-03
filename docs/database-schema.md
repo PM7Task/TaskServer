@@ -11,6 +11,13 @@ erDiagram
     timestamptz updated_at
     int version
   }
+  departments {
+    uuid id PK
+    uuid organization_id FK
+    uuid parent_id FK
+    varchar name
+    int version
+  }
   AspNetUsers {
     uuid Id PK
     varchar Email
@@ -37,6 +44,8 @@ erDiagram
     timestamptz consumed_at
   }
   organizations ||--o{ memberships : has
+  organizations ||--o{ departments : has
+  departments o|--o{ departments : parent
   AspNetUsers ||--o{ memberships : has
   AspNetUsers ||--o{ refresh_sessions : authenticates
   memberships o|--o{ refresh_sessions : scopes
@@ -48,5 +57,7 @@ erDiagram
 Миграция `RefreshSessions` добавляет сессии, хеши токенов и события безопасности. Уникальный частичный индекс разрешает один неиспользованный refresh token на сессию. Ротация блокирует строку сессии, а повторное использование потреблённого токена отзывает сессию и создаёт событие аудита в одной транзакции.
 
 Миграция `AccountWorkflowsAndAudit` добавляет хешированные одноразовые гранты приглашений и восстановления. У гранта есть срок действия и метка потребления. События безопасности содержат код, результат, время, UUID затронутого пользователя и сессии, контекст организации и идентификатор трассировки, если они известны. Администратору доступны события активной организации.
+
+Миграция `OrganizationDepartments` добавляет подразделения с версией и составным внешним ключом `(organization_id, parent_id)`. PostgreSQL не позволяет указать родителя из другой организации. При изменении дерева сервер блокирует строку организации и проверяет предков, чтобы предотвратить циклы при параллельных запросах.
 
 Миграции применяются отдельной командой. Проверка `/health/ready` подтверждает доступ к таблице и отсутствие неприменённых миграций.

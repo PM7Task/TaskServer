@@ -11,7 +11,9 @@ using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using SmartHire.Application.Common;
 using SmartHire.Application.Identity;
+using SmartHire.Application.Organizations;
 using SmartHire.Domain.Identity;
+using SmartHire.Domain.Organizations;
 using SmartHire.Infrastructure.Identity;
 using SmartHire.Infrastructure.Persistence;
 using Xunit;
@@ -168,6 +170,91 @@ public sealed class AccountWorkflowTests
         var database = scope.ServiceProvider.GetRequiredService<SmartHireDbContext>();
         Assert.Single(await database.SecurityEvents.Where(row => row.Code == "password_reset_completed").ToArrayAsync(cancellation));
         Assert.Single(await database.SecurityEvents.Where(row => row.Code == "password_reset_rejected").ToArrayAsync(cancellation));
+    }
+
+    [Fact(SkipUnless = nameof(DatabaseAvailable), Skip = "Requires Docker or a disposable PostgreSQL instance.")]
+    public async Task DepartmentsEnforceTenantScopeHierarchyAndVersion()
+    {
+        var cancellation = TestContext.Current.CancellationToken;
+        await using var postgres = await PostgresTestDatabase.StartAsync(cancellation);
+        using var mailbox = new TestMailbox();
+        await using var application = new WebApplicationFactory<Program>();
+        await using var factory = Configure(application, postgres, mailbox);
+        var password = Password();
+        await PrepareAsync(factory, password, cancellation);
+        using var client = factory.CreateClient();
+
+        var admin = await LoginAsync(client, "admin@example.invalid", password, cancellation);
+        var other = await LoginAsync(client, "second-hr@example.invalid", password, cancellation);
+        var north = admin.Context.OrganizationId!.Value;
+        var south = other.Context.OrganizationId!.Value;
+        var southAdminId = Guid.NewGuid();
+        var southMembershipId = Guid.NewGuid();
+        await using (var setup = factory.Services.CreateAsyncScope())
+        {
+            var database = setup.ServiceProvider.GetRequiredService<SmartHireDbContext>();
+            database.Memberships.Add(new Membership(southAdminId, south, other.User.Id, UserRole.Admin));
+            database.Memberships.Add(new Membership(southMembershipId, south, admin.User.Id, UserRole.Interviewer));
+            await database.SaveChangesAsync(cancellation);
+        }
+
+        // An account with several memberships can enter with its least-privileged available role.
+        var defaultContext = await LoginAsync(client, "admin@example.invalid", password, cancellation);
+        Assert.Equal(southMembershipId, defaultContext.Context.MembershipId);
+        using var southLogin = await client.PostAsJsonAsync("/api/v1/auth/login",
+            new LoginRequest("second-hr@example.invalid", password, southAdminId), cancellation);
+        var southAdmin = await ReadAsync<AuthResponse>(southLogin, cancellation);
+        Authorize(client, southAdmin);
+        var southParent = await CreateDepartmentAsync(south, "South parent", null);
+
+        Authorize(client, admin);
+        using var crossList = await client.GetAsync($"/api/v1/organizations/{south}/departments", cancellation);
+        Assert.Equal(HttpStatusCode.NotFound, crossList.StatusCode);
+        using var foreignParent = await client.PostAsJsonAsync($"/api/v1/organizations/{north}/departments",
+            new CreateDepartmentRequest("Foreign parent", southParent.Id), cancellation);
+        Assert.Equal(HttpStatusCode.BadRequest, foreignParent.StatusCode);
+        var root = await CreateDepartmentAsync(north, "North root", null);
+        var child = await CreateDepartmentAsync(north, "North child", root.Id);
+
+        var northDepartmentPath = $"/api/v1/organizations/{north}/departments";
+        using var cycle = await client.PatchAsJsonAsync($"{northDepartmentPath}/{root.Id}",
+            new UpdateDepartmentRequest("Cycle", child.Id, root.Version), cancellation);
+        Assert.Equal(HttpStatusCode.BadRequest, cycle.StatusCode);
+        Assert.Equal("department_cycle", (await cycle.Content.ReadFromJsonAsync<JsonElement>(cancellation)).GetProperty("code").GetString());
+
+        var changes = await Task.WhenAll(
+            client.PatchAsJsonAsync($"{northDepartmentPath}/{child.Id}",
+                new UpdateDepartmentRequest("Changed first", root.Id, child.Version), cancellation),
+            client.PatchAsJsonAsync($"{northDepartmentPath}/{child.Id}",
+                new UpdateDepartmentRequest("Changed second", root.Id, child.Version), cancellation));
+        using var updated = Assert.Single(changes, response => response.StatusCode == HttpStatusCode.OK);
+        using var stale = Assert.Single(changes, response => response.StatusCode == HttpStatusCode.Conflict);
+        Assert.Equal(2, (await ReadAsync<DepartmentSummary>(updated, cancellation)).Version);
+        Assert.Equal("version_conflict", (await stale.Content.ReadFromJsonAsync<JsonElement>(cancellation)).GetProperty("code").GetString());
+
+        using var organization = await client.PatchAsJsonAsync($"/api/v1/organizations/{north}",
+            new UpdateOrganizationRequest("Renamed North", 1), cancellation);
+        Assert.Equal(2, (await ReadAsync<OrganizationSummary>(organization, cancellation)).Version);
+
+        using var switched = await client.PostAsJsonAsync("/api/v1/auth/switch-context", new SwitchContextRequest(southMembershipId), cancellation);
+        var southContext = await ReadAsync<AuthResponse>(switched, cancellation);
+        Assert.Equal(UserRole.Interviewer, southContext.Context.Role);
+        using var rejectedOldContext = await client.GetAsync("/api/v1/me", cancellation);
+        Assert.Equal(HttpStatusCode.Unauthorized, rejectedOldContext.StatusCode);
+        Authorize(client, southContext);
+        using var southList = await client.GetAsync($"/api/v1/organizations/{south}/departments", cancellation);
+        Assert.Equal(southParent.Id, Assert.Single((await ReadAsync<PagedResult<DepartmentSummary>>(southList, cancellation)).Items).Id);
+        using var forbidden = await client.PostAsJsonAsync($"/api/v1/organizations/{south}/departments",
+            new CreateDepartmentRequest("Not allowed", null), cancellation);
+        Assert.Equal(HttpStatusCode.Forbidden, forbidden.StatusCode);
+
+        async Task<DepartmentSummary> CreateDepartmentAsync(Guid organizationId, string name, Guid? parentId)
+        {
+            using var result = await client.PostAsJsonAsync($"/api/v1/organizations/{organizationId}/departments",
+                new CreateDepartmentRequest(name, parentId), cancellation);
+            Assert.Equal(HttpStatusCode.Created, result.StatusCode);
+            return await ReadAsync<DepartmentSummary>(result, cancellation);
+        }
     }
 
     private static WebApplicationFactory<Program> Configure(WebApplicationFactory<Program> application, PostgresTestDatabase postgres,

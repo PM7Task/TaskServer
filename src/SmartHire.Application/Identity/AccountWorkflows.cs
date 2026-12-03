@@ -51,12 +51,13 @@ public static class AccountPermissions
 {
     public const string ReadOrganization = "organization.read";
     public const string InviteStaff = "organization.inviteStaff";
+    public const string ManageOrganization = "organization.manage";
     public const string ReadSecurityEvents = "securityEvents.read";
 
     public static IReadOnlyList<string> ForRole(UserRole role) => role switch
     {
         UserRole.Candidate => [],
-        UserRole.Admin => [ReadOrganization, InviteStaff, ReadSecurityEvents],
+        UserRole.Admin => [ReadOrganization, ManageOrganization, InviteStaff, ReadSecurityEvents],
         _ => [ReadOrganization]
     };
 }
