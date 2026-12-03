@@ -90,19 +90,19 @@
       "post": {"tags":["Organizations"],"x-implementation-status":"available","parameters":[{"name":"id","in":"path","required":true,"schema":{"type":"string","format":"uuid"}}],"responses":{"default":{"$ref":"#/components/responses/SeeRuntimeContract"}}}
     },
     "/api/v1/organizations/{id}/legal-entities": {
-      "get": {"tags":["Organizations"],"x-implementation-status":"planned","parameters":[{"name":"id","in":"path","required":true,"schema":{"type":"string","format":"uuid"}}],"responses":{"default":{"$ref":"#/components/responses/SeeRuntimeContract"}}},
-      "post": {"tags":["Organizations"],"x-implementation-status":"planned","parameters":[{"name":"id","in":"path","required":true,"schema":{"type":"string","format":"uuid"}}],"responses":{"default":{"$ref":"#/components/responses/SeeRuntimeContract"}}}
+      "get": {"tags":["Organizations"],"x-implementation-status":"available","parameters":[{"name":"id","in":"path","required":true,"schema":{"type":"string","format":"uuid"}}],"responses":{"default":{"$ref":"#/components/responses/SeeRuntimeContract"}}},
+      "post": {"tags":["Organizations"],"x-implementation-status":"available","parameters":[{"name":"id","in":"path","required":true,"schema":{"type":"string","format":"uuid"}}],"responses":{"default":{"$ref":"#/components/responses/SeeRuntimeContract"}}}
     },
     "/api/v1/organizations/{id}/brands": {
-      "get": {"tags":["Organizations"],"x-implementation-status":"planned","parameters":[{"name":"id","in":"path","required":true,"schema":{"type":"string","format":"uuid"}}],"responses":{"default":{"$ref":"#/components/responses/SeeRuntimeContract"}}},
-      "post": {"tags":["Organizations"],"x-implementation-status":"planned","parameters":[{"name":"id","in":"path","required":true,"schema":{"type":"string","format":"uuid"}}],"responses":{"default":{"$ref":"#/components/responses/SeeRuntimeContract"}}}
+      "get": {"tags":["Organizations"],"x-implementation-status":"available","parameters":[{"name":"id","in":"path","required":true,"schema":{"type":"string","format":"uuid"}}],"responses":{"default":{"$ref":"#/components/responses/SeeRuntimeContract"}}},
+      "post": {"tags":["Organizations"],"x-implementation-status":"available","parameters":[{"name":"id","in":"path","required":true,"schema":{"type":"string","format":"uuid"}}],"responses":{"default":{"$ref":"#/components/responses/SeeRuntimeContract"}}}
     },
     "/api/v1/organizations/{id}/regions": {
-      "get": {"tags":["Organizations"],"x-implementation-status":"planned","parameters":[{"name":"id","in":"path","required":true,"schema":{"type":"string","format":"uuid"}}],"responses":{"default":{"$ref":"#/components/responses/SeeRuntimeContract"}}},
-      "post": {"tags":["Organizations"],"x-implementation-status":"planned","parameters":[{"name":"id","in":"path","required":true,"schema":{"type":"string","format":"uuid"}}],"responses":{"default":{"$ref":"#/components/responses/SeeRuntimeContract"}}}
+      "get": {"tags":["Organizations"],"x-implementation-status":"available","parameters":[{"name":"id","in":"path","required":true,"schema":{"type":"string","format":"uuid"}}],"responses":{"default":{"$ref":"#/components/responses/SeeRuntimeContract"}}},
+      "post": {"tags":["Organizations"],"x-implementation-status":"available","parameters":[{"name":"id","in":"path","required":true,"schema":{"type":"string","format":"uuid"}}],"responses":{"default":{"$ref":"#/components/responses/SeeRuntimeContract"}}}
     },
     "/api/v1/organizations/{id}/memberships": {
-      "get": {"tags":["Organizations"],"x-implementation-status":"planned","parameters":[{"name":"id","in":"path","required":true,"schema":{"type":"string","format":"uuid"}}],"responses":{"default":{"$ref":"#/components/responses/SeeRuntimeContract"}}},
+      "get": {"tags":["Organizations"],"x-implementation-status":"available","parameters":[{"name":"id","in":"path","required":true,"schema":{"type":"string","format":"uuid"}}],"responses":{"default":{"$ref":"#/components/responses/SeeRuntimeContract"}}},
       "post": {"tags":["Organizations"],"x-implementation-status":"planned","parameters":[{"name":"id","in":"path","required":true,"schema":{"type":"string","format":"uuid"}}],"responses":{"default":{"$ref":"#/components/responses/SeeRuntimeContract"}}}
     },
     "/api/v1/organizations/{id}/invitations": {
@@ -112,13 +112,13 @@
       "patch": {"tags":["Organizations"],"x-implementation-status":"available","parameters":[{"name":"id","in":"path","required":true,"schema":{"type":"string","format":"uuid"}},{"name":"departmentId","in":"path","required":true,"schema":{"type":"string","format":"uuid"}}],"responses":{"default":{"$ref":"#/components/responses/SeeRuntimeContract"}}}
     },
     "/api/v1/organizations/{id}/legal-entities/{legalEntityId}": {
-      "patch": {"tags":["Organizations"],"x-implementation-status":"planned","parameters":[{"name":"id","in":"path","required":true,"schema":{"type":"string","format":"uuid"}},{"name":"legalEntityId","in":"path","required":true,"schema":{"type":"string","format":"uuid"}}],"responses":{"default":{"$ref":"#/components/responses/SeeRuntimeContract"}}}
+      "patch": {"tags":["Organizations"],"x-implementation-status":"available","parameters":[{"name":"id","in":"path","required":true,"schema":{"type":"string","format":"uuid"}},{"name":"legalEntityId","in":"path","required":true,"schema":{"type":"string","format":"uuid"}}],"responses":{"default":{"$ref":"#/components/responses/SeeRuntimeContract"}}}
     },
     "/api/v1/organizations/{id}/brands/{brandId}": {
-      "patch": {"tags":["Organizations"],"x-implementation-status":"planned","parameters":[{"name":"id","in":"path","required":true,"schema":{"type":"string","format":"uuid"}},{"name":"brandId","in":"path","required":true,"schema":{"type":"string","format":"uuid"}}],"responses":{"default":{"$ref":"#/components/responses/SeeRuntimeContract"}}}
+      "patch": {"tags":["Organizations"],"x-implementation-status":"available","parameters":[{"name":"id","in":"path","required":true,"schema":{"type":"string","format":"uuid"}},{"name":"brandId","in":"path","required":true,"schema":{"type":"string","format":"uuid"}}],"responses":{"default":{"$ref":"#/components/responses/SeeRuntimeContract"}}}
     },
     "/api/v1/organizations/{id}/regions/{regionId}": {
-      "patch": {"tags":["Organizations"],"x-implementation-status":"planned","parameters":[{"name":"id","in":"path","required":true,"schema":{"type":"string","format":"uuid"}},{"name":"regionId","in":"path","required":true,"schema":{"type":"string","format":"uuid"}}],"responses":{"default":{"$ref":"#/components/responses/SeeRuntimeContract"}}}
+      "patch": {"tags":["Organizations"],"x-implementation-status":"available","parameters":[{"name":"id","in":"path","required":true,"schema":{"type":"string","format":"uuid"}},{"name":"regionId","in":"path","required":true,"schema":{"type":"string","format":"uuid"}}],"responses":{"default":{"$ref":"#/components/responses/SeeRuntimeContract"}}}
     },
     "/api/v1/organizations/{id}/memberships/{membershipId}": {
       "patch": {"tags":["Organizations"],"x-implementation-status":"planned","parameters":[{"name":"id","in":"path","required":true,"schema":{"type":"string","format":"uuid"}},{"name":"membershipId","in":"path","required":true,"schema":{"type":"string","format":"uuid"}}],"responses":{"default":{"$ref":"#/components/responses/SeeRuntimeContract"}}},

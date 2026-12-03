@@ -22,6 +22,10 @@ public sealed class SmartHireDbContext(DbContextOptions<SmartHireDbContext> opti
         base.OnModelCreating(builder);
         ConfigureOrganizations(builder);
         builder.ApplyConfiguration(new DepartmentConfiguration());
+        builder.ApplyConfiguration(new OrganizationCatalogConfiguration());
+        OrganizationCatalogConfiguration.ConfigureTable(builder.Entity<LegalEntity>(), "legal_entities");
+        OrganizationCatalogConfiguration.ConfigureTable(builder.Entity<Brand>(), "brands");
+        OrganizationCatalogConfiguration.ConfigureTable(builder.Entity<Region>(), "regions");
         ConfigureMemberships(builder);
         builder.ApplyConfiguration(new SessionConfiguration());
         builder.ApplyConfiguration(new RefreshTokenConfiguration());

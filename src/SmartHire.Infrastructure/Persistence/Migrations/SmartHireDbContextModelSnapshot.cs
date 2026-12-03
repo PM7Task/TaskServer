@@ -271,6 +271,49 @@ namespace SmartHire.Infrastructure.Persistence.Migrations
                         });
                 });
 
+            modelBuilder.Entity("SmartHire.Domain.Organizations.OrganizationCatalogEntry", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uuid")
+                        .HasColumnName("id");
+
+                    b.Property<string>("Code")
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)")
+                        .HasColumnName("code");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("created_at");
+
+                    b.Property<string>("Name")
+                        .IsRequired()
+                        .HasMaxLength(200)
+                        .HasColumnType("character varying(200)")
+                        .HasColumnName("name");
+
+                    b.Property<Guid>("OrganizationId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("organization_id");
+
+                    b.Property<DateTimeOffset>("UpdatedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("updated_at");
+
+                    b.Property<int>("Version")
+                        .IsConcurrencyToken()
+                        .HasColumnType("integer")
+                        .HasColumnName("version");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("OrganizationId");
+
+                    b.ToTable((string)null);
+
+                    b.UseTpcMappingStrategy();
+                });
+
             modelBuilder.Entity("SmartHire.Infrastructure.Identity.AccountGrant", b =>
                 {
                     b.Property<Guid>("Id")
@@ -511,6 +554,48 @@ namespace SmartHire.Infrastructure.Persistence.Migrations
                         });
                 });
 
+            modelBuilder.Entity("SmartHire.Domain.Organizations.Brand", b =>
+                {
+                    b.HasBaseType("SmartHire.Domain.Organizations.OrganizationCatalogEntry");
+
+                    b.ToTable("brands", null, t =>
+                        {
+                            t.HasCheckConstraint("ck_brands_name", "length(btrim(name)) > 0");
+
+                            t.HasCheckConstraint("ck_brands_timestamps", "updated_at >= created_at");
+
+                            t.HasCheckConstraint("ck_brands_version", "version >= 1");
+                        });
+                });
+
+            modelBuilder.Entity("SmartHire.Domain.Organizations.LegalEntity", b =>
+                {
+                    b.HasBaseType("SmartHire.Domain.Organizations.OrganizationCatalogEntry");
+
+                    b.ToTable("legal_entities", null, t =>
+                        {
+                            t.HasCheckConstraint("ck_legal_entities_name", "length(btrim(name)) > 0");
+
+                            t.HasCheckConstraint("ck_legal_entities_timestamps", "updated_at >= created_at");
+
+                            t.HasCheckConstraint("ck_legal_entities_version", "version >= 1");
+                        });
+                });
+
+            modelBuilder.Entity("SmartHire.Domain.Organizations.Region", b =>
+                {
+                    b.HasBaseType("SmartHire.Domain.Organizations.OrganizationCatalogEntry");
+
+                    b.ToTable("regions", null, t =>
+                        {
+                            t.HasCheckConstraint("ck_regions_name", "length(btrim(name)) > 0");
+
+                            t.HasCheckConstraint("ck_regions_timestamps", "updated_at >= created_at");
+
+                            t.HasCheckConstraint("ck_regions_version", "version >= 1");
+                        });
+                });
+
             modelBuilder.Entity("Microsoft.AspNetCore.Identity.IdentityRoleClaim<System.Guid>", b =>
                 {
                     b.HasOne("Microsoft.AspNetCore.Identity.IdentityRole<System.Guid>", null)
@@ -588,6 +673,15 @@ namespace SmartHire.Infrastructure.Persistence.Migrations
                     b.HasOne("SmartHire.Infrastructure.Identity.SmartHireUser", null)
                         .WithMany()
                         .HasForeignKey("UserId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("SmartHire.Domain.Organizations.OrganizationCatalogEntry", b =>
+                {
+                    b.HasOne("SmartHire.Domain.Organizations.Organization", null)
+                        .WithMany()
+                        .HasForeignKey("OrganizationId")
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();
                 });

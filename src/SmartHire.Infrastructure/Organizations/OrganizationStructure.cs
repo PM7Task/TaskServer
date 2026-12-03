@@ -45,15 +45,26 @@ internal sealed class OrganizationStructure(SmartHireDbContext database, TimePro
             return new Result<PagedResult<DepartmentSummary>>.Failure("not_found");
         }
 
-        var query = database.Departments.Where(row => row.OrganizationId == organizationId);
-        var total = await query.LongCountAsync(cancellationToken);
-        var offset = ((long)page.Page - 1) * page.PageSize;
-        var items = offset < total && offset <= int.MaxValue
-            ? await query.OrderBy(row => row.Name).ThenBy(row => row.Id).Skip((int)offset).Take(page.PageSize)
-                .Select(row => new DepartmentSummary(row.Id, row.OrganizationId, row.ParentId, row.Name, row.Version, row.UpdatedAt))
-                .ToArrayAsync(cancellationToken)
-            : [];
-        return new Result<PagedResult<DepartmentSummary>>.Success(new PagedResult<DepartmentSummary>(items, page.Page, page.PageSize, total));
+        var query = database.Departments.Where(row => row.OrganizationId == organizationId)
+            .OrderBy(row => row.Name).ThenBy(row => row.Id)
+            .Select(row => new DepartmentSummary(row.Id, row.OrganizationId, row.ParentId, row.Name, row.Version, row.UpdatedAt));
+        return await ToPageAsync(query, page, cancellationToken);
+    }
+
+    public async Task<Result<PagedResult<OrganizationMembershipSummary>>> ListMembershipsAsync(SessionActor actor, Guid organizationId,
+        PageRequest page, CancellationToken cancellationToken)
+    {
+        if (MutationError(actor, organizationId) is string error)
+        {
+            return new Result<PagedResult<OrganizationMembershipSummary>>.Failure(error);
+        }
+
+        var query = from membership in database.Memberships
+                    where membership.OrganizationId == organizationId
+                    join user in database.Users on membership.UserId equals user.Id
+                    orderby user.DisplayName, membership.Id
+                    select new OrganizationMembershipSummary(membership.Id, membership.UserId, user.DisplayName, membership.Role);
+        return await ToPageAsync(query, page, cancellationToken);
     }
 
     public async Task<Result<DepartmentSummary>> CreateDepartmentAsync(SessionActor actor, Guid organizationId, CreateDepartmentRequest request,
@@ -155,4 +166,14 @@ internal sealed class OrganizationStructure(SmartHireDbContext database, TimePro
 
     private static DepartmentSummary ToSummary(Department department) =>
         new(department.Id, department.OrganizationId, department.ParentId, department.Name, department.Version, department.UpdatedAt);
+
+    private static async Task<Result<PagedResult<T>>> ToPageAsync<T>(IQueryable<T> query, PageRequest request, CancellationToken cancellationToken)
+    {
+        var total = await query.LongCountAsync(cancellationToken);
+        var offset = ((long)request.Page - 1) * request.PageSize;
+        var items = offset < total && offset <= int.MaxValue
+            ? await query.Skip((int)offset).Take(request.PageSize).ToArrayAsync(cancellationToken)
+            : [];
+        return new Result<PagedResult<T>>.Success(new PagedResult<T>(items, request.Page, request.PageSize, total));
+    }
 }

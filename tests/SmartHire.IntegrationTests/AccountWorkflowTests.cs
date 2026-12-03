@@ -257,6 +257,65 @@ public sealed class AccountWorkflowTests
         }
     }
 
+    [Fact(SkipUnless = nameof(DatabaseAvailable), Skip = "Requires Docker or a disposable PostgreSQL instance.")]
+    public async Task TenantCatalogsExposeOnlyScopedRecordsAndEnforceVersions()
+    {
+        var cancellation = TestContext.Current.CancellationToken;
+        await using var postgres = await PostgresTestDatabase.StartAsync(cancellation);
+        using var mailbox = new TestMailbox();
+        await using var application = new WebApplicationFactory<Program>();
+        await using var factory = Configure(application, postgres, mailbox);
+        var password = Password();
+        await PrepareAsync(factory, password, cancellation);
+        using var client = factory.CreateClient();
+
+        var administrator = await LoginAsync(client, "admin@example.invalid", password, cancellation);
+        var hr = await LoginAsync(client, "hr@example.invalid", password, cancellation);
+        var outsider = await LoginAsync(client, "second-hr@example.invalid", password, cancellation);
+        var home = administrator.Context.OrganizationId!.Value;
+        var foreign = outsider.Context.OrganizationId!.Value;
+
+        foreach (var category in new[] { "legal-entities", "brands", "regions" })
+        {
+            var path = $"/api/v1/organizations/{home}/{category}";
+            Authorize(client, administrator);
+            using var created = await client.PostAsJsonAsync(path, new CreateCatalogEntryRequest("Synthetic reference", "TEST"), cancellation);
+            Assert.Equal(HttpStatusCode.Created, created.StatusCode);
+            var entry = await ReadAsync<CatalogEntrySummary>(created, cancellation);
+            using var changed = await client.PatchAsJsonAsync($"{path}/{entry.Id}",
+                new UpdateCatalogEntryRequest("Updated reference", null, entry.Version), cancellation);
+            var revision = await ReadAsync<CatalogEntrySummary>(changed, cancellation);
+            Assert.Equal(2, revision.Version);
+            Assert.Null(revision.Code);
+            using var stale = await client.PatchAsJsonAsync($"{path}/{entry.Id}",
+                new UpdateCatalogEntryRequest("Stale reference", "IGNORED", entry.Version), cancellation);
+            Assert.Equal(HttpStatusCode.Conflict, stale.StatusCode);
+
+            Authorize(client, hr);
+            using var visible = await client.GetAsync(path, cancellation);
+            Assert.Equal(entry.Id, Assert.Single((await ReadAsync<PagedResult<CatalogEntrySummary>>(visible, cancellation)).Items).Id);
+            using var denied = await client.PostAsJsonAsync(path, new CreateCatalogEntryRequest("Denied", null), cancellation);
+            Assert.Equal(HttpStatusCode.Forbidden, denied.StatusCode);
+
+            Authorize(client, outsider);
+            using var outsideList = await client.GetAsync(path, cancellation);
+            Assert.Equal(HttpStatusCode.NotFound, outsideList.StatusCode);
+            using var ownEmpty = await client.GetAsync($"/api/v1/organizations/{foreign}/{category}", cancellation);
+            Assert.Empty((await ReadAsync<PagedResult<CatalogEntrySummary>>(ownEmpty, cancellation)).Items);
+        }
+
+        Authorize(client, administrator);
+        using var members = await client.GetAsync($"/api/v1/organizations/{home}/memberships", cancellation);
+        var page = await ReadAsync<PagedResult<OrganizationMembershipSummary>>(members, cancellation);
+        Assert.Equal(4, page.Total);
+        Assert.DoesNotContain(page.Items, item => item.UserId == outsider.User.Id);
+        using var unknownMembers = await client.GetAsync($"/api/v1/organizations/{foreign}/memberships", cancellation);
+        Assert.Equal(HttpStatusCode.NotFound, unknownMembers.StatusCode);
+        Authorize(client, hr);
+        using var deniedMembers = await client.GetAsync($"/api/v1/organizations/{home}/memberships", cancellation);
+        Assert.Equal(HttpStatusCode.Forbidden, deniedMembers.StatusCode);
+    }
+
     private static WebApplicationFactory<Program> Configure(WebApplicationFactory<Program> application, PostgresTestDatabase postgres,
         TestMailbox mailbox)
     {

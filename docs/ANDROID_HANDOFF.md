@@ -39,6 +39,9 @@ HTTP предназначен для локального отладочного
 | GET `/organizations/{id}/departments` | Активный служебный контекст | `page`, `pageSize` | 200, список подразделений |
 | POST `/organizations/{id}/departments` | Admin активной организации | `{name,parentId}`, `parentId` nullable | 201, созданное подразделение |
 | PATCH `/organizations/{id}/departments/{departmentId}` | Admin активной организации | `{name,parentId,version}` | 200, актуальное подразделение |
+| GET `/organizations/{id}/memberships` | Admin активной организации | `page`, `pageSize` | 200, список `{id,userId,displayName,role}` |
+| GET `/organizations/{id}/legal-entities`, `/organizations/{id}/brands`, `/organizations/{id}/regions` | Активный служебный контекст | `page`, `pageSize` | 200, пагинированный справочник |
+| POST в те же справочники, PATCH элемента по его UUID | Admin активной организации | `{name,code}`, для PATCH также `version` | 201 при создании, 200 при изменении |
 | GET `/security-events` | Admin активной организации | `page`, `pageSize` | 200, события безопасности своей организации |
 
 В `AuthResponse` поля `accessToken` и `refreshToken` — строки, `expiresIn` — число секунд, `user` содержит UUID `id` и строку `displayName`, `context` имеет вид ниже. Элемент списка сессий содержит `id`, nullable `membershipId`, `createdAt`, `expiresAt` и `current`. Элемент списка членств содержит `id`, `organizationId`, `organizationName` и `role`. Списки обёрнуты в `{items,page,pageSize,total}`. Нумерация начинается с 1, стандартный размер 20, максимум 100.

@@ -1,7 +1,6 @@
 using System.ComponentModel.DataAnnotations;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
-using SmartHire.Api.Errors;
 using SmartHire.Api.Identity;
 using SmartHire.Application.Common;
 using SmartHire.Application.Identity;
@@ -23,7 +22,7 @@ public sealed class OrganizationStructureController(IOrganizationStructure struc
     public async Task<IActionResult> Update(Guid id, UpdateOrganizationRequest request, CancellationToken cancellationToken)
     {
         var actor = JwtAccessTokens.GetActor(User);
-        return actor is null ? Unauthorized() : ToResponse(await structure.UpdateAsync(actor, id, request, cancellationToken));
+        return actor is null ? Unauthorized() : this.ToHttpResult(await structure.UpdateAsync(actor, id, request, cancellationToken));
     }
 
     [Authorize(Policy = AccountPermissions.ReadOrganization)]
@@ -36,7 +35,20 @@ public sealed class OrganizationStructureController(IOrganizationStructure struc
     {
         var actor = JwtAccessTokens.GetActor(User);
         return actor is null ? Unauthorized() :
-            ToResponse(await structure.ListDepartmentsAsync(actor, id, new PageRequest { Page = page, PageSize = pageSize }, cancellationToken));
+            this.ToHttpResult(await structure.ListDepartmentsAsync(actor, id, new PageRequest { Page = page, PageSize = pageSize }, cancellationToken));
+    }
+
+    [HttpGet("memberships")]
+    [ProducesResponseType<PagedResult<OrganizationMembershipSummary>>(StatusCodes.Status200OK)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status403Forbidden)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status404NotFound)]
+    public async Task<IActionResult> ListMemberships(Guid id, CancellationToken cancellationToken,
+        [FromQuery, Range(1, int.MaxValue)] int page = PageRequest.DefaultPage,
+        [FromQuery, Range(1, PageRequest.MaxPageSize)] int pageSize = PageRequest.DefaultPageSize)
+    {
+        var actor = JwtAccessTokens.GetActor(User);
+        return actor is null ? Unauthorized() :
+            this.ToHttpResult(await structure.ListMembershipsAsync(actor, id, new PageRequest { Page = page, PageSize = pageSize }, cancellationToken));
     }
 
     [HttpPost("departments")]
@@ -48,7 +60,7 @@ public sealed class OrganizationStructureController(IOrganizationStructure struc
     {
         var actor = JwtAccessTokens.GetActor(User);
         return actor is null ? Unauthorized()
-            : ToResponse(await structure.CreateDepartmentAsync(actor, id, request, cancellationToken), StatusCodes.Status201Created);
+            : this.ToHttpResult(await structure.CreateDepartmentAsync(actor, id, request, cancellationToken), StatusCodes.Status201Created);
     }
 
     [HttpPatch("departments/{departmentId:guid}")]
@@ -62,24 +74,6 @@ public sealed class OrganizationStructureController(IOrganizationStructure struc
     {
         var actor = JwtAccessTokens.GetActor(User);
         return actor is null ? Unauthorized() :
-            ToResponse(await structure.UpdateDepartmentAsync(actor, id, departmentId, request, cancellationToken));
-    }
-
-    private ObjectResult ToResponse<T>(Result<T> result, int successStatus = StatusCodes.Status200OK)
-    {
-        if (result is Result<T>.Success success)
-        {
-            return StatusCode(successStatus, success.Value);
-        }
-
-        var code = ((Result<T>.Failure)result).Code;
-        var status = code switch
-        {
-            "not_found" => StatusCodes.Status404NotFound,
-            "forbidden" => StatusCodes.Status403Forbidden,
-            "version_conflict" => StatusCodes.Status409Conflict,
-            _ => StatusCodes.Status400BadRequest
-        };
-        return ApiProblemDetails.ForCode(this, status, code);
+            this.ToHttpResult(await structure.UpdateDepartmentAsync(actor, id, departmentId, request, cancellationToken));
     }
 }
