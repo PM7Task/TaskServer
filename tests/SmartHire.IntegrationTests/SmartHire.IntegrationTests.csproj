@@ -1,0 +1,18 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <IsTestProject>true</IsTestProject>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Microsoft.AspNetCore.Mvc.Testing" />
+    <PackageReference Include="Microsoft.NET.Test.Sdk" />
+    <PackageReference Include="xunit.v3" />
+    <PackageReference Include="xunit.runner.visualstudio" PrivateAssets="all" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="../../src/SmartHire.Api/SmartHire.Api.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <None Include="../../docs/openapi-planned.json" Link="openapi-planned.json" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+</Project>
