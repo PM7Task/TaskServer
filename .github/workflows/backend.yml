@@ -16,7 +16,9 @@ jobs:
         with:
           global-json-file: global.json
       - run: dotnet restore SmartHire.slnx --locked-mode
+      - run: dotnet tool restore
       - run: dotnet build SmartHire.slnx --configuration Release --no-restore
+      - run: dotnet ef migrations has-pending-model-changes --configuration Release --no-build --project src/SmartHire.Infrastructure --startup-project src/SmartHire.Api
       - run: dotnet test SmartHire.slnx --configuration Release --no-build
         env:
           SMARTHIRE_TEST_CONTAINERS: '1'

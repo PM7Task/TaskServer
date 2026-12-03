@@ -2,10 +2,13 @@ using System.Text.Json;
 using System.Text.Json.Serialization;
 using SmartHire.Api.Errors;
 using SmartHire.Api.Health;
+using SmartHire.Infrastructure.Identity;
 using SmartHire.Infrastructure.Persistence;
 
-var builder = WebApplication.CreateBuilder(args);
+var seedDemo = args is ["--seed-demo"];
+var builder = WebApplication.CreateBuilder(seedDemo ? [] : args);
 builder.Services.AddSmartHirePostgres(builder.Configuration);
+builder.Services.AddSmartHireIdentity();
 builder.Services.AddHealthChecks().AddCheck<PostgresReadinessCheck>("postgres", tags: [HealthEndpoints.ReadinessTag], timeout: TimeSpan.FromSeconds(5));
 builder.Services.AddProblemDetails(options => options.CustomizeProblemDetails = ApiProblemDetails.Customize);
 builder.Services.AddSingleton(TimeProvider.System);
@@ -17,7 +20,15 @@ builder.Services.AddControllers().AddJsonOptions(options =>
 builder.Services.ConfigureHttpJsonOptions(options => ConfigureJson(options.SerializerOptions));
 builder.Services.AddOpenApi();
 
-var app = builder.Build();
+await using var app = builder.Build();
+if (seedDemo)
+{
+    DemoDataSeeder.EnsureAllowed(app.Environment);
+    await using var scope = app.Services.CreateAsyncScope();
+    var seeder = scope.ServiceProvider.GetRequiredService<DemoDataSeeder>();
+    await seeder.SeedAsync(app.Configuration["DemoSeed:Password"], app.Lifetime.ApplicationStopping);
+    return;
+}
 app.UseExceptionHandler();
 app.UseStatusCodePages();
 app.MapControllers();
@@ -30,7 +41,7 @@ if (app.Environment.IsDevelopment())
 
 app.MapSmartHireHealth();
 
-app.Run();
+await app.RunAsync();
 
 static void ConfigureJson(JsonSerializerOptions options)
 {

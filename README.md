@@ -36,7 +36,13 @@ dotnet test SmartHire.slnx --no-build
 dotnet format SmartHire.slnx --no-restore --verify-no-changes
 ```
 
-`SMARTHIRE_TEST_CONTAINERS=1` включает проверку на PostgreSQL через Testcontainers. Для проверки на уже запущенном локальном PostgreSQL задайте `SMARTHIRE_TEST_POSTGRES` со строкой подключения к отдельной пустой базе с именем `smarthire_test_*`.
+`SMARTHIRE_TEST_CONTAINERS=1` включает проверку на PostgreSQL через Testcontainers. Для проверки на отдельном локальном экземпляре PostgreSQL задайте `SMARTHIRE_TEST_POSTGRES` со строкой подключения к служебной базе, обычно `postgres`. Тесты создают и удаляют собственные базы `smarthire_test_*`. Тестовому пользователю требуется право `CREATEDB`.
+
+## Демонстрационные аккаунты
+
+После миграций задайте `DemoSeed__Password` через окружение и выполните `dotnet run --project src/SmartHire.Api -- --seed-demo` в `Development` или `Testing`. Пароль должен соответствовать правилам Identity, включая длину от 12 символов. Храните его в защищённом локальном хранилище и передавайте процессу через переменную окружения.
+
+Кандидат, HR, руководитель, интервьюер и администратор используют адреса `candidate`, `hr`, `manager`, `interviewer` и `admin` в домене `@example.invalid`. `second-hr@example.invalid` относится ко второй организации. Повторный запуск сохраняет уже созданные записи и пароли. Маршруты входа добавляются в BE-005.
 
 Структура решения описана в [архитектуре](docs/architecture.md). Требования к `/api/v1` зафиксированы в [общем контракте версии 1.0](docs/SHARED_CONTRACT.md).
 
