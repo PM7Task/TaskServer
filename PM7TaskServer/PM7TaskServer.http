@@ -1,0 +1,6 @@
+@PM7TaskServer_HostAddress = http://localhost:5119
+
+GET {{PM7TaskServer_HostAddress}}/weatherforecast/
+Accept: application/json
+
+###
