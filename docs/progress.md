@@ -20,6 +20,8 @@
 - `dotnet format SmartHire.slnx --no-restore --verify-no-changes` завершился успешно. Для запуска форматтера потребовался доступ к локальному каналу MSBuild вне песочницы.
 - `dotnet build SmartHire.slnx -c Release --no-restore --disable-build-servers -m:1` завершился без ошибок и предупреждений.
 - `dotnet test SmartHire.slnx -c Release --no-build --disable-build-servers -m:1` — 10 пройдено, 0 неуспешных, 0 пропущенных. Покрытие доменной логики пока не измерялось.
+- Запустили собранный `SmartHire.Api.dll` на Kestrel в `Development` с `--urls http://127.0.0.1:0`. Маршруты `/health/live`, `/openapi/v1.json` и `/swagger/index.html` вернули HTTP 200. Для HTTP-запросов к локальному порту потребовался запуск проверки вне песочницы.
+- Первый коммит `9bb6271` отправлен в ветку `smarthire/be-001` репозитория `PM7Task/TaskServer`. Хеш подтверждён по удалённой ветке.
 
 ### Следующая задача
 
