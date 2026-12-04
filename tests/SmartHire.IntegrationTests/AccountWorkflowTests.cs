@@ -9,10 +9,12 @@ using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using SmartHire.Application.Applications;
 using SmartHire.Application.Common;
 using SmartHire.Application.Identity;
 using SmartHire.Application.Organizations;
 using SmartHire.Application.Vacancies;
+using SmartHire.Domain.Applications;
 using SmartHire.Domain.Identity;
 using SmartHire.Domain.Organizations;
 using SmartHire.Domain.Vacancies;
@@ -930,6 +932,146 @@ public sealed class AccountWorkflowTests
         Assert.Equal(HttpStatusCode.NotFound, nowUnavailable.StatusCode);
         using var originalDraft = await client.GetAsync($"{vacancies}/{vacancy.Id}", cancellation);
         Assert.Equal(selection, (await ReadAsync<StaffVacancyDetail>(originalDraft, cancellation)).Template);
+    }
+
+    [Fact(SkipUnless = nameof(DatabaseAvailable), Skip = "Requires Docker or a disposable PostgreSQL instance.")]
+    public async Task CandidatesSubmitExactlyOnceAndSeeOnlyTheirApplicationHistory()
+    {
+        var cancellation = TestContext.Current.CancellationToken;
+        await using var postgres = await PostgresTestDatabase.StartAsync(cancellation);
+        using var mailbox = new TestMailbox();
+        await using var application = new WebApplicationFactory<Program>();
+        await using var factory = Configure(application, postgres, mailbox);
+        var password = Password();
+        await PrepareAsync(factory, password, cancellation);
+        using var client = factory.CreateClient();
+        var hr = await LoginAsync(client, "hr@example.invalid", password, cancellation);
+        var secondHr = await LoginAsync(client, "second-hr@example.invalid", password, cancellation);
+        var candidate = await LoginAsync(client, "candidate@example.invalid", password, cancellation);
+        using var registration = await client.PostAsJsonAsync("/api/v1/auth/register",
+            new RegisterRequest("other-candidate@example.invalid", password, "Second candidate"), cancellation);
+        var otherCandidate = await ReadAsync<AuthResponse>(registration, cancellation);
+
+        var now = DateTimeOffset.UtcNow;
+        var organization = hr.Context.OrganizationId!.Value;
+        var published = BuildVacancy(organization, "Candidate support", now, published: true);
+        var sameOrganization = BuildVacancy(organization, "Analyst", now, published: true);
+        var otherOrganization = BuildVacancy(secondHr.Context.OrganizationId!.Value, "Interviewer", now, published: true);
+        var draft = BuildVacancy(organization, "Private draft", now, published: false);
+        var source = new VacancySource(Guid.NewGuid(), organization, "job-board");
+        var publication = new VacancyPublication(Guid.NewGuid(), organization, published.Id, source, "https://example.invalid/job",
+            null, null, hr.Context.MembershipId!.Value, now);
+        await using (var scope = factory.Services.CreateAsyncScope())
+        {
+            var database = scope.ServiceProvider.GetRequiredService<SmartHireDbContext>();
+            database.AddRange(published, sameOrganization, otherOrganization, draft, source, publication);
+            await database.SaveChangesAsync(cancellation);
+        }
+
+        const string applications = "/api/v1/applications";
+        var request = new ApplyForVacancyRequest(published.Id, publication.Id);
+        var key = Guid.NewGuid();
+        Authorize(client, hr);
+        using var staffDenied = await SubmitApplicationAsync(client, request, key, cancellation);
+        Assert.Equal(HttpStatusCode.Forbidden, staffDenied.StatusCode);
+        Authorize(client, candidate);
+        using var missingKey = await client.PostAsJsonAsync(applications, request, cancellation);
+        Assert.Equal(HttpStatusCode.BadRequest, missingKey.StatusCode);
+        using var hidden = await SubmitApplicationAsync(client, new ApplyForVacancyRequest(draft.Id), key, cancellation);
+        Assert.Equal(HttpStatusCode.NotFound, hidden.StatusCode);
+
+        var parallel = await Task.WhenAll(SubmitApplicationAsync(client, request, key, cancellation),
+            SubmitApplicationAsync(client, request, key, cancellation));
+        using var firstResponse = parallel[0];
+        using var secondResponse = parallel[1];
+        Assert.Equal(HttpStatusCode.Created, firstResponse.StatusCode);
+        Assert.Equal(HttpStatusCode.Created, secondResponse.StatusCode);
+        var first = await ReadAsync<CandidateApplicationDetail>(firstResponse, cancellation);
+        var second = await ReadAsync<CandidateApplicationDetail>(secondResponse, cancellation);
+        Assert.Equal(first.Id, second.Id);
+        Assert.Equal(first.UpdatedAt, second.UpdatedAt);
+        Assert.Equal(ApplicationStage.New, first.CanonicalStage);
+        Assert.Equal("withdraw", Assert.Single(first.AllowedActions));
+        using var duplicate = await SubmitApplicationAsync(client, request, Guid.NewGuid(), cancellation);
+        Assert.Equal(HttpStatusCode.Conflict, duplicate.StatusCode);
+
+        using var conflictingPayload = await SubmitApplicationAsync(client, new ApplyForVacancyRequest(sameOrganization.Id), key, cancellation);
+        Assert.Equal(HttpStatusCode.Conflict, conflictingPayload.StatusCode);
+        using var invalidSource = await SubmitApplicationAsync(client, new ApplyForVacancyRequest(sameOrganization.Id, publication.Id), Guid.NewGuid(), cancellation);
+        Assert.Equal(HttpStatusCode.BadRequest, invalidSource.StatusCode);
+        using var otherTenant = await SubmitApplicationAsync(client, new ApplyForVacancyRequest(otherOrganization.Id), key, cancellation);
+        Assert.Equal(HttpStatusCode.Created, otherTenant.StatusCode);
+
+        var path = $"{applications}/{first.Id}";
+        using var detail = await client.GetAsync(path, cancellation);
+        var publicShape = await ReadAsync<JsonElement>(detail, cancellation);
+        Assert.False(publicShape.TryGetProperty("candidateId", out _));
+        Assert.False(publicShape.TryGetProperty("organizationId", out _));
+        Assert.False(publicShape.TryGetProperty("publicationId", out _));
+        Authorize(client, otherCandidate);
+        using var foreignTimeline = await client.GetAsync($"{path}/timeline", cancellation);
+        Assert.Equal(HttpStatusCode.NotFound, foreignTimeline.StatusCode);
+        using var foreignWithdraw = await client.PostAsJsonAsync($"{path}/withdraw", new WithdrawApplicationRequest(1), cancellation);
+        Assert.Equal(HttpStatusCode.NotFound, foreignWithdraw.StatusCode);
+
+        Authorize(client, candidate);
+        using var withdrawn = await client.PostAsJsonAsync($"{path}/withdraw", new WithdrawApplicationRequest(first.Version), cancellation);
+        var after = await ReadAsync<CandidateApplicationDetail>(withdrawn, cancellation);
+        Assert.Equal(ApplicationStage.Withdrawn, after.CanonicalStage);
+        Assert.Empty(after.AllowedActions);
+        using var stale = await client.PostAsJsonAsync($"{path}/withdraw", new WithdrawApplicationRequest(first.Version), cancellation);
+        Assert.Equal(HttpStatusCode.Conflict, stale.StatusCode);
+        using var ownTimeline = await client.GetAsync($"{path}/timeline", cancellation);
+        var events = (await ReadAsync<PagedResult<CandidateApplicationEvent>>(ownTimeline, cancellation)).Items;
+        Assert.Equal([ApplicationStage.New, ApplicationStage.Withdrawn], events.Select(item => item.CanonicalStage));
+        using var ownList = await client.GetAsync("/api/v1/me/applications?stage=withdrawn&search=SUPPORT", cancellation);
+        Assert.Equal(first.Id, Assert.Single((await ReadAsync<PagedResult<CandidateApplicationDetail>>(ownList, cancellation)).Items).Id);
+
+        using var replay = await SubmitApplicationAsync(client, request, key, cancellation);
+        var original = await ReadAsync<CandidateApplicationDetail>(replay, cancellation);
+        Assert.Equal(first.Id, original.Id);
+        Assert.Equal(first.Version, original.Version);
+        Assert.Equal(ApplicationStage.New, original.CanonicalStage);
+        await using (var scope = factory.Services.CreateAsyncScope())
+        {
+            var database = scope.ServiceProvider.GetRequiredService<SmartHireDbContext>();
+            await database.Database.ExecuteSqlInterpolatedAsync($"""
+                UPDATE application_submissions SET expires_at = {now.AddHours(-1)}
+                WHERE organization_id = {organization} AND candidate_id = {candidate.User.Id} AND key = {key}
+                """, cancellation);
+        }
+
+        using var newApplication = await SubmitApplicationAsync(client, request, key, cancellation);
+        Assert.Equal(HttpStatusCode.Created, newApplication.StatusCode);
+        Assert.NotEqual(first.Id, (await ReadAsync<CandidateApplicationDetail>(newApplication, cancellation)).Id);
+
+        Authorize(client, otherCandidate);
+        var simultaneous = await Task.WhenAll(SubmitApplicationAsync(client, request, key, cancellation),
+            SubmitApplicationAsync(client, request, Guid.NewGuid(), cancellation));
+        using var accepted = Assert.Single(simultaneous, response => response.StatusCode == HttpStatusCode.Created);
+        using var rejected = Assert.Single(simultaneous, response => response.StatusCode == HttpStatusCode.Conflict);
+        Assert.NotEqual(first.Id, (await ReadAsync<CandidateApplicationDetail>(accepted, cancellation)).Id);
+    }
+
+    private static Vacancy BuildVacancy(Guid organizationId, string title, DateTimeOffset now, bool published)
+    {
+        var vacancy = new Vacancy(Guid.NewGuid(), organizationId, title, "Almaty", EmploymentType.FullTime, now);
+        if (published)
+        {
+            vacancy.Submit(now);
+            vacancy.Approve(now);
+            vacancy.Publish(now);
+        }
+
+        return vacancy;
+    }
+
+    private static async Task<HttpResponseMessage> SubmitApplicationAsync(HttpClient client, ApplyForVacancyRequest payload, Guid key,
+        CancellationToken cancellationToken)
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Post, "/api/v1/applications") { Content = JsonContent.Create(payload, options: Json) };
+        request.Headers.Add("Idempotency-Key", key.ToString());
+        return await client.SendAsync(request, cancellationToken);
     }
 
     private static WebApplicationFactory<Program> Configure(WebApplicationFactory<Program> application, PostgresTestDatabase postgres,

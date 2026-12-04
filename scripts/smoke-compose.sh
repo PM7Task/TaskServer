@@ -53,6 +53,7 @@ for pair in candidate:candidate hr:hr manager:hiringManager interviewer:intervie
     jq -e --arg role "$role" '.context.role == $role and (.allowedActions | length > 0)' >/dev/null
   printf 'Verified real HTTP login and /me for %s\n' "$role"
   case "$role" in
+    candidate) candidate_token="$token" ;;
     hr) hr_token="$token" ;;
     hiringManager)
       manager_token="$token"
@@ -132,3 +133,20 @@ code="$(curl --fail --silent --show-error -H "Authorization: Bearer $admin_token
 test "$code" = 204
 curl --fail --silent --show-error -H "Authorization: Bearer $hr_token" "$vacancy_path/$templated_vacancy" |
   jq -e --arg id "$template_id" '.template.id == $id and .template.version == 1' >/dev/null
+
+apply_key="$(cat /proc/sys/kernel/random/uuid)"
+application_payload="$(jq -nc --arg id "$vacancy_id" '{vacancyId:$id}')"
+submit_application() {
+  curl --fail --silent --show-error -H "Authorization: Bearer $candidate_token" -H "Idempotency-Key: $apply_key" \
+    -H 'Content-Type: application/json' --data-binary "$application_payload" "$base/api/v1/applications"
+}
+application="$(submit_application)"
+application_id="$(jq -er 'select(.canonicalStage == "new" and .version == 1) | .id' <<<"$application")"
+submit_application | jq -e --arg id "$application_id" '.id == $id and .version == 1' >/dev/null
+application_path="$base/api/v1/applications/$application_id"
+curl --fail --silent --show-error -H "Authorization: Bearer $candidate_token" "$base/api/v1/me/applications" |
+  jq -e --arg id "$application_id" '.total == 1 and .items[0].id == $id' >/dev/null
+curl --fail --silent --show-error -H "Authorization: Bearer $candidate_token" -H 'Content-Type: application/json' \
+  --data-binary '{"version":1}' "$application_path/withdraw" | jq -e '.canonicalStage == "withdrawn" and .version == 2' >/dev/null
+curl --fail --silent --show-error -H "Authorization: Bearer $candidate_token" "$application_path/timeline" |
+  jq -e '(.items | map(.canonicalStage)) == ["new","withdrawn"]' >/dev/null
