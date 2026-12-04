@@ -39,6 +39,8 @@ docker compose exec -T -e "DemoSeed__Password=$demo_password" api dotnet SmartHi
 curl --fail --silent --show-error "$base/health/ready"
 curl --fail --silent --show-error "$base/openapi/v1.json" | jq -e '.paths["/api/v1/me"].get' >/dev/null
 curl --fail --silent --show-error "$base/swagger/index.html" >/dev/null
+curl --fail --silent --show-error "$base/api/v1/public/vacancies?pageSize=1" |
+  jq -e '.page == 1 and .pageSize == 1 and (.items | type == "array")' >/dev/null
 
 for pair in candidate:candidate hr:hr manager:hiringManager interviewer:interviewer admin:admin; do
   account="${pair%%:*}"
