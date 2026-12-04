@@ -14,7 +14,7 @@ public sealed record VacancyContentRequest(
     [Required, MaxLength(50)] string[] Criteria,
     [Range(0, long.MaxValue)] long? SalaryMinMinor = null,
     [Range(0, long.MaxValue)] long? SalaryMaxMinor = null,
-    [RegularExpression(@"\A[A-Z]{3}\z")] string? Currency = null) : IValidatableObject
+    [StringLength(3, MinimumLength = 3), RegularExpression("^[A-Z]{3}$")] string? Currency = null) : IValidatableObject
 {
     public VacancyContent ToContent() => new(Description, Requirements, Responsibilities, Criteria, SalaryMinMinor, SalaryMaxMinor, Currency);
 

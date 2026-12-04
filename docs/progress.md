@@ -145,3 +145,7 @@ GitHub Actions для коммита `8df52aa` успешно запустил �
 Прошли `dotnet build SmartHire.slnx -c Release --no-restore`, `dotnet test SmartHire.slnx -c Release --no-build` (39 тестов на PostgreSQL 17.12), `dotnet format SmartHire.slnx --no-restore --verify-no-changes` и `dotnet ef migrations has-pending-model-changes`. Сценарий `StaffVacancyWorkflowEnforcesAssignmentsScopeAndVersion` проверяет пять ролей, изоляцию организаций, область назначения, отклонение, повторное согласование, конкуренцию и запись аудита. Сгенерированный OpenAPI содержит все 57 доступных операций из плана. В Compose smoke добавлен сценарий HR → согласование руководителем → публикация HR → анонимная карточка. Синтаксис проверен командой `bash -n scripts/smoke-compose.sh`.
 
 В BE-008 остаются шаблоны, управление назначениями после смены ответственного HR и учёт публикаций по каналам и источникам.
+
+На локальном Kestrel с отдельной тестовой базой прошли реальные запросы создания, отправки на согласование, согласования руководителем и публикации HR. Анонимная карточка возвращала 404 до публикации и 200 после неё. HR другой организации получил 404 по служебному адресу той же вакансии.
+
+Полный Compose-стек прошёл свой HTTP-сценарий с миграцией, входом пяти ролей и публикацией вакансии. [Прогон GitHub Actions](https://github.com/PM7Task/TaskServer/actions/runs/47277078330).
