@@ -169,3 +169,11 @@ GitHub Actions для коммита `8df52aa` успешно запустил �
 Android handoff и OpenAPI описывают ответ 204 при передаче и существующий 200 при обычном редактировании. В Compose smoke добавлена смена HR администратором с проверкой доступа прежнего и нового HR. Следующий срез BE-008 — шаблоны вакансий.
 
 Прошли `dotnet build SmartHire.slnx -c Release --no-restore`, `dotnet test SmartHire.slnx -c Release --no-build` (39 тестов), `dotnet format SmartHire.slnx --no-restore --verify-no-changes`, `dotnet ef migrations has-pending-model-changes` и `bash -n scripts/smoke-compose.sh`. PostgreSQL-сценарий подтвердил смену доступа, отказ для членства вне области и для архива, 409 при устаревшей версии, сохранение истории и отсутствие новой версии при повторе назначения.
+
+## 4 декабря 2026 года — BE-008, шаблоны вакансий
+
+Добавлены пять операций `/api/v1/templates/vacancy` для списка, просмотра, создания, новой редакции и архивирования. Администратор управляет шаблонами своей организации, HR читает их и создаёт черновик из конкретной редакции. Миграция `VacancyTemplates` хранит неизменяемые снимки, а внешние ключи связывают исходную версию и вакансию внутри одной организации. В существующих вакансиях без шаблона ссылка остаётся пустой.
+
+Прошли `dotnet build SmartHire.slnx -c Release --no-restore`, `dotnet test SmartHire.slnx -c Release --no-build` (40 тестов, из них 25 интеграционных на PostgreSQL 17.12), `dotnet format SmartHire.slnx --no-restore --verify-no-changes`, `dotnet ef migrations has-pending-model-changes` и `bash -n scripts/smoke-compose.sh`. Сценарий `VacancyTemplatesKeepRevisionsAndCopyOnlyWithinTheOrganization` проверил конфликт устаревшей версии, создание из исторической редакции, сохранение содержимого после архива и изоляцию организаций при чтении и создании. Обновлены Android handoff и OpenAPI, все 65 доступных операций совпали с планом. Compose smoke проверяет создание, новую редакцию, копирование и архивирование шаблона.
+
+Следующий срез — BE-009, создание отклика на опубликованную вакансию и привязка источника. Сквозная приёмка E2E01 продолжится после добавления откликов и воронки.

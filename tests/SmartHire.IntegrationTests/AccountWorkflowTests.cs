@@ -641,15 +641,14 @@ public sealed class AccountWorkflowTests
         }
 
         Authorize(client, recruiter);
-        var request = new CreateVacancyRequest("Support specialist", "Almaty", EmploymentType.FullTime,
-            new VacancyContentRequest("Help customers", ["Kazakh"], ["Answer requests"], ["Clear writing"]),
-            manager.Context.MembershipId!.Value, departmentId);
+        var request = new CreateVacancyRequest(manager.Context.MembershipId!.Value, "Support specialist", "Almaty", EmploymentType.FullTime,
+            new VacancyContentRequest("Help customers", ["Kazakh"], ["Answer requests"], ["Clear writing"]), departmentId);
         using var wrongDepartment = await client.PostAsJsonAsync(vacancies, request with { DepartmentId = siblingId }, Json, cancellation);
         Assert.Equal(HttpStatusCode.BadRequest, wrongDepartment.StatusCode);
         using var wrongManager = await client.PostAsJsonAsync(vacancies, request with { HiringManagerMembershipId = unrelatedManagerId }, Json, cancellation);
         Assert.Equal(HttpStatusCode.BadRequest, wrongManager.StatusCode);
         using var wrongSalary = await client.PostAsJsonAsync(vacancies,
-            request with { Content = request.Content with { SalaryMinMinor = 20, SalaryMaxMinor = 10, Currency = "KZT" } }, Json, cancellation);
+            request with { Content = request.Content! with { SalaryMinMinor = 20, SalaryMaxMinor = 10, Currency = "KZT" } }, Json, cancellation);
         Assert.Equal(HttpStatusCode.BadRequest, wrongSalary.StatusCode);
         using var created = await client.PostAsJsonAsync(vacancies, request, Json, cancellation);
         Assert.Equal(HttpStatusCode.Created, created.StatusCode);
@@ -848,6 +847,89 @@ public sealed class AccountWorkflowTests
         Assert.Equal(2, (await ReadAsync<PagedResult<VacancyPublicationSummary>>(listed, cancellation)).Total);
         using var unchanged = await client.GetAsync(path, cancellation);
         Assert.Equal(vacancy.Version, (await ReadAsync<StaffVacancyDetail>(unchanged, cancellation)).Version);
+    }
+
+    [Fact(SkipUnless = nameof(DatabaseAvailable), Skip = "Requires Docker or a disposable PostgreSQL instance.")]
+    public async Task VacancyTemplatesKeepRevisionsAndCopyOnlyWithinTheOrganization()
+    {
+        var cancellation = TestContext.Current.CancellationToken;
+        await using var postgres = await PostgresTestDatabase.StartAsync(cancellation);
+        using var mailbox = new TestMailbox();
+        await using var application = new WebApplicationFactory<Program>();
+        await using var factory = Configure(application, postgres, mailbox);
+        var password = Password();
+        await PrepareAsync(factory, password, cancellation);
+        using var client = factory.CreateClient();
+        var hr = await LoginAsync(client, "hr@example.invalid", password, cancellation);
+        var manager = await LoginAsync(client, "manager@example.invalid", password, cancellation);
+        var admin = await LoginAsync(client, "admin@example.invalid", password, cancellation);
+        var foreign = await LoginAsync(client, "second-hr@example.invalid", password, cancellation);
+        var foreignManagerId = Guid.NewGuid();
+        await using (var scope = factory.Services.CreateAsyncScope())
+        {
+            var database = scope.ServiceProvider.GetRequiredService<SmartHireDbContext>();
+            database.Memberships.Add(new Membership(foreignManagerId, foreign.Context.OrganizationId!.Value, manager.User.Id, UserRole.HiringManager));
+            await database.SaveChangesAsync(cancellation);
+        }
+
+        const string templates = "/api/v1/templates/vacancy";
+        const string vacancies = "/api/v1/vacancies";
+        var draft = new VacancyTemplateDraft("Support template", "Support specialist", "Almaty", EmploymentType.FullTime,
+            new VacancyContentRequest("Assist customers", ["Kazakh"], ["Answer requests"], ["Clear writing"], 2000, 3000, "KZT"));
+        Authorize(client, hr);
+        using var cannotCreate = await client.PostAsJsonAsync(templates, draft, Json, cancellation);
+        Assert.Equal(HttpStatusCode.Forbidden, cannotCreate.StatusCode);
+
+        Authorize(client, admin);
+        using var created = await client.PostAsJsonAsync(templates, draft, Json, cancellation);
+        Assert.Equal(HttpStatusCode.Created, created.StatusCode);
+        var first = await ReadAsync<VacancyTemplateDetail>(created, cancellation);
+        Assert.Equal(1, first.Version);
+        var path = $"{templates}/{first.Id}";
+        var update = new UpdateVacancyTemplateRequest(1, draft with { Title = "Senior support specialist" });
+        using var revised = await client.PatchAsJsonAsync(path, update, Json, cancellation);
+        Assert.Equal(2, (await ReadAsync<VacancyTemplateDetail>(revised, cancellation)).Version);
+        using var outdated = await client.PatchAsJsonAsync(path, update, Json, cancellation);
+        Assert.Equal(HttpStatusCode.Conflict, outdated.StatusCode);
+
+        Authorize(client, hr);
+        using var list = await client.GetAsync($"{templates}?search=SUPPORT&pageSize=1&sort=name", cancellation);
+        Assert.Equal(2, Assert.Single((await ReadAsync<PagedResult<VacancyTemplateSummary>>(list, cancellation)).Items).Version);
+        using var previous = await client.GetAsync($"{path}?version=1", cancellation);
+        Assert.Equal(draft.Title, (await ReadAsync<VacancyTemplateDetail>(previous, cancellation)).Draft.Title);
+        var selection = new VacancyTemplateReference(first.Id, 1);
+        var createFromTemplate = new { Template = selection, HiringManagerMembershipId = manager.Context.MembershipId };
+        using var copied = await client.PostAsJsonAsync(vacancies, createFromTemplate, Json, cancellation);
+        Assert.Equal(HttpStatusCode.Created, copied.StatusCode);
+        var vacancy = await ReadAsync<StaffVacancyDetail>(copied, cancellation);
+        Assert.Equal(selection, vacancy.Template);
+        Assert.Equal(draft.Title, vacancy.Title);
+        Assert.Equal(draft.Content.Criteria, vacancy.Criteria);
+        Assert.Equal(draft.Content.SalaryMinMinor, vacancy.SalaryMinMinor);
+        Assert.Equal(VacancyStatus.Draft, vacancy.Status);
+        using var mixed = await client.PostAsJsonAsync(vacancies, new { Template = selection, Title = "Override", createFromTemplate.HiringManagerMembershipId },
+            Json, cancellation);
+        Assert.Equal(HttpStatusCode.BadRequest, mixed.StatusCode);
+
+        Authorize(client, foreign);
+        using var hidden = await client.GetAsync(path, cancellation);
+        Assert.Equal(HttpStatusCode.NotFound, hidden.StatusCode);
+        using var foreignList = await client.GetAsync(templates, cancellation);
+        Assert.Empty((await ReadAsync<PagedResult<VacancyTemplateSummary>>(foreignList, cancellation)).Items);
+        using var foreignDraft = await client.PostAsJsonAsync(vacancies,
+            new { Template = selection, HiringManagerMembershipId = foreignManagerId }, Json, cancellation);
+        Assert.Equal(HttpStatusCode.NotFound, foreignDraft.StatusCode);
+
+        Authorize(client, admin);
+        using var staleArchive = await client.DeleteAsync($"{path}?version=1", cancellation);
+        Assert.Equal(HttpStatusCode.Conflict, staleArchive.StatusCode);
+        using var archive = await client.DeleteAsync($"{path}?version=2", cancellation);
+        Assert.Equal(HttpStatusCode.NoContent, archive.StatusCode);
+        Authorize(client, hr);
+        using var nowUnavailable = await client.PostAsJsonAsync(vacancies, createFromTemplate, Json, cancellation);
+        Assert.Equal(HttpStatusCode.NotFound, nowUnavailable.StatusCode);
+        using var originalDraft = await client.GetAsync($"{vacancies}/{vacancy.Id}", cancellation);
+        Assert.Equal(selection, (await ReadAsync<StaffVacancyDetail>(originalDraft, cancellation)).Template);
     }
 
     private static WebApplicationFactory<Program> Configure(WebApplicationFactory<Program> application, PostgresTestDatabase postgres,

@@ -15,6 +15,7 @@ internal sealed class VacancyConfiguration : IEntityTypeConfiguration<Vacancy>
             table.HasCheckConstraint("ck_vacancies_publication", "status <> 'Published' OR published_at IS NOT NULL");
             table.HasCheckConstraint("ck_vacancies_approval", "published_at IS NULL OR (approved_at IS NOT NULL AND published_at >= approved_at)");
             table.HasCheckConstraint("ck_vacancies_assignments", "(recruiter_membership_id IS NULL) = (hiring_manager_membership_id IS NULL)");
+            table.HasCheckConstraint("ck_vacancies_template", "(template_id IS NULL) = (template_version IS NULL)");
             table.HasCheckConstraint("ck_vacancies_salary", """
                 (salary_min_minor IS NULL OR salary_min_minor >= 0)
                 AND (salary_max_minor IS NULL OR salary_max_minor >= 0)
@@ -26,6 +27,8 @@ internal sealed class VacancyConfiguration : IEntityTypeConfiguration<Vacancy>
         builder.HasKey(row => row.Id);
         builder.Property(row => row.Id).HasColumnName("id").ValueGeneratedNever();
         builder.Property(row => row.OrganizationId).HasColumnName("organization_id");
+        builder.Property(row => row.TemplateId).HasColumnName("template_id");
+        builder.Property(row => row.TemplateVersion).HasColumnName("template_version");
         builder.Property(row => row.DepartmentId).HasColumnName("department_id");
         builder.Property(row => row.RecruiterMembershipId).HasColumnName("recruiter_membership_id");
         builder.Property(row => row.HiringManagerMembershipId).HasColumnName("hiring_manager_membership_id");
@@ -49,6 +52,8 @@ internal sealed class VacancyConfiguration : IEntityTypeConfiguration<Vacancy>
         builder.Property(row => row.ApprovalRejectionReason).HasColumnName("approval_rejection_reason")
             .HasMaxLength(Vacancy.MaxApprovalRejectionReasonLength);
         builder.HasOne(row => row.Organization).WithMany().HasForeignKey(row => row.OrganizationId).OnDelete(DeleteBehavior.Restrict);
+        builder.HasOne<VacancyTemplateVersion>().WithMany().HasForeignKey(row => new { row.OrganizationId, row.TemplateId, row.TemplateVersion })
+            .OnDelete(DeleteBehavior.Restrict);
         builder.HasOne<Department>().WithMany().HasForeignKey(row => new { row.OrganizationId, row.DepartmentId })
             .HasPrincipalKey(row => new { row.OrganizationId, row.Id }).OnDelete(DeleteBehavior.Restrict);
         builder.HasOne<Membership>().WithMany().HasForeignKey(row => new { row.OrganizationId, row.RecruiterMembershipId })

@@ -115,3 +115,20 @@ replacement_token="$(jq -nc --arg id "$replacement" --arg password "$demo_passwo
   jq -er '.accessToken')"
 curl --fail --silent --show-error -H "Authorization: Bearer $replacement_token" "$staff_card" |
   jq -e --arg id "$replacement" '.status == "published" and .version == 5 and (.ownerIds | index($id) != null)' >/dev/null
+
+templates="$base/api/v1/templates/vacancy"
+template_draft='{"name":"Smoke template","title":"Templated support role","location":"Almaty","employmentType":"fullTime","content":{"description":"Synthetic draft","requirements":[],"responsibilities":[],"criteria":[]}}'
+template_id="$(curl --fail --silent --show-error -H "Authorization: Bearer $admin_token" -H 'Content-Type: application/json' \
+  --data-binary "$template_draft" "$templates" | jq -er 'select(.version == 1) | .id')"
+jq -nc --argjson draft "$template_draft" '{version:1,draft:($draft | .title = "Revised role")}' |
+  curl --fail --silent --show-error -H "Authorization: Bearer $admin_token" -H 'Content-Type: application/json' \
+    --request PATCH --data-binary @- "$templates/$template_id" | jq -e '.version == 2' >/dev/null
+templated_vacancy="$(jq -nc --arg template "$template_id" --arg manager "$manager_membership" \
+  '{template:{id:$template,version:1},hiringManagerMembershipId:$manager}' |
+  curl --fail --silent --show-error -H "Authorization: Bearer $hr_token" -H 'Content-Type: application/json' \
+    --data-binary @- "$vacancy_path" | jq -er 'select(.title == "Templated support role" and .template.version == 1 and .status == "draft") | .id')"
+code="$(curl --fail --silent --show-error -H "Authorization: Bearer $admin_token" --request DELETE \
+  --output /dev/null --write-out '%{http_code}' "$templates/$template_id?version=2")"
+test "$code" = 204
+curl --fail --silent --show-error -H "Authorization: Bearer $hr_token" "$vacancy_path/$templated_vacancy" |
+  jq -e --arg id "$template_id" '.template.id == $id and .template.version == 1' >/dev/null

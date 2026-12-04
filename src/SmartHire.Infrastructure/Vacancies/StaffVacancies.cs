@@ -83,8 +83,23 @@ internal sealed class StaffVacancies(SmartHireDbContext database, TimeProvider c
             return new Result<StaffVacancyDetail>.Failure("invalid_hiring_manager");
         }
 
-        var vacancy = new Vacancy(Guid.NewGuid(), organizationId, request.Title, request.Location, request.EmploymentType!.Value,
-            clock.GetUtcNow(), request.Content.ToContent());
+        var now = clock.GetUtcNow();
+        Vacancy vacancy;
+        if (request.Template is { } selection)
+        {
+            var revision = await VacancyTemplates.FindRevisionAsync(database, organizationId, selection.Id, selection.Version, cancellationToken);
+            if (revision is null)
+            {
+                return new Result<StaffVacancyDetail>.Failure("not_found");
+            }
+
+            vacancy = Vacancy.FromTemplate(Guid.NewGuid(), revision, now);
+        }
+        else
+        {
+            vacancy = new Vacancy(Guid.NewGuid(), organizationId, request.Title!, request.Location!, request.EmploymentType!.Value,
+                now, request.Content!.ToContent());
+        }
         vacancy.SetInitialAssignments(departmentId, actor.MembershipId!.Value, request.HiringManagerMembershipId);
         database.Add(vacancy);
         var result = await SaveAsync(vacancy, organization.Name, actor, "create", null, cancellationToken);
@@ -291,5 +306,6 @@ internal sealed class StaffVacancies(SmartHireDbContext database, TimeProvider c
         row.Id, row.Title, companyName, row.Location, row.EmploymentType, row.SalaryMinMinor, row.SalaryMaxMinor, row.Currency,
         row.Status, row.Version, row.UpdatedAt, row.DepartmentId, [row.RecruiterMembershipId!.Value, row.HiringManagerMembershipId!.Value],
         row.HiringManagerMembershipId, row.Description, row.Requirements, row.Responsibilities, row.Criteria, row.CreatedAt, row.ApprovedAt,
-        row.PublishedAt, row.ClosedAt, row.ApprovalRejectionReason));
+        row.PublishedAt, row.ClosedAt, row.ApprovalRejectionReason, row.TemplateId is Guid templateId && row.TemplateVersion is int version
+            ? new VacancyTemplateReference(templateId, version) : null));
 }

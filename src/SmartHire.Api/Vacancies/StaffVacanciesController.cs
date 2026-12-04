@@ -51,6 +51,7 @@ public sealed class StaffVacanciesController(IStaffVacancies vacancies) : Contro
     [HttpPost]
     [ProducesResponseType<StaffVacancyDetail>(StatusCodes.Status201Created)]
     [ProducesResponseType<ProblemDetails>(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status404NotFound)]
     public Task<IActionResult> Create(CreateVacancyRequest request, CancellationToken cancellationToken) =>
         ForActorAsync(actor => vacancies.CreateAsync(actor, request, cancellationToken), created: true);
 

@@ -43,12 +43,28 @@ public sealed record VacancyContentRequest(
 
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed record CreateVacancyRequest(
-    [Required, StringLength(200), RegularExpression(@"[^\x00]+")] string Title,
-    [Required, StringLength(160), RegularExpression(@"[^\x00]+")] string Location,
-    [Required] EmploymentType? EmploymentType,
-    [Required] VacancyContentRequest Content,
-    Guid HiringManagerMembershipId,
-    Guid? DepartmentId = null);
+    [property: JsonRequired] Guid HiringManagerMembershipId,
+    [StringLength(200), RegularExpression(@"[^\x00]+")] string? Title = null,
+    [StringLength(160), RegularExpression(@"[^\x00]+")] string? Location = null,
+    EmploymentType? EmploymentType = null,
+    VacancyContentRequest? Content = null,
+    Guid? DepartmentId = null,
+    VacancyTemplateReference? Template = null) : IValidatableObject
+{
+    public IEnumerable<ValidationResult> Validate(ValidationContext validationContext)
+    {
+        if (Template is null && (string.IsNullOrWhiteSpace(Title) || string.IsNullOrWhiteSpace(Location)
+            || EmploymentType is null || Content is null))
+        {
+            yield return new ValidationResult("Provide title, location, employmentType and content, or select a template.");
+        }
+
+        if (Template is not null && (Title is not null || Location is not null || EmploymentType is not null || Content is not null))
+        {
+            yield return new ValidationResult("Create the draft from the template before editing its content.", [nameof(Template)]);
+        }
+    }
+}
 
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed record ReviseVacancyRequest([Range(1, int.MaxValue)] int Version,
@@ -78,7 +94,7 @@ public sealed record StaffVacancyDetail(Guid Id, string Title, string CompanyNam
     long? SalaryMinMinor, long? SalaryMaxMinor, string? Currency, VacancyStatus Status, int Version, DateTimeOffset UpdatedAt,
     Guid? DepartmentId, Guid[] OwnerIds, Guid? HiringManagerMembershipId, string Description, string[] Requirements, string[] Responsibilities, string[] Criteria,
     DateTimeOffset CreatedAt, DateTimeOffset? ApprovedAt, DateTimeOffset? PublishedAt, DateTimeOffset? ClosedAt,
-    string? ApprovalRejectionReason);
+    string? ApprovalRejectionReason, VacancyTemplateReference? Template);
 
 public interface IStaffVacancies
 {

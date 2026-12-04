@@ -35,6 +35,7 @@ public static class IdentityConfiguration
         services.AddScoped<IPublicVacancyCatalog, PublicVacancyCatalog>();
         services.AddScoped<IStaffVacancies, StaffVacancies>();
         services.AddScoped<IVacancyPublications, VacancyPublications>();
+        services.AddScoped<IVacancyTemplates, VacancyTemplates>();
         return services;
     }
 }

@@ -50,6 +50,8 @@ public sealed class Vacancy
 
     public Guid Id { get; private set; }
     public Guid OrganizationId { get; private set; }
+    public Guid? TemplateId { get; private set; }
+    public int? TemplateVersion { get; private set; }
     public Guid? DepartmentId { get; private set; }
     public Guid? RecruiterMembershipId { get; private set; }
     public Guid? HiringManagerMembershipId { get; private set; }
@@ -72,6 +74,13 @@ public sealed class Vacancy
     public DateTimeOffset? PublishedAt { get; private set; }
     public DateTimeOffset? ClosedAt { get; private set; }
     public string? ApprovalRejectionReason { get; private set; }
+
+    public static Vacancy FromTemplate(Guid id, VacancyTemplateVersion template, DateTimeOffset now) =>
+        new(id, template.OrganizationId, template.Title, template.Location, template.EmploymentType, now, template.GetContent())
+        {
+            TemplateId = template.TemplateId,
+            TemplateVersion = template.Version
+        };
 
     public void SetInitialAssignments(Guid? departmentId, Guid recruiterMembershipId, Guid hiringManagerMembershipId)
     {
