@@ -33,6 +33,7 @@ public static class IdentityConfiguration
         services.AddScoped<IMembershipManagement, MembershipManagement>();
         services.AddScoped<IOrganizationCatalogs, OrganizationCatalogs>();
         services.AddScoped<IPublicVacancyCatalog, PublicVacancyCatalog>();
+        services.AddScoped<IStaffVacancies, StaffVacancies>();
         return services;
     }
 }

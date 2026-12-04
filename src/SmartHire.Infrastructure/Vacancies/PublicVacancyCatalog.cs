@@ -58,7 +58,7 @@ internal sealed class PublicVacancyCatalog(SmartHireDbContext database) : IPubli
     private IQueryable<Vacancy> Entries() => database.Set<Vacancy>().AsNoTracking()
         .Where(row => row.Status == VacancyStatus.Published && row.ApprovedAt != null && row.PublishedAt != null);
 
-    private static string ContainsPattern(string value) =>
+    internal static string ContainsPattern(string value) =>
         "%" + value.Replace("\\", "\\\\", StringComparison.Ordinal).Replace("%", "\\%", StringComparison.Ordinal)
             .Replace("_", "\\_", StringComparison.Ordinal) + "%";
 }

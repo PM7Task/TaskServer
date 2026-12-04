@@ -1,5 +1,4 @@
 using System.ComponentModel.DataAnnotations;
-using System.Text.Json;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using SmartHire.Api.Errors;
@@ -26,26 +25,12 @@ public sealed class PublicVacanciesController(IPublicVacancyCatalog catalog) : C
         [FromQuery] Guid? organizationId = null,
         [FromQuery] string? sort = null)
     {
-        EmploymentType? type = null;
-        if (employmentType is not null)
+        if (!VacancyQueryParameters.TryParse<EmploymentType>(employmentType, out var type))
         {
-            if (!Enum.TryParse<EmploymentType>(employmentType, ignoreCase: true, out var parsed) || !Enum.IsDefined(parsed)
-                || !string.Equals(JsonNamingPolicy.CamelCase.ConvertName(parsed.ToString()), employmentType, StringComparison.Ordinal))
-            {
-                return ApiProblemDetails.ForCode(this, StatusCodes.Status400BadRequest, "invalid_employment_type");
-            }
-
-            type = parsed;
+            return ApiProblemDetails.ForCode(this, StatusCodes.Status400BadRequest, "invalid_employment_type");
         }
 
-        PublicVacancySort? order = sort switch
-        {
-            null or "-updatedAt" => PublicVacancySort.Recent,
-            "updatedAt" => PublicVacancySort.Oldest,
-            "title" => PublicVacancySort.Title,
-            "-title" => PublicVacancySort.TitleDescending,
-            _ => null
-        };
+        var order = VacancyQueryParameters.ParseSort(sort);
         if (order is null)
         {
             return ApiProblemDetails.ForCode(this, StatusCodes.Status400BadRequest, "invalid_sort");

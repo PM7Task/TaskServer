@@ -45,11 +45,40 @@ curl --fail --silent --show-error "$base/api/v1/public/vacancies?pageSize=1" |
 for pair in candidate:candidate hr:hr manager:hiringManager interviewer:interviewer admin:admin; do
   account="${pair%%:*}"
   role="${pair#*:}"
-  token="$(jq -nc --arg email "$account@example.invalid" --arg password "$demo_password" \
+  session="$(jq -nc --arg email "$account@example.invalid" --arg password "$demo_password" \
     '{email:$email,password:$password}' |
-    curl --fail --silent --show-error -H 'Content-Type: application/json' --data-binary @- "$base/api/v1/auth/login" |
-    jq -er --arg role "$role" 'select(.context.role == $role) | .accessToken')"
+    curl --fail --silent --show-error -H 'Content-Type: application/json' --data-binary @- "$base/api/v1/auth/login")"
+  token="$(jq -er --arg role "$role" 'select(.context.role == $role) | .accessToken' <<<"$session")"
   curl --fail --silent --show-error -H "Authorization: Bearer $token" "$base/api/v1/me" |
     jq -e --arg role "$role" '.context.role == $role and (.allowedActions | length > 0)' >/dev/null
   printf 'Verified real HTTP login and /me for %s\n' "$role"
+  case "$role" in
+    hr) hr_token="$token" ;;
+    hiringManager)
+      manager_token="$token"
+      manager_membership="$(jq -er '.context.membershipId' <<<"$session")" ;;
+  esac
 done
+
+vacancy_path="$base/api/v1/vacancies"
+draft="$(jq -nc --arg manager "$manager_membership" '{title:"Smoke vacancy",location:"Almaty",employmentType:"fullTime",
+  hiringManagerMembershipId:$manager,content:{description:"Synthetic listing",requirements:[],responsibilities:[],criteria:[]}}' |
+  curl --fail --silent --show-error -H "Authorization: Bearer $hr_token" -H 'Content-Type: application/json' \
+    --data-binary @- "$vacancy_path")"
+vacancy_id="$(jq -er 'select(.status == "draft" and .version == 1) | .id' <<<"$draft")"
+
+change_vacancy() {
+  local caller="$1" action="$2" version="$3" expected_status="$4"
+  jq -nc --argjson version "$version" '{version:$version}' |
+    curl --fail --silent --show-error -H "Authorization: Bearer $caller" -H 'Content-Type: application/json' \
+      --data-binary @- "$vacancy_path/$vacancy_id/$action" |
+    jq -e --arg status "$expected_status" --argjson version "$version" '.status == $status and .version == ($version + 1)' >/dev/null
+}
+
+change_vacancy "$hr_token" submit 1 pendingApproval
+change_vacancy "$manager_token" approve 2 approved
+public_card="$base/api/v1/public/vacancies/$vacancy_id"
+code="$(curl --silent --show-error --output /dev/null --write-out '%{http_code}' "$public_card")"
+test "$code" = 404
+change_vacancy "$hr_token" publish 3 published
+curl --fail --silent --show-error "$public_card" | jq -e '.status == "published" and .title == "Smoke vacancy"' >/dev/null

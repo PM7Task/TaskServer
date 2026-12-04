@@ -40,13 +40,7 @@ public sealed class Vacancy
         if (content is not null)
         {
             ValidateSalary(content);
-            Description = content.Description;
-            Requirements = [.. content.Requirements];
-            Responsibilities = [.. content.Responsibilities];
-            Criteria = [.. content.Criteria];
-            SalaryMinMinor = content.SalaryMinMinor;
-            SalaryMaxMinor = content.SalaryMaxMinor;
-            Currency = content.Currency;
+            SetContent(content);
         }
 
         CreatedAt = now.ToUniversalTime();
@@ -56,6 +50,9 @@ public sealed class Vacancy
 
     public Guid Id { get; private set; }
     public Guid OrganizationId { get; private set; }
+    public Guid? DepartmentId { get; private set; }
+    public Guid? RecruiterMembershipId { get; private set; }
+    public Guid? HiringManagerMembershipId { get; private set; }
     public Organization Organization { get; private set; } = null!;
     public string Title { get; private set; } = "";
     public string Location { get; private set; } = "";
@@ -75,6 +72,54 @@ public sealed class Vacancy
     public DateTimeOffset? PublishedAt { get; private set; }
     public DateTimeOffset? ClosedAt { get; private set; }
     public string? ApprovalRejectionReason { get; private set; }
+
+    public void SetInitialAssignments(Guid? departmentId, Guid recruiterMembershipId, Guid hiringManagerMembershipId)
+    {
+        if (Status != VacancyStatus.Draft || RecruiterMembershipId.HasValue)
+        {
+            throw new InvalidOperationException("The vacancy already has its initial assignments.");
+        }
+
+        ArgumentOutOfRangeException.ThrowIfEqual(recruiterMembershipId, Guid.Empty);
+        ArgumentOutOfRangeException.ThrowIfEqual(hiringManagerMembershipId, Guid.Empty);
+        DepartmentId = departmentId;
+        RecruiterMembershipId = recruiterMembershipId;
+        HiringManagerMembershipId = hiringManagerMembershipId;
+    }
+
+    public void Revise(string title, string location, EmploymentType employmentType, VacancyContent content,
+        Guid hiringManagerMembershipId, DateTimeOffset now)
+    {
+        if (!CanRevise)
+        {
+            throw new InvalidOperationException("The vacancy cannot be revised in its current state.");
+        }
+
+        ArgumentException.ThrowIfNullOrWhiteSpace(title);
+        ArgumentException.ThrowIfNullOrWhiteSpace(location);
+        ArgumentOutOfRangeException.ThrowIfEqual(hiringManagerMembershipId, Guid.Empty);
+        if (!Enum.IsDefined(employmentType))
+        {
+            throw new ArgumentOutOfRangeException(nameof(employmentType));
+        }
+
+        ValidateSalary(content);
+        var next = Status == VacancyStatus.Approved ? VacancyStatus.PendingApproval : Status;
+        Transition(Status, next, now);
+        if (next == VacancyStatus.PendingApproval)
+        {
+            ApprovedAt = null;
+            ApprovalRejectionReason = null;
+        }
+
+        Title = title.Trim();
+        Location = location.Trim();
+        EmploymentType = employmentType;
+        SetContent(content);
+        HiringManagerMembershipId = hiringManagerMembershipId;
+    }
+
+    public bool CanRevise => Status is VacancyStatus.Draft or VacancyStatus.PendingApproval or VacancyStatus.Approved or VacancyStatus.Closed;
 
     public void Submit(DateTimeOffset now)
     {
@@ -154,5 +199,16 @@ public sealed class Vacancy
         {
             throw new ArgumentException("Invalid salary range or currency.", nameof(content));
         }
+    }
+
+    private void SetContent(VacancyContent content)
+    {
+        Description = content.Description;
+        Requirements = [.. content.Requirements];
+        Responsibilities = [.. content.Responsibilities];
+        Criteria = [.. content.Criteria];
+        SalaryMinMinor = content.SalaryMinMinor;
+        SalaryMaxMinor = content.SalaryMaxMinor;
+        Currency = content.Currency;
     }
 }

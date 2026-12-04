@@ -443,6 +443,10 @@ namespace SmartHire.Infrastructure.Persistence.Migrations
                         .HasColumnType("character varying(3)")
                         .HasColumnName("currency");
 
+                    b.Property<Guid?>("DepartmentId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("department_id");
+
                     b.Property<string>("Description")
                         .IsRequired()
                         .HasColumnType("text")
@@ -453,6 +457,10 @@ namespace SmartHire.Infrastructure.Persistence.Migrations
                         .HasMaxLength(32)
                         .HasColumnType("character varying(32)")
                         .HasColumnName("employment_type");
+
+                    b.Property<Guid?>("HiringManagerMembershipId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("hiring_manager_membership_id");
 
                     b.Property<string>("Location")
                         .IsRequired()
@@ -467,6 +475,10 @@ namespace SmartHire.Infrastructure.Persistence.Migrations
                     b.Property<DateTimeOffset?>("PublishedAt")
                         .HasColumnType("timestamp with time zone")
                         .HasColumnName("published_at");
+
+                    b.Property<Guid?>("RecruiterMembershipId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("recruiter_membership_id");
 
                     b.PrimitiveCollection<string[]>("Requirements")
                         .IsRequired()
@@ -509,6 +521,12 @@ namespace SmartHire.Infrastructure.Persistence.Migrations
 
                     b.HasKey("Id");
 
+                    b.HasIndex("OrganizationId", "DepartmentId");
+
+                    b.HasIndex("OrganizationId", "HiringManagerMembershipId");
+
+                    b.HasIndex("OrganizationId", "RecruiterMembershipId");
+
                     b.HasIndex("OrganizationId", "Status", "UpdatedAt");
 
                     b.HasIndex("Status", "UpdatedAt", "Id");
@@ -516,6 +534,8 @@ namespace SmartHire.Infrastructure.Persistence.Migrations
                     b.ToTable("vacancies", null, t =>
                         {
                             t.HasCheckConstraint("ck_vacancies_approval", "published_at IS NULL OR (approved_at IS NOT NULL AND published_at >= approved_at)");
+
+                            t.HasCheckConstraint("ck_vacancies_assignments", "(recruiter_membership_id IS NULL) = (hiring_manager_membership_id IS NULL)");
 
                             t.HasCheckConstraint("ck_vacancies_publication", "status <> 'Published' OR published_at IS NOT NULL");
 
@@ -803,6 +823,48 @@ namespace SmartHire.Infrastructure.Persistence.Migrations
                         });
                 });
 
+            modelBuilder.Entity("SmartHire.Infrastructure.Persistence.VacancyActivity", b =>
+                {
+                    b.Property<Guid>("VacancyId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("vacancy_id");
+
+                    b.Property<int>("Version")
+                        .HasColumnType("integer")
+                        .HasColumnName("version");
+
+                    b.Property<string>("Action")
+                        .IsRequired()
+                        .HasMaxLength(32)
+                        .HasColumnType("character varying(32)")
+                        .HasColumnName("action");
+
+                    b.Property<Guid>("ActorMembershipId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("actor_membership_id");
+
+                    b.Property<DateTimeOffset>("OccurredAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("occurred_at");
+
+                    b.Property<string>("Reason")
+                        .HasMaxLength(2000)
+                        .HasColumnType("character varying(2000)")
+                        .HasColumnName("reason");
+
+                    b.Property<string>("Status")
+                        .IsRequired()
+                        .HasMaxLength(32)
+                        .HasColumnType("character varying(32)")
+                        .HasColumnName("status");
+
+                    b.HasKey("VacancyId", "Version");
+
+                    b.HasIndex("ActorMembershipId");
+
+                    b.ToTable("vacancy_activity", (string)null);
+                });
+
             modelBuilder.Entity("SmartHire.Domain.Organizations.Brand", b =>
                 {
                     b.HasBaseType("SmartHire.Domain.Organizations.OrganizationCatalogEntry");
@@ -967,6 +1029,24 @@ namespace SmartHire.Infrastructure.Persistence.Migrations
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();
 
+                    b.HasOne("SmartHire.Domain.Organizations.Department", null)
+                        .WithMany()
+                        .HasForeignKey("OrganizationId", "DepartmentId")
+                        .HasPrincipalKey("OrganizationId", "Id")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.HasOne("SmartHire.Domain.Organizations.Membership", null)
+                        .WithMany()
+                        .HasForeignKey("OrganizationId", "HiringManagerMembershipId")
+                        .HasPrincipalKey("OrganizationId", "Id")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.HasOne("SmartHire.Domain.Organizations.Membership", null)
+                        .WithMany()
+                        .HasForeignKey("OrganizationId", "RecruiterMembershipId")
+                        .HasPrincipalKey("OrganizationId", "Id")
+                        .OnDelete(DeleteBehavior.Restrict);
+
                     b.Navigation("Organization");
                 });
 
@@ -1012,6 +1092,21 @@ namespace SmartHire.Infrastructure.Persistence.Migrations
                         .WithOne()
                         .HasForeignKey("SmartHire.Infrastructure.Identity.UserPreferences", "UserId")
                         .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("SmartHire.Infrastructure.Persistence.VacancyActivity", b =>
+                {
+                    b.HasOne("SmartHire.Domain.Organizations.Membership", null)
+                        .WithMany()
+                        .HasForeignKey("ActorMembershipId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("SmartHire.Domain.Vacancies.Vacancy", null)
+                        .WithMany()
+                        .HasForeignKey("VacancyId")
+                        .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();
                 });
 #pragma warning restore 612, 618

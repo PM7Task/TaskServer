@@ -54,23 +54,7 @@ internal sealed class OrganizationStructure(SmartHireDbContext database, TimePro
             return new Result<PagedResult<DepartmentSummary>>.Failure("not_found");
         }
 
-        var departments = database.Departments.Where(row => row.OrganizationId == organizationId);
-        if (actor.DepartmentId is Guid departmentId)
-        {
-            var subtree = database.Database.SqlQuery<Guid>($"""
-                WITH RECURSIVE subtree(id) AS (
-                  SELECT id FROM departments WHERE organization_id = {organizationId} AND id = {departmentId}
-                  UNION
-                  SELECT department.id FROM departments department
-                    JOIN subtree parent ON department.parent_id = parent.id
-                    WHERE department.organization_id = {organizationId}
-                )
-                SELECT id AS "Value" FROM subtree
-                """);
-            departments = departments.Where(row => subtree.Contains(row.Id));
-        }
-
-        var query = departments
+        var query = database.DepartmentsInScope(organizationId, actor.DepartmentId)
             .OrderBy(row => row.Name).ThenBy(row => row.Id)
             .Select(row => new DepartmentSummary(row.Id, row.OrganizationId, row.Id == actor.DepartmentId ? null : row.ParentId,
                 row.Name, row.Version, row.UpdatedAt));
