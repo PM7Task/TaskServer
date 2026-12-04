@@ -127,23 +127,10 @@ internal sealed class CandidateApplications(SmartHireDbContext database, TimePro
         return result is null ? Failure("not_found") : new Result<CandidateApplicationDetail>.Success(ToDetail(result));
     }
 
-    public async Task<Result<PagedResult<CandidateApplicationEvent>>> TimelineAsync(SessionActor actor, Guid id, PageRequest page,
-        CancellationToken cancellationToken)
-    {
-        if (!IsCandidate(actor))
-        {
-            return new Result<PagedResult<CandidateApplicationEvent>>.Failure("forbidden");
-        }
-
-        if (!await OwnedBy(actor).AnyAsync(row => row.Id == id, cancellationToken))
-        {
-            return new Result<PagedResult<CandidateApplicationEvent>>.Failure("not_found");
-        }
-
-        var rows = database.Set<StoredApplicationEvent>().AsNoTracking().Where(row => row.ApplicationId == id).OrderBy(row => row.Version)
-            .Select(row => new CandidateApplicationEvent(row.Version, row.StageId, row.CanonicalStage, row.StatusReason, row.OccurredAt));
-        return new Result<PagedResult<CandidateApplicationEvent>>.Success(await DatabasePaging.ReadAsync(rows, page, cancellationToken));
-    }
+    public Task<Result<PagedResult<CandidateApplicationEvent>>> TimelineAsync(SessionActor actor, Guid id, PageRequest page,
+        CancellationToken cancellationToken) => IsCandidate(actor)
+            ? database.ReadApplicationTimelineAsync(OwnedBy(actor), id, page, cancellationToken)
+            : Task.FromResult<Result<PagedResult<CandidateApplicationEvent>>>(new Result<PagedResult<CandidateApplicationEvent>>.Failure("forbidden"));
 
     public async Task<Result<CandidateApplicationDetail>> WithdrawAsync(SessionActor actor, Guid id, WithdrawApplicationRequest request,
         CancellationToken cancellationToken)

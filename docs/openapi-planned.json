@@ -211,7 +211,7 @@
       "get": {"tags":["Applications"],"x-implementation-status":"available","responses":{"default":{"$ref":"#/components/responses/SeeRuntimeContract"}}}
     },
     "/api/v1/applications": {
-      "get": {"tags":["Applications"],"x-implementation-status":"planned","responses":{"default":{"$ref":"#/components/responses/SeeRuntimeContract"}}},
+      "get": {"tags":["Applications"],"x-implementation-status":"available","responses":{"default":{"$ref":"#/components/responses/SeeRuntimeContract"}}},
       "post": {"tags":["Applications"],"x-implementation-status":"available","parameters":[{"$ref":"#/components/parameters/IdempotencyKey"}],"responses":{"default":{"$ref":"#/components/responses/SeeRuntimeContract"}}}
     },
     "/api/v1/applications/{id}": {

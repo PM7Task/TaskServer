@@ -12,6 +12,7 @@ public sealed record ApplyForVacancyRequest(Guid VacancyId, Guid? PublicationId 
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed record WithdrawApplicationRequest([Range(1, int.MaxValue)] int Version);
 
+[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed record CandidateApplicationDetail(Guid Id, Guid VacancyId, string VacancyTitle, Guid StageId,
     ApplicationStage CanonicalStage, string? StatusReason, int Version, DateTimeOffset CreatedAt, DateTimeOffset UpdatedAt,
     string[] AllowedActions);

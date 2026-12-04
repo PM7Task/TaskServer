@@ -1053,6 +1053,124 @@ public sealed class AccountWorkflowTests
         Assert.NotEqual(first.Id, (await ReadAsync<CandidateApplicationDetail>(accepted, cancellation)).Id);
     }
 
+    [Fact(SkipUnless = nameof(DatabaseAvailable), Skip = "Requires Docker or a disposable PostgreSQL instance.")]
+    public async Task StaffApplicationReadsFollowVacancyAssignmentAndDepartmentScope()
+    {
+        var cancellation = TestContext.Current.CancellationToken;
+        await using var postgres = await PostgresTestDatabase.StartAsync(cancellation);
+        using var mailbox = new TestMailbox();
+        await using var application = new WebApplicationFactory<Program>();
+        await using var factory = Configure(application, postgres, mailbox);
+        var password = Password();
+        await PrepareAsync(factory, password, cancellation);
+        using var client = factory.CreateClient();
+        var hr = await LoginAsync(client, "hr@example.invalid", password, cancellation);
+        var manager = await LoginAsync(client, "manager@example.invalid", password, cancellation);
+        var interviewer = await LoginAsync(client, "interviewer@example.invalid", password, cancellation);
+        var outsider = await LoginAsync(client, "second-hr@example.invalid", password, cancellation);
+        var admin = await LoginAsync(client, "admin@example.invalid", password, cancellation);
+        var candidate = await LoginAsync(client, "candidate@example.invalid", password, cancellation);
+
+        var now = DateTimeOffset.UtcNow;
+        var organization = hr.Context.OrganizationId!.Value;
+        var division = new Department(Guid.NewGuid(), organization, "Support", null, now);
+        var department = new Department(Guid.NewGuid(), organization, "Client support", division.Id, now);
+        var sibling = new Department(Guid.NewGuid(), organization, "Operations", null, now);
+        var incoming = new Membership(Guid.NewGuid(), organization, interviewer.User.Id, UserRole.Hr);
+        var hrId = hr.Context.MembershipId!.Value;
+        var managerId = manager.Context.MembershipId!.Value;
+        var scoped = BuildVacancy(organization, "Scoped role", now, published: false);
+        var outsideDepartment = BuildVacancy(organization, "Other department", now, published: false);
+        scoped.SetInitialAssignments(department.Id, hrId, managerId);
+        outsideDepartment.SetInitialAssignments(sibling.Id, hrId, managerId);
+        foreach (var vacancy in new[] { scoped, outsideDepartment })
+        {
+            vacancy.Submit(now);
+            vacancy.Approve(now);
+            vacancy.Publish(now);
+        }
+
+        await using (var scope = factory.Services.CreateAsyncScope())
+        {
+            var database = scope.ServiceProvider.GetRequiredService<SmartHireDbContext>();
+            database.Departments.AddRange(division, department, sibling);
+            database.Memberships.Add(incoming);
+            await database.SaveChangesAsync(cancellation);
+            var staff = await database.Memberships.Where(row => row.Id == hrId || row.Id == managerId).ToArrayAsync(cancellation);
+            foreach (var membership in staff)
+            {
+                membership.Configure(membership.Role, division.Id);
+            }
+
+            database.AddRange(scoped, outsideDepartment);
+            await database.SaveChangesAsync(cancellation);
+        }
+
+        hr = await LoginAsync(client, "hr@example.invalid", password, cancellation, hrId);
+        manager = await LoginAsync(client, "manager@example.invalid", password, cancellation, managerId);
+        var nextHr = await LoginAsync(client, "interviewer@example.invalid", password, cancellation, incoming.Id);
+        Authorize(client, candidate);
+        using var own = await SubmitApplicationAsync(client, new ApplyForVacancyRequest(scoped.Id), Guid.NewGuid(), cancellation);
+        using var outside = await SubmitApplicationAsync(client, new ApplyForVacancyRequest(outsideDepartment.Id), Guid.NewGuid(), cancellation);
+        var caseId = (await ReadAsync<CandidateApplicationDetail>(own, cancellation)).Id;
+        var outsideId = (await ReadAsync<CandidateApplicationDetail>(outside, cancellation)).Id;
+        const string route = "/api/v1/applications";
+        var path = $"{route}/{caseId}";
+        using var publicCard = await client.GetAsync(path, cancellation);
+        Assert.False((await ReadAsync<JsonElement>(publicCard, cancellation)).TryGetProperty("candidateId", out _));
+        using var removed = await client.PostAsJsonAsync($"{path}/withdraw", new WithdrawApplicationRequest(1), cancellation);
+        Assert.Equal(HttpStatusCode.OK, removed.StatusCode);
+
+        foreach (var staff in new[] { hr, manager })
+        {
+            Authorize(client, staff);
+            using var list = await client.GetAsync($"{route}?stage=withdrawn&search={Uri.EscapeDataString(candidate.User.DisplayName)}&sort=updatedAt&pageSize=1", cancellation);
+            var retrieved = Assert.Single((await ReadAsync<PagedResult<StaffApplicationDetail>>(list, cancellation)).Items);
+            Assert.Equal(caseId, retrieved.Id);
+            Assert.Equal(candidate.User.Id, retrieved.CandidateId);
+            Assert.Equal(candidate.User.DisplayName, retrieved.CandidateDisplayName);
+            using var card = await client.GetAsync(path, cancellation);
+            var shape = await ReadAsync<JsonElement>(card, cancellation);
+            Assert.False(shape.TryGetProperty("email", out _));
+            Assert.False(shape.TryGetProperty("phone", out _));
+            Assert.Empty(retrieved.AllowedActions);
+            using var timeline = await client.GetAsync($"{path}/timeline?page=2&pageSize=1", cancellation);
+            Assert.Equal(ApplicationStage.Withdrawn,
+                Assert.Single((await ReadAsync<PagedResult<CandidateApplicationEvent>>(timeline, cancellation)).Items).CanonicalStage);
+            using var outsideVacancy = await client.GetAsync($"{route}?vacancyId={outsideDepartment.Id}", cancellation);
+            Assert.Equal(HttpStatusCode.NotFound, outsideVacancy.StatusCode);
+            using var outsideApplication = await client.GetAsync($"{route}/{outsideId}", cancellation);
+            Assert.Equal(HttpStatusCode.NotFound, outsideApplication.StatusCode);
+        }
+
+        foreach (var unassigned in new[] { outsider, nextHr })
+        {
+            Authorize(client, unassigned);
+            using var hidden = await client.GetAsync($"{path}/timeline", cancellation);
+            Assert.Equal(HttpStatusCode.NotFound, hidden.StatusCode);
+            using var empty = await client.GetAsync(route, cancellation);
+            Assert.Empty((await ReadAsync<PagedResult<StaffApplicationDetail>>(empty, cancellation)).Items);
+        }
+
+        foreach (var disallowed in new[] { interviewer, admin, candidate })
+        {
+            Authorize(client, disallowed);
+            using var denied = await client.GetAsync(route, cancellation);
+            Assert.Equal(HttpStatusCode.Forbidden, denied.StatusCode);
+        }
+
+        Authorize(client, admin);
+        using var transferred = await client.PatchAsJsonAsync($"/api/v1/vacancies/{scoped.Id}",
+            new ReviseVacancyRequest(scoped.Version, RecruiterMembershipId: incoming.Id), Json, cancellation);
+        Assert.Equal(HttpStatusCode.NoContent, transferred.StatusCode);
+        Authorize(client, hr);
+        using var lost = await client.GetAsync(path, cancellation);
+        Assert.Equal(HttpStatusCode.NotFound, lost.StatusCode);
+        Authorize(client, nextHr);
+        using var gained = await client.GetAsync(path, cancellation);
+        Assert.Equal(caseId, (await ReadAsync<StaffApplicationDetail>(gained, cancellation)).Id);
+    }
+
     private static Vacancy BuildVacancy(Guid organizationId, string title, DateTimeOffset now, bool published)
     {
         var vacancy = new Vacancy(Guid.NewGuid(), organizationId, title, "Almaty", EmploymentType.FullTime, now);

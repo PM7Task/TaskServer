@@ -1,6 +1,7 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using Microsoft.AspNetCore.Identity;
+using SmartHire.Api.Applications;
 using SmartHire.Api.Errors;
 using SmartHire.Api.Health;
 using SmartHire.Api.Identity;
@@ -29,6 +30,7 @@ builder.Services.AddControllers().AddJsonOptions(options =>
 builder.Services.ConfigureHttpJsonOptions(options => ConfigureJson(options.SerializerOptions));
 builder.Services.AddOpenApi(options => options.AddDocumentTransformer<AuthOpenApiTransformer>()
     .AddOperationTransformer(AuthOpenApiTransformer.ApplyRequirement)
+    .AddOperationTransformer(ApplicationOpenApi.DescribeDetailAsync)
     .AddSchemaTransformer(AuthOpenApiTransformer.DescribeProblemDetails));
 
 await using var app = builder.Build();

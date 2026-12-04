@@ -8,6 +8,7 @@ using SmartHire.Application.Applications;
 using SmartHire.Application.Common;
 using SmartHire.Application.Identity;
 using SmartHire.Domain.Applications;
+using SmartHire.Domain.Identity;
 
 namespace SmartHire.Api.Applications;
 
@@ -18,7 +19,7 @@ namespace SmartHire.Api.Applications;
 [ProducesResponseType<ProblemDetails>(StatusCodes.Status400BadRequest)]
 [ProducesResponseType<ProblemDetails>(StatusCodes.Status401Unauthorized)]
 [ProducesResponseType<ProblemDetails>(StatusCodes.Status403Forbidden)]
-public sealed class CandidateApplicationsController(ICandidateApplications applications) : ControllerBase
+public sealed class CandidateApplicationsController(ICandidateApplications applications, IStaffApplications staffApplications) : ControllerBase
 {
     [HttpPost("applications")]
     [ProducesResponseType<CandidateApplicationDetail>(StatusCodes.Status201Created)]
@@ -36,14 +37,9 @@ public sealed class CandidateApplicationsController(ICandidateApplications appli
         [FromQuery, StringLength(128), RegularExpression(@"[^\x00]*")] string? search = null,
         [FromQuery] string? stage = null, [FromQuery] string? sort = null)
     {
-        if (!VacancyQueryParameters.TryParse<ApplicationStage>(stage, out var canonicalStage))
+        if (ListFilterError(stage, sort, out var canonicalStage) is { } error)
         {
-            return Task.FromResult<IActionResult>(ApiProblemDetails.ForCode(this, StatusCodes.Status400BadRequest, "invalid_stage"));
-        }
-
-        if (sort is not (null or "-updatedAt" or "updatedAt"))
-        {
-            return Task.FromResult<IActionResult>(ApiProblemDetails.ForCode(this, StatusCodes.Status400BadRequest, "invalid_sort"));
+            return Task.FromResult<IActionResult>(error);
         }
 
         var query = new CandidateApplicationQuery(new PageRequest { Page = page, PageSize = pageSize }, canonicalStage, search?.Trim(),
@@ -51,19 +47,53 @@ public sealed class CandidateApplicationsController(ICandidateApplications appli
         return ForActorAsync(actor => applications.ListAsync(actor, query, cancellationToken));
     }
 
+    [HttpGet("applications")]
+    [ProducesResponseType<PagedResult<StaffApplicationDetail>>(StatusCodes.Status200OK)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status404NotFound)]
+    public Task<IActionResult> StaffList(CancellationToken cancellationToken,
+        [FromQuery, Range(1, int.MaxValue)] int page = PageRequest.DefaultPage,
+        [FromQuery, Range(1, PageRequest.MaxPageSize)] int pageSize = PageRequest.DefaultPageSize,
+        [FromQuery, StringLength(128), RegularExpression(@"[^\x00]*")] string? search = null,
+        [FromQuery] Guid? vacancyId = null, [FromQuery] string? stage = null, [FromQuery] string? sort = null)
+    {
+        if (ListFilterError(stage, sort, out var canonicalStage) is { } error)
+        {
+            return Task.FromResult<IActionResult>(error);
+        }
+
+        var query = new StaffApplicationQuery(new PageRequest { Page = page, PageSize = pageSize }, vacancyId, canonicalStage, search?.Trim(),
+            sort == "updatedAt");
+        return ForActorAsync(actor => staffApplications.ListAsync(actor, query, cancellationToken));
+    }
+
     [HttpGet("applications/{id:guid}")]
     [ProducesResponseType<CandidateApplicationDetail>(StatusCodes.Status200OK)]
     [ProducesResponseType<ProblemDetails>(StatusCodes.Status404NotFound)]
-    public Task<IActionResult> Detail(Guid id, CancellationToken cancellationToken) =>
-        ForActorAsync(actor => applications.GetAsync(actor, id, cancellationToken));
+    public async Task<IActionResult> Detail(Guid id, CancellationToken cancellationToken)
+    {
+        var actor = JwtAccessTokens.GetActor(User);
+        if (actor is null)
+        {
+            return Unauthorized();
+        }
+
+        return actor.Role == UserRole.Candidate
+            ? ToHttpResult(await applications.GetAsync(actor, id, cancellationToken))
+            : ToHttpResult(await staffApplications.GetAsync(actor, id, cancellationToken));
+    }
 
     [HttpGet("applications/{id:guid}/timeline")]
     [ProducesResponseType<PagedResult<CandidateApplicationEvent>>(StatusCodes.Status200OK)]
     [ProducesResponseType<ProblemDetails>(StatusCodes.Status404NotFound)]
     public Task<IActionResult> Timeline(Guid id, CancellationToken cancellationToken,
         [FromQuery, Range(1, int.MaxValue)] int page = PageRequest.DefaultPage,
-        [FromQuery, Range(1, PageRequest.MaxPageSize)] int pageSize = PageRequest.DefaultPageSize) =>
-        ForActorAsync(actor => applications.TimelineAsync(actor, id, new PageRequest { Page = page, PageSize = pageSize }, cancellationToken));
+        [FromQuery, Range(1, PageRequest.MaxPageSize)] int pageSize = PageRequest.DefaultPageSize)
+    {
+        var paging = new PageRequest { Page = page, PageSize = pageSize };
+        return ForActorAsync(actor => actor.Role == UserRole.Candidate
+            ? applications.TimelineAsync(actor, id, paging, cancellationToken)
+            : staffApplications.TimelineAsync(actor, id, paging, cancellationToken));
+    }
 
     [HttpPost("applications/{id:guid}/withdraw")]
     [ProducesResponseType<CandidateApplicationDetail>(StatusCodes.Status200OK)]
@@ -75,12 +105,11 @@ public sealed class CandidateApplicationsController(ICandidateApplications appli
     private async Task<IActionResult> ForActorAsync<T>(Func<SessionActor, Task<Result<T>>> run, bool created = false)
     {
         var actor = JwtAccessTokens.GetActor(User);
-        if (actor is null)
-        {
-            return Unauthorized();
-        }
+        return actor is null ? Unauthorized() : ToHttpResult(await run(actor), created);
+    }
 
-        var result = await run(actor);
+    private IActionResult ToHttpResult<T>(Result<T> result, bool created = false)
+    {
         if (result is Result<T>.Success success)
         {
             return created && success.Value is CandidateApplicationDetail application
@@ -97,5 +126,16 @@ public sealed class CandidateApplicationsController(ICandidateApplications appli
             _ => StatusCodes.Status400BadRequest
         };
         return ApiProblemDetails.ForCode(this, status, code);
+    }
+
+    private ObjectResult? ListFilterError(string? stage, string? sort, out ApplicationStage? canonicalStage)
+    {
+        if (!VacancyQueryParameters.TryParse<ApplicationStage>(stage, out canonicalStage))
+        {
+            return ApiProblemDetails.ForCode(this, StatusCodes.Status400BadRequest, "invalid_stage");
+        }
+
+        return sort is null or "-updatedAt" or "updatedAt" ? null
+            : ApiProblemDetails.ForCode(this, StatusCodes.Status400BadRequest, "invalid_sort");
     }
 }

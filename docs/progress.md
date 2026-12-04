@@ -187,3 +187,11 @@ Android handoff и OpenAPI описывают ответ 204 при переда
 Прошли `dotnet build SmartHire.slnx -c Release --no-restore`, `dotnet test SmartHire.slnx -c Release --no-build` (41 тест, из них 26 интеграционных на PostgreSQL 17.12), `dotnet format SmartHire.slnx --no-restore --verify-no-changes`, `dotnet ef migrations has-pending-model-changes` и `bash -n scripts/smoke-compose.sh`. Проверены параллельная подача с одним и разными ключами, срок действия ключа, состояние и история отзыва, изоляция кандидатов и область ключа по организации. Выгрузка OpenAPI содержит все 70 доступных операций из плана, заголовок подачи описан как обязательный UUID. Compose smoke расширен подачей, повтором, списком, отзывом и проверкой истории.
 
 Следующий срез BE-009 — служебная карточка и список откликов, ручное создание и импорт кандидатов с проверкой полномочий HR. Настройка воронки относится к BE-011.
+
+## 5 декабря 2026 года — BE-009, служебный просмотр откликов
+
+Добавлен `GET /api/v1/applications` с фильтрами по вакансии и этапу, поиском, сортировкой и пагинацией. Существующие `GET /api/v1/applications/{id}` и `/timeline` поддерживают назначенных HR и руководителя. Запрос к данным отклика проверяет организацию, назначение на вакансию и область подразделения. Снятие назначения прекращает доступ. Служебный DTO содержит UUID и отображаемое имя кандидата и при наличии ID размещения. Кандидатский DTO сохранил поля.
+
+Прошли `dotnet build SmartHire.slnx -c Release --no-restore`, `dotnet test SmartHire.slnx -c Release --no-build` (42 теста, из них 27 интеграционных на PostgreSQL), `dotnet format SmartHire.slnx --no-restore --verify-no-changes`, `dotnet ef migrations has-pending-model-changes` и `bash -n scripts/smoke-compose.sh`. Сценарий `StaffApplicationReadsFollowVacancyAssignmentAndDepartmentScope` проверил обе разрешённые роли, чужую организацию, соседнее подразделение, отказ остальным ролям, скрытие контактов, историю и смену HR. Выгрузка OpenAPI содержит все 71 доступную операцию из плана и отдельные схемы кандидатской и служебной карточек. Compose smoke дополнен запросами списка, карточки и истории из служебного контекста.
+
+Следующий срез BE-009 — ручное создание и импорт со стороны HR.

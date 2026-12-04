@@ -150,3 +150,13 @@ curl --fail --silent --show-error -H "Authorization: Bearer $candidate_token" -H
   --data-binary '{"version":1}' "$application_path/withdraw" | jq -e '.canonicalStage == "withdrawn" and .version == 2' >/dev/null
 curl --fail --silent --show-error -H "Authorization: Bearer $candidate_token" "$application_path/timeline" |
   jq -e '(.items | map(.canonicalStage)) == ["new","withdrawn"]' >/dev/null
+
+curl --fail --silent --show-error -H "Authorization: Bearer $replacement_token" \
+  "$base/api/v1/applications?vacancyId=$vacancy_id&stage=withdrawn" |
+  jq -e --arg id "$application_id" '.total == 1 and .items[0].id == $id and (.items[0].candidateId | type == "string")' >/dev/null
+curl --fail --silent --show-error -H "Authorization: Bearer $manager_token" "$application_path" |
+  jq -e '.canonicalStage == "withdrawn" and (.candidateDisplayName | length > 0) and (has("email") | not)' >/dev/null
+curl --fail --silent --show-error -H "Authorization: Bearer $manager_token" "$application_path/timeline" |
+  jq -e '.total == 2 and .items[1].canonicalStage == "withdrawn"' >/dev/null
+code="$(curl --silent --show-error -H "Authorization: Bearer $hr_token" --output /dev/null --write-out '%{http_code}' "$application_path")"
+test "$code" = 404
