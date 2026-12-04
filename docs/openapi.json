@@ -7058,17 +7058,41 @@
             "content": {
               "text/plain": {
                 "schema": {
-                  "$ref": "#/components/schemas/CandidateApplicationDetail"
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/CandidateApplicationDetail"
+                    },
+                    {
+                      "$ref": "#/components/schemas/StaffApplicationDetail"
+                    }
+                  ],
+                  "description": "Candidates receive their own response. Assigned HR receives the staff response."
                 }
               },
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/CandidateApplicationDetail"
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/CandidateApplicationDetail"
+                    },
+                    {
+                      "$ref": "#/components/schemas/StaffApplicationDetail"
+                    }
+                  ],
+                  "description": "Candidates receive their own response. Assigned HR receives the staff response."
                 }
               },
               "text/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/CandidateApplicationDetail"
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/CandidateApplicationDetail"
+                    },
+                    {
+                      "$ref": "#/components/schemas/StaffApplicationDetail"
+                    }
+                  ],
+                  "description": "Candidates receive their own response. Assigned HR receives the staff response."
                 }
               }
             }
@@ -7271,6 +7295,160 @@
           },
           "404": {
             "description": "Not Found",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              },
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              },
+              "text/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "Bearer": [ ]
+          }
+        ]
+      }
+    },
+    "/api/v1/candidates": {
+      "post": {
+        "tags": [
+          "CandidateApplications"
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateRecruitingCandidateRequest"
+              }
+            },
+            "text/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateRecruitingCandidateRequest"
+              }
+            },
+            "application/*+json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateRecruitingCandidateRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              },
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              },
+              "text/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              },
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              },
+              "text/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              },
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              },
+              "text/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "201": {
+            "description": "Created",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "$ref": "#/components/schemas/RecruitingCandidateReceipt"
+                }
+              },
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RecruitingCandidateReceipt"
+                }
+              },
+              "text/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RecruitingCandidateReceipt"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              },
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              },
+              "text/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
             "content": {
               "text/plain": {
                 "schema": {
@@ -7967,6 +8145,13 @@
               "string"
             ],
             "format": "uuid"
+          },
+          "candidateId": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "format": "uuid"
           }
         },
         "additionalProperties": false
@@ -8357,6 +8542,27 @@
             "type": "string"
           }
         }
+      },
+      "CreateRecruitingCandidateRequest": {
+        "required": [
+          "vacancyId",
+          "displayName",
+          "email"
+        ],
+        "type": "object",
+        "properties": {
+          "vacancyId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "displayName": {
+            "type": "string"
+          },
+          "email": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
       },
       "CreateVacancyPublicationRequest": {
         "required": [
@@ -9426,6 +9632,32 @@
         },
         "additionalProperties": false
       },
+      "RecruitingCandidateReceipt": {
+        "required": [
+          "id",
+          "vacancyId",
+          "displayName",
+          "createdAt"
+        ],
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "vacancyId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "displayName": {
+            "type": "string"
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
       "RefreshRequest": {
         "required": [
           "refreshToken"
@@ -9723,7 +9955,17 @@
             "format": "uuid"
           },
           "canonicalStage": {
-            "$ref": "#/components/schemas/ApplicationStage"
+            "enum": [
+              "new",
+              "screening",
+              "interview",
+              "assessment",
+              "finalDecision",
+              "offer",
+              "hired",
+              "rejected",
+              "withdrawn"
+            ]
           },
           "statusReason": {
             "type": [

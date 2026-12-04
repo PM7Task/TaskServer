@@ -1,5 +1,6 @@
 using Microsoft.EntityFrameworkCore;
 using SmartHire.Domain.Applications;
+using SmartHire.Domain.Candidates;
 using SmartHire.Domain.Vacancies;
 using SmartHire.Infrastructure.Identity;
 
@@ -8,7 +9,8 @@ namespace SmartHire.Infrastructure.Persistence;
 internal sealed record StoredApplicationEvent(Guid ApplicationId, int Version, Guid StageId, ApplicationStage CanonicalStage,
     string? StatusReason, DateTimeOffset OccurredAt);
 
-internal sealed record StoredApplicationSubmission(Guid OrganizationId, Guid CandidateId, Guid Key, Guid ApplicationId, DateTimeOffset ExpiresAt)
+internal sealed record StoredApplicationSubmission(Guid OrganizationId, Guid ActorId, Guid CandidateId, Guid Key, Guid ApplicationId,
+    DateTimeOffset ExpiresAt)
 {
     public CandidateApplication Application { get; init; } = null!;
 }
@@ -40,7 +42,8 @@ internal static class CandidateApplicationConfiguration
             .HasPrincipalKey(row => new { row.OrganizationId, row.Id }).OnDelete(DeleteBehavior.Restrict);
         application.HasOne<VacancyPublication>().WithMany().HasForeignKey(row => new { row.OrganizationId, row.VacancyId, row.PublicationId })
             .HasPrincipalKey(row => new { row.OrganizationId, row.VacancyId, row.Id }).OnDelete(DeleteBehavior.Restrict);
-        application.HasOne<SmartHireUser>().WithMany().HasForeignKey(row => row.CandidateId).OnDelete(DeleteBehavior.Restrict);
+        application.HasOne<RecruitingCandidate>().WithMany().HasForeignKey(row => new { row.OrganizationId, Id = row.CandidateId })
+            .OnDelete(DeleteBehavior.Restrict);
         application.HasIndex(row => new { row.CandidateId, row.VacancyId }).IsUnique()
             .HasFilter("canonical_stage NOT IN ('Hired', 'Rejected', 'Withdrawn')");
         application.HasIndex(row => new { row.CandidateId, row.UpdatedAt, row.Id });
@@ -59,14 +62,16 @@ internal static class CandidateApplicationConfiguration
 
         var submission = model.Entity<StoredApplicationSubmission>();
         submission.ToTable("application_submissions");
-        submission.HasKey(row => new { row.OrganizationId, row.CandidateId, row.Key });
+        submission.HasKey(row => new { row.OrganizationId, row.ActorId, row.Key });
         submission.Property(row => row.OrganizationId).HasColumnName("organization_id");
         submission.Property(row => row.CandidateId).HasColumnName("candidate_id");
+        submission.Property(row => row.ActorId).HasColumnName("actor_id");
         submission.Property(row => row.Key).HasColumnName("key");
         submission.Property(row => row.ApplicationId).HasColumnName("application_id");
         submission.Property(row => row.ExpiresAt).HasColumnName("expires_at");
         submission.HasIndex(row => new { row.OrganizationId, row.ExpiresAt });
         submission.HasOne(row => row.Application).WithMany().HasForeignKey(row => new { row.OrganizationId, row.CandidateId, row.ApplicationId })
             .HasPrincipalKey(row => new { row.OrganizationId, row.CandidateId, row.Id }).OnDelete(DeleteBehavior.Restrict);
+        submission.HasOne<SmartHireUser>().WithMany().HasForeignKey(row => row.ActorId).OnDelete(DeleteBehavior.Restrict);
     }
 }

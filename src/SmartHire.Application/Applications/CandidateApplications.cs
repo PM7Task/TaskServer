@@ -7,7 +7,7 @@ using SmartHire.Domain.Applications;
 namespace SmartHire.Application.Applications;
 
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
-public sealed record ApplyForVacancyRequest(Guid VacancyId, Guid? PublicationId = null);
+public sealed record ApplyForVacancyRequest(Guid VacancyId, Guid? PublicationId = null, Guid? CandidateId = null);
 
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed record WithdrawApplicationRequest([Range(1, int.MaxValue)] int Version);

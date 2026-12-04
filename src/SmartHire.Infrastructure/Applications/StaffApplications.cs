@@ -3,6 +3,7 @@ using SmartHire.Application.Applications;
 using SmartHire.Application.Common;
 using SmartHire.Application.Identity;
 using SmartHire.Domain.Applications;
+using SmartHire.Domain.Candidates;
 using SmartHire.Domain.Vacancies;
 using SmartHire.Infrastructure.Persistence;
 using SmartHire.Infrastructure.Vacancies;
@@ -71,8 +72,11 @@ internal sealed class StaffApplications(SmartHireDbContext database) : IStaffApp
 
     private IQueryable<StaffRow> StaffDetails(IQueryable<CandidateApplication> rows) =>
         from application in rows
-        join candidate in database.Users.AsNoTracking() on application.CandidateId equals candidate.Id
-        select new StaffRow { Application = application, DisplayName = candidate.DisplayName };
+        join candidate in database.Set<RecruitingCandidate>().AsNoTracking() on new { application.OrganizationId, Id = application.CandidateId }
+            equals new { candidate.OrganizationId, candidate.Id }
+        join account in database.Users.AsNoTracking() on candidate.UserId equals (Guid?)account.Id into accounts
+        from account in accounts.DefaultIfEmpty()
+        select new StaffRow { Application = application, DisplayName = account == null ? candidate.DisplayName : account.DisplayName };
 
     private static StaffApplicationDetail ToDetail(StaffRow row)
     {

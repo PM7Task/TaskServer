@@ -19,15 +19,33 @@ namespace SmartHire.Api.Applications;
 [ProducesResponseType<ProblemDetails>(StatusCodes.Status400BadRequest)]
 [ProducesResponseType<ProblemDetails>(StatusCodes.Status401Unauthorized)]
 [ProducesResponseType<ProblemDetails>(StatusCodes.Status403Forbidden)]
-public sealed class CandidateApplicationsController(ICandidateApplications applications, IStaffApplications staffApplications) : ControllerBase
+public sealed class CandidateApplicationsController(ICandidateApplications applications, IStaffApplications staffApplications,
+    IStaffApplicationIntake intake) : ControllerBase
 {
     [HttpPost("applications")]
     [ProducesResponseType<CandidateApplicationDetail>(StatusCodes.Status201Created)]
     [ProducesResponseType<ProblemDetails>(StatusCodes.Status404NotFound)]
     [ProducesResponseType<ProblemDetails>(StatusCodes.Status409Conflict)]
-    public Task<IActionResult> Apply(ApplyForVacancyRequest request, [FromHeader(Name = "Idempotency-Key"), Required] Guid? key,
-        CancellationToken cancellationToken) =>
-        ForActorAsync(actor => applications.ApplyAsync(actor, request, key!.Value, cancellationToken), created: true);
+    public async Task<IActionResult> Apply(ApplyForVacancyRequest request, [FromHeader(Name = "Idempotency-Key"), Required] Guid? key,
+        CancellationToken cancellationToken)
+    {
+        var actor = JwtAccessTokens.GetActor(User);
+        if (actor is null)
+        {
+            return Unauthorized();
+        }
+
+        return actor.Role == UserRole.Candidate
+            ? ToHttpResult(await applications.ApplyAsync(actor, request, key!.Value, cancellationToken), created: true)
+            : ToHttpResult(await intake.ApplyAsync(actor, request, key!.Value, cancellationToken), created: true);
+    }
+
+    [HttpPost("candidates")]
+    [ProducesResponseType<RecruitingCandidateReceipt>(StatusCodes.Status201Created)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status404NotFound)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status409Conflict)]
+    public Task<IActionResult> CreateCandidate(CreateRecruitingCandidateRequest request, CancellationToken cancellationToken) =>
+        ForActorAsync(actor => intake.CreateCandidateAsync(actor, request, cancellationToken), created: true);
 
     [HttpGet("me/applications")]
     [ProducesResponseType<PagedResult<CandidateApplicationDetail>>(StatusCodes.Status200OK)]
@@ -112,9 +130,12 @@ public sealed class CandidateApplicationsController(ICandidateApplications appli
     {
         if (result is Result<T>.Success success)
         {
-            return created && success.Value is CandidateApplicationDetail application
-                ? CreatedAtAction(nameof(Detail), new { application.Id }, application)
-                : Ok(success.Value);
+            return created ? success.Value switch
+            {
+                CandidateApplicationDetail application => CreatedAtAction(nameof(Detail), new { application.Id }, application),
+                StaffApplicationDetail application => CreatedAtAction(nameof(Detail), new { application.Id }, application),
+                _ => StatusCode(StatusCodes.Status201Created, success.Value)
+            } : Ok(success.Value);
         }
 
         var code = ((Result<T>.Failure)result).Code;
@@ -122,7 +143,7 @@ public sealed class CandidateApplicationsController(ICandidateApplications appli
         {
             "forbidden" => StatusCodes.Status403Forbidden,
             "not_found" => StatusCodes.Status404NotFound,
-            "idempotency_conflict" or "application_exists" or "version_conflict" or "invalid_transition" => StatusCodes.Status409Conflict,
+            "idempotency_conflict" or "application_exists" or "candidate_exists" or "version_conflict" or "invalid_transition" => StatusCodes.Status409Conflict,
             _ => StatusCodes.Status400BadRequest
         };
         return ApiProblemDetails.ForCode(this, status, code);

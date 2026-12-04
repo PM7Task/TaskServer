@@ -1,0 +1,51 @@
+using Microsoft.EntityFrameworkCore;
+using SmartHire.Application.Applications;
+using SmartHire.Domain.Applications;
+using SmartHire.Domain.Vacancies;
+using SmartHire.Infrastructure.Persistence;
+
+namespace SmartHire.Infrastructure.Applications;
+
+internal static class ApplicationSubmissionStore
+{
+    public static DateTimeOffset SubmissionTime(this TimeProvider clock)
+    {
+        var ticks = clock.GetUtcNow().UtcTicks;
+        return new DateTimeOffset(ticks - ticks % TimeSpan.TicksPerMicrosecond, TimeSpan.Zero);
+    }
+
+    public static async Task<CandidateApplication?> FindSubmissionAsync(this SmartHireDbContext database, Guid organizationId, Guid actorId,
+        Guid key, DateTimeOffset now, CancellationToken cancellationToken)
+    {
+        var entries = database.Set<StoredApplicationSubmission>().Where(row => row.OrganizationId == organizationId);
+        await entries.Where(row => row.ExpiresAt <= now).ExecuteDeleteAsync(cancellationToken);
+        return await entries.AsNoTracking().Where(row => row.ActorId == actorId && row.Key == key).Select(row => row.Application)
+            .SingleOrDefaultAsync(cancellationToken);
+    }
+
+    public static Task<bool> HasActiveApplicationAsync(this SmartHireDbContext database, Guid organizationId, Guid candidateId, Guid vacancyId,
+        CancellationToken cancellationToken) => database.Set<CandidateApplication>().AnyAsync(row => row.OrganizationId == organizationId
+            && row.CandidateId == candidateId && row.VacancyId == vacancyId && row.CanonicalStage != ApplicationStage.Withdrawn
+            && row.CanonicalStage != ApplicationStage.Hired && row.CanonicalStage != ApplicationStage.Rejected, cancellationToken);
+
+    public static Task<bool> IsValidPublicationAsync(this SmartHireDbContext database, Vacancy vacancy, Guid? publicationId,
+        CancellationToken cancellationToken) => publicationId is null ? Task.FromResult(true) : database.Set<VacancyPublication>()
+            .AnyAsync(row => row.Id == publicationId && row.OrganizationId == vacancy.OrganizationId && row.VacancyId == vacancy.Id
+                && row.EndedAt == null, cancellationToken);
+
+    public static bool MatchesSubmission(this CandidateApplication existing, ApplyForVacancyRequest request, Guid candidateId) =>
+        existing.VacancyId == request.VacancyId && existing.PublicationId == request.PublicationId && existing.CandidateId == candidateId;
+
+    public static CandidateApplication AddSubmission(this SmartHireDbContext database, Vacancy vacancy, Guid candidateId, Guid actorId,
+        Guid? publicationId, Guid key, DateTimeOffset now)
+    {
+        var created = new CandidateApplication(Guid.NewGuid(), vacancy.Id, vacancy.OrganizationId, candidateId, vacancy.Title, publicationId, now);
+        database.Add(created);
+        database.Add(new StoredApplicationSubmission(vacancy.OrganizationId, actorId, candidateId, key, created.Id, now.AddHours(24)));
+        database.AddApplicationEvent(created);
+        return created;
+    }
+
+    public static void AddApplicationEvent(this SmartHireDbContext database, CandidateApplication row) =>
+        database.Add(new StoredApplicationEvent(row.Id, row.Version, row.StageId, row.CanonicalStage, row.StatusReason, row.UpdatedAt));
+}

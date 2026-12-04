@@ -160,3 +160,23 @@ curl --fail --silent --show-error -H "Authorization: Bearer $manager_token" "$ap
   jq -e '.total == 2 and .items[1].canonicalStage == "withdrawn"' >/dev/null
 code="$(curl --silent --show-error -H "Authorization: Bearer $hr_token" --output /dev/null --write-out '%{http_code}' "$application_path")"
 test "$code" = 404
+
+manual_profile="$(jq -nc --arg vacancy "$vacancy_id" \
+  '{vacancyId:$vacancy,displayName:"Manual smoke candidate",email:"manual-smoke@example.invalid"}')"
+create_manual_candidate() {
+  curl --fail --silent --show-error -H "Authorization: Bearer $replacement_token" -H 'Content-Type: application/json' \
+    --data-binary "$manual_profile" "$base/api/v1/candidates"
+}
+manual_candidate="$(create_manual_candidate | jq -er '.id')"
+create_manual_candidate | jq -e --arg id "$manual_candidate" '.id == $id' >/dev/null
+manual_key="$(cat /proc/sys/kernel/random/uuid)"
+manual_payload="$(jq -nc --arg vacancy "$vacancy_id" --arg id "$manual_candidate" '{vacancyId:$vacancy,candidateId:$id}')"
+submit_manual_application() {
+  curl --fail --silent --show-error -H "Authorization: Bearer $replacement_token" -H "Idempotency-Key: $manual_key" \
+    -H 'Content-Type: application/json' --data-binary "$manual_payload" "$base/api/v1/applications"
+}
+manual_application="$(submit_manual_application)"
+manual_id="$(jq -er --arg id "$manual_candidate" 'select(.candidateId == $id and .canonicalStage == "new") | .id' <<<"$manual_application")"
+submit_manual_application | jq -e --arg id "$manual_id" '.id == $id and .version == 1' >/dev/null
+curl --fail --silent --show-error -H "Authorization: Bearer $manager_token" "$base/api/v1/applications/$manual_id" |
+  jq -e '.candidateDisplayName == "Manual smoke candidate" and (has("email") | not)' >/dev/null

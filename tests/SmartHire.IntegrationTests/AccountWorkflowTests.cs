@@ -973,7 +973,7 @@ public sealed class AccountWorkflowTests
         var key = Guid.NewGuid();
         Authorize(client, hr);
         using var staffDenied = await SubmitApplicationAsync(client, request, key, cancellation);
-        Assert.Equal(HttpStatusCode.Forbidden, staffDenied.StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, staffDenied.StatusCode);
         Authorize(client, candidate);
         using var missingKey = await client.PostAsJsonAsync(applications, request, cancellation);
         Assert.Equal(HttpStatusCode.BadRequest, missingKey.StatusCode);
@@ -1169,6 +1169,139 @@ public sealed class AccountWorkflowTests
         Authorize(client, nextHr);
         using var gained = await client.GetAsync(path, cancellation);
         Assert.Equal(caseId, (await ReadAsync<StaffApplicationDetail>(gained, cancellation)).Id);
+    }
+
+    [Fact(SkipUnless = nameof(DatabaseAvailable), Skip = "Requires Docker or a disposable PostgreSQL instance.")]
+    public async Task HrCanCreateAnUnlinkedCandidateAndSubmitOnlyToTheirAssignedVacancy()
+    {
+        var cancellation = TestContext.Current.CancellationToken;
+        await using var postgres = await PostgresTestDatabase.StartAsync(cancellation);
+        using var mailbox = new TestMailbox();
+        await using var application = new WebApplicationFactory<Program>();
+        await using var factory = Configure(application, postgres, mailbox);
+        var password = Password();
+        await PrepareAsync(factory, password, cancellation);
+        using var client = factory.CreateClient();
+        var hr = await LoginAsync(client, "hr@example.invalid", password, cancellation);
+        var manager = await LoginAsync(client, "manager@example.invalid", password, cancellation);
+        var outsider = await LoginAsync(client, "second-hr@example.invalid", password, cancellation);
+        var candidate = await LoginAsync(client, "candidate@example.invalid", password, cancellation);
+        var vacancy = await CreatePublishedVacancyAsync(client, hr, manager, cancellation);
+        var second = await CreatePublishedVacancyAsync(client, hr, manager, cancellation);
+
+        const string candidates = "/api/v1/candidates";
+        var profile = new CreateRecruitingCandidateRequest(vacancy.Id, "Manual applicant", "Manual.Applicant@example.invalid");
+        Authorize(client, manager);
+        using var managerDenied = await client.PostAsJsonAsync(candidates, profile, Json, cancellation);
+        Assert.Equal(HttpStatusCode.Forbidden, managerDenied.StatusCode);
+        Authorize(client, outsider);
+        using var outsiderDenied = await client.PostAsJsonAsync(candidates, profile, Json, cancellation);
+        Assert.Equal(HttpStatusCode.NotFound, outsiderDenied.StatusCode);
+
+        Authorize(client, hr);
+        using var created = await client.PostAsJsonAsync(candidates, profile, Json, cancellation);
+        Assert.Equal(HttpStatusCode.Created, created.StatusCode);
+        var createdBody = await ReadAsync<JsonElement>(created, cancellation);
+        Assert.False(createdBody.TryGetProperty("email", out _));
+        var saved = Assert.IsType<RecruitingCandidateReceipt>(createdBody.Deserialize<RecruitingCandidateReceipt>(Json));
+        using var duplicate = await client.PostAsJsonAsync(candidates, profile with { Email = profile.Email.ToLowerInvariant() }, Json, cancellation);
+        Assert.Equal(HttpStatusCode.Created, duplicate.StatusCode);
+        Assert.Equal(saved.Id, (await ReadAsync<RecruitingCandidateReceipt>(duplicate, cancellation)).Id);
+        using var differentName = await client.PostAsJsonAsync(candidates, profile with { DisplayName = "Different applicant" }, Json, cancellation);
+        Assert.Equal(HttpStatusCode.Conflict, differentName.StatusCode);
+        using var separate = await client.PostAsJsonAsync(candidates, profile with { VacancyId = second.Id }, Json, cancellation);
+        Assert.Equal(HttpStatusCode.Created, separate.StatusCode);
+
+        var key = Guid.NewGuid();
+        var request = new ApplyForVacancyRequest(vacancy.Id, CandidateId: saved.Id);
+        using var wrongVacancy = await SubmitApplicationAsync(client, request with { VacancyId = second.Id }, key, cancellation);
+        Assert.Equal(HttpStatusCode.NotFound, wrongVacancy.StatusCode);
+        using var submitted = await SubmitApplicationAsync(client, request, key, cancellation);
+        Assert.Equal(HttpStatusCode.Created, submitted.StatusCode);
+        var submittedBody = await submitted.Content.ReadAsStringAsync(cancellation);
+        var result = Assert.IsType<StaffApplicationDetail>(JsonSerializer.Deserialize<StaffApplicationDetail>(submittedBody, Json));
+        Assert.Equal(saved.Id, result.CandidateId);
+        Assert.Equal(profile.DisplayName, result.CandidateDisplayName);
+        using var repeat = await SubmitApplicationAsync(client, request, key, cancellation);
+        Assert.Equal(submittedBody, await repeat.Content.ReadAsStringAsync(cancellation));
+        using var conflicting = await SubmitApplicationAsync(client, request with { PublicationId = Guid.NewGuid() }, key, cancellation);
+        Assert.Equal(HttpStatusCode.Conflict, conflicting.StatusCode);
+        using var duplicateApplication = await SubmitApplicationAsync(client, request, Guid.NewGuid(), cancellation);
+        Assert.Equal(HttpStatusCode.Conflict, duplicateApplication.StatusCode);
+
+        var path = $"/api/v1/applications/{result.Id}";
+        Authorize(client, manager);
+        using var managerRead = await client.GetAsync($"{path}/timeline", cancellation);
+        Assert.Equal(ApplicationStage.New,
+            Assert.Single((await ReadAsync<PagedResult<CandidateApplicationEvent>>(managerRead, cancellation)).Items).CanonicalStage);
+        Authorize(client, candidate);
+        using var hidden = await client.GetAsync(path, cancellation);
+        Assert.Equal(HttpStatusCode.NotFound, hidden.StatusCode);
+        using var cannotClaim = await SubmitApplicationAsync(client, request, Guid.NewGuid(), cancellation);
+        Assert.Equal(HttpStatusCode.BadRequest, cannotClaim.StatusCode);
+
+        await using var scope = factory.Services.CreateAsyncScope();
+        var database = scope.ServiceProvider.GetRequiredService<SmartHireDbContext>();
+        var normalizedEmail = profile.Email.ToUpperInvariant();
+        Assert.False(await database.Users.AnyAsync(row => row.NormalizedEmail == normalizedEmail, cancellation));
+        Assert.True(await database.SecurityEvents.AnyAsync(row => row.Code == "application_created_by_hr" && row.UserId == hr.User.Id, cancellation));
+    }
+
+    [Fact(SkipUnless = nameof(DatabaseAvailable), Skip = "Requires Docker or a disposable PostgreSQL instance.")]
+    public async Task CandidateIntakeMigrationPreservesExistingApplicationAndIdempotencyKey()
+    {
+        var cancellation = TestContext.Current.CancellationToken;
+        await using var postgres = await PostgresTestDatabase.StartAsync(cancellation);
+        using var mailbox = new TestMailbox();
+        await using var application = new WebApplicationFactory<Program>();
+        await using var factory = Configure(application, postgres, mailbox);
+        var password = Password();
+        await using var scope = factory.Services.CreateAsyncScope();
+        var database = scope.ServiceProvider.GetRequiredService<SmartHireDbContext>();
+        await database.Database.MigrateAsync("20261204214501_CandidateApplications", cancellation);
+        await scope.ServiceProvider.GetRequiredService<DemoDataSeeder>().SeedAsync(password, cancellation);
+        using var client = factory.CreateClient();
+        var hr = await LoginAsync(client, "hr@example.invalid", password, cancellation);
+        var manager = await LoginAsync(client, "manager@example.invalid", password, cancellation);
+        var candidate = await LoginAsync(client, "candidate@example.invalid", password, cancellation);
+        var vacancy = await CreatePublishedVacancyAsync(client, hr, manager, cancellation);
+        var organizationId = hr.Context.OrganizationId!.Value;
+        var applicationId = Guid.NewGuid();
+        var key = Guid.NewGuid();
+        var now = DateTimeOffset.UtcNow;
+        await database.Database.ExecuteSqlInterpolatedAsync($"""
+            INSERT INTO applications (id, organization_id, vacancy_id, candidate_id, vacancy_title, stage_id,
+                canonical_stage, version, created_at, updated_at)
+            VALUES ({applicationId}, {organizationId}, {vacancy.Id}, {candidate.User.Id}, {vacancy.Title},
+                {CandidateApplication.InitialStageId}, 'New', 1, {now}, {now});
+            INSERT INTO application_submissions (organization_id, candidate_id, key, application_id, expires_at)
+            VALUES ({organizationId}, {candidate.User.Id}, {key}, {applicationId}, {now.AddHours(1)});
+            """, cancellation);
+
+        await database.Database.MigrateAsync(cancellation);
+        Authorize(client, candidate);
+        using var result = await SubmitApplicationAsync(client, new ApplyForVacancyRequest(vacancy.Id), key, cancellation);
+        Assert.Equal(HttpStatusCode.Created, result.StatusCode);
+        Assert.Equal(applicationId, (await ReadAsync<CandidateApplicationDetail>(result, cancellation)).Id);
+        using var listed = await client.GetAsync("/api/v1/me/applications", cancellation);
+        Assert.Equal(applicationId, Assert.Single((await ReadAsync<PagedResult<CandidateApplicationDetail>>(listed, cancellation)).Items).Id);
+        Authorize(client, hr);
+        using var staff = await client.GetAsync($"/api/v1/applications/{applicationId}", cancellation);
+        Assert.Equal(candidate.User.Id, (await ReadAsync<StaffApplicationDetail>(staff, cancellation)).CandidateId);
+    }
+
+    private static async Task<StaffVacancyDetail> CreatePublishedVacancyAsync(HttpClient client, AuthResponse hr, AuthResponse manager,
+        CancellationToken cancellation)
+    {
+        Authorize(client, hr);
+        var request = new CreateVacancyRequest(manager.Context.MembershipId!.Value, "Intake role", "Almaty", EmploymentType.FullTime,
+            new VacancyContentRequest("Intake", [], [], []));
+        using var created = await client.PostAsJsonAsync("/api/v1/vacancies", request, Json, cancellation);
+        var initial = await ReadAsync<StaffVacancyDetail>(created, cancellation);
+        var path = $"/api/v1/vacancies/{initial.Id}";
+        var submitted = await VacancyActionAsync(client, hr, path, "submit", initial.Version, cancellation);
+        var approved = await VacancyActionAsync(client, manager, path, "approve", submitted.Version, cancellation);
+        return await VacancyActionAsync(client, hr, path, "publish", approved.Version, cancellation);
     }
 
     private static Vacancy BuildVacancy(Guid organizationId, string title, DateTimeOffset now, bool published)

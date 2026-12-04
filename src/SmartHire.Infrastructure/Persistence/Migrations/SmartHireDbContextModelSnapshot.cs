@@ -297,6 +297,55 @@ namespace SmartHire.Infrastructure.Persistence.Migrations
                     b.ToTable("candidate_profiles", (string)null);
                 });
 
+            modelBuilder.Entity("SmartHire.Domain.Candidates.RecruitingCandidate", b =>
+                {
+                    b.Property<Guid>("OrganizationId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("organization_id");
+
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uuid")
+                        .HasColumnName("id");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("created_at");
+
+                    b.Property<string>("DisplayName")
+                        .IsRequired()
+                        .HasMaxLength(160)
+                        .HasColumnType("character varying(160)")
+                        .HasColumnName("display_name");
+
+                    b.Property<string>("Email")
+                        .HasMaxLength(254)
+                        .HasColumnType("character varying(254)")
+                        .HasColumnName("email");
+
+                    b.Property<Guid?>("IntakeVacancyId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("intake_vacancy_id");
+
+                    b.Property<Guid?>("UserId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("user_id");
+
+                    b.HasKey("OrganizationId", "Id");
+
+                    b.HasIndex("UserId");
+
+                    b.HasIndex("OrganizationId", "IntakeVacancyId", "Email")
+                        .IsUnique()
+                        .HasFilter("email IS NOT NULL");
+
+                    b.HasIndex("OrganizationId", "IntakeVacancyId");
+
+                    b.ToTable("candidates", null, t =>
+                        {
+                            t.HasCheckConstraint("ck_candidates_intake", "(user_id IS NOT NULL AND user_id = id AND intake_vacancy_id IS NULL AND email IS NULL)\nOR (user_id IS NULL AND intake_vacancy_id IS NOT NULL AND email IS NOT NULL)");
+                        });
+                });
+
             modelBuilder.Entity("SmartHire.Domain.Organizations.Department", b =>
                 {
                     b.Property<Guid>("Id")
@@ -1174,9 +1223,9 @@ namespace SmartHire.Infrastructure.Persistence.Migrations
                         .HasColumnType("uuid")
                         .HasColumnName("organization_id");
 
-                    b.Property<Guid>("CandidateId")
+                    b.Property<Guid>("ActorId")
                         .HasColumnType("uuid")
-                        .HasColumnName("candidate_id");
+                        .HasColumnName("actor_id");
 
                     b.Property<Guid>("Key")
                         .HasColumnType("uuid")
@@ -1186,11 +1235,17 @@ namespace SmartHire.Infrastructure.Persistence.Migrations
                         .HasColumnType("uuid")
                         .HasColumnName("application_id");
 
+                    b.Property<Guid>("CandidateId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("candidate_id");
+
                     b.Property<DateTimeOffset>("ExpiresAt")
                         .HasColumnType("timestamp with time zone")
                         .HasColumnName("expires_at");
 
-                    b.HasKey("OrganizationId", "CandidateId", "Key");
+                    b.HasKey("OrganizationId", "ActorId", "Key");
+
+                    b.HasIndex("ActorId");
 
                     b.HasIndex("OrganizationId", "ExpiresAt");
 
@@ -1342,9 +1397,9 @@ namespace SmartHire.Infrastructure.Persistence.Migrations
 
             modelBuilder.Entity("SmartHire.Domain.Applications.CandidateApplication", b =>
                 {
-                    b.HasOne("SmartHire.Infrastructure.Identity.SmartHireUser", null)
+                    b.HasOne("SmartHire.Domain.Candidates.RecruitingCandidate", null)
                         .WithMany()
-                        .HasForeignKey("CandidateId")
+                        .HasForeignKey("OrganizationId", "CandidateId")
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();
 
@@ -1378,6 +1433,26 @@ namespace SmartHire.Infrastructure.Persistence.Migrations
                         .HasForeignKey("SmartHire.Domain.Candidates.CandidateProfile", "UserId")
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired();
+                });
+
+            modelBuilder.Entity("SmartHire.Domain.Candidates.RecruitingCandidate", b =>
+                {
+                    b.HasOne("SmartHire.Domain.Organizations.Organization", null)
+                        .WithMany()
+                        .HasForeignKey("OrganizationId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("SmartHire.Infrastructure.Identity.SmartHireUser", null)
+                        .WithMany()
+                        .HasForeignKey("UserId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.HasOne("SmartHire.Domain.Vacancies.Vacancy", null)
+                        .WithMany()
+                        .HasForeignKey("OrganizationId", "IntakeVacancyId")
+                        .HasPrincipalKey("OrganizationId", "Id")
+                        .OnDelete(DeleteBehavior.Restrict);
                 });
 
             modelBuilder.Entity("SmartHire.Domain.Organizations.Department", b =>
@@ -1576,6 +1651,12 @@ namespace SmartHire.Infrastructure.Persistence.Migrations
 
             modelBuilder.Entity("SmartHire.Infrastructure.Persistence.StoredApplicationSubmission", b =>
                 {
+                    b.HasOne("SmartHire.Infrastructure.Identity.SmartHireUser", null)
+                        .WithMany()
+                        .HasForeignKey("ActorId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
                     b.HasOne("SmartHire.Domain.Applications.CandidateApplication", "Application")
                         .WithMany()
                         .HasForeignKey("OrganizationId", "CandidateId", "ApplicationId")

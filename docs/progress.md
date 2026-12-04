@@ -195,3 +195,13 @@ Android handoff и OpenAPI описывают ответ 204 при переда
 Прошли `dotnet build SmartHire.slnx -c Release --no-restore`, `dotnet test SmartHire.slnx -c Release --no-build` (42 теста, из них 27 интеграционных на PostgreSQL), `dotnet format SmartHire.slnx --no-restore --verify-no-changes`, `dotnet ef migrations has-pending-model-changes` и `bash -n scripts/smoke-compose.sh`. Сценарий `StaffApplicationReadsFollowVacancyAssignmentAndDepartmentScope` проверил обе разрешённые роли, чужую организацию, соседнее подразделение, отказ остальным ролям, скрытие контактов, историю и смену HR. Выгрузка OpenAPI содержит все 71 доступную операцию из плана и отдельные схемы кандидатской и служебной карточек. Compose smoke дополнен запросами списка, карточки и истории из служебного контекста.
 
 Следующий срез BE-009 — ручное создание и импорт со стороны HR.
+
+## 5 декабря 2026 года — BE-009, ручное создание кандидата и отклика
+
+Назначенный HR регистрирует кандидата через `POST /api/v1/candidates` и подаёт отклик с `candidateId` через `POST /api/v1/applications`. Обе операции проверяют организацию, назначение и подразделение. Кандидатская карточка создаётся без аккаунта, email нормализуется и проверяется на дубли в пределах вакансии. Отклик с историей, ключом идемпотентности и событием аудита сохраняется в одной транзакции.
+
+Миграция `RecruitingCandidateIntake` переносит существующие ссылки на кандидатов и ключи подачи без изменения UUID откликов. API сохраняет прежний сценарий подачи от имени кандидата. Для служебной подачи OpenAPI описывает отдельный DTO ответа. Compose smoke расширен регистрацией кандидата, повтором отклика и чтением карточки руководителем.
+
+Прошли `dotnet build SmartHire.slnx -c Release --no-restore`, `dotnet test SmartHire.slnx -c Release --no-build` (44 теста, из них 29 интеграционных на PostgreSQL), `dotnet format SmartHire.slnx --no-restore --verify-no-changes`, `dotnet ef migrations has-pending-model-changes` и `bash -n scripts/smoke-compose.sh`. Проверены повтор регистрации и подачи, конфликт email с другим именем, чужая организация и вакансия, запрет доступа из кандидатской сессии и обновление базы с ранее сохранённым откликом. В OpenAPI найдены все 72 доступные операции из плана.
+
+Следующий срез BE-009 — пакетный импорт кандидатов и откликов с результатом обработки каждой строки.

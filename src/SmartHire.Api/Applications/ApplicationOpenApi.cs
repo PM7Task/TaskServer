@@ -12,8 +12,13 @@ internal static class ApplicationOpenApi
     {
         if (context.Description.ActionDescriptor is not ControllerActionDescriptor action
             || action.ControllerTypeInfo.AsType() != typeof(CandidateApplicationsController)
-            || action.ActionName != nameof(CandidateApplicationsController.Detail)
-            || operation.Responses is null || !operation.Responses.TryGetValue("200", out var response) || response.Content is null)
+            || action.ActionName is not (nameof(CandidateApplicationsController.Detail) or nameof(CandidateApplicationsController.Apply)))
+        {
+            return;
+        }
+
+        var status = action.ActionName == nameof(CandidateApplicationsController.Apply) ? "201" : "200";
+        if (operation.Responses is null || !operation.Responses.TryGetValue(status, out var response) || response.Content is null)
         {
             return;
         }
@@ -28,7 +33,8 @@ internal static class ApplicationOpenApi
             {
                 content.Schema = new OpenApiSchema
                 {
-                    Description = "Candidates receive their own response. Assigned HR and hiring managers receive the staff response.",
+                    Description = status == "201" ? "Candidates receive their own response. Assigned HR receives the staff response."
+                        : "Candidates receive their own response. Assigned HR and hiring managers receive the staff response.",
                     OneOf = [candidate, staffReference]
                 };
             }

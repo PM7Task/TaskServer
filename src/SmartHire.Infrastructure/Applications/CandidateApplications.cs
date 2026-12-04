@@ -3,6 +3,7 @@ using SmartHire.Application.Applications;
 using SmartHire.Application.Common;
 using SmartHire.Application.Identity;
 using SmartHire.Domain.Applications;
+using SmartHire.Domain.Candidates;
 using SmartHire.Domain.Identity;
 using SmartHire.Domain.Vacancies;
 using SmartHire.Infrastructure.Persistence;
@@ -20,7 +21,7 @@ internal sealed class CandidateApplications(SmartHireDbContext database, TimePro
             return Failure("forbidden");
         }
 
-        if (key == Guid.Empty || request.VacancyId == Guid.Empty)
+        if (key == Guid.Empty || request.VacancyId == Guid.Empty || request.CandidateId.HasValue)
         {
             return Failure("invalid_input");
         }
@@ -39,15 +40,11 @@ internal sealed class CandidateApplications(SmartHireDbContext database, TimePro
             return Failure("not_found");
         }
 
-        var now = clock.GetUtcNow();
-        now = new DateTimeOffset(now.UtcTicks - now.UtcTicks % TimeSpan.TicksPerMicrosecond, TimeSpan.Zero);
-        var submissions = database.Set<StoredApplicationSubmission>().Where(row => row.OrganizationId == organization);
-        await submissions.Where(row => row.ExpiresAt <= now).ExecuteDeleteAsync(cancellationToken);
-        var replay = await submissions.AsNoTracking().Include(row => row.Application).SingleOrDefaultAsync(
-            row => row.CandidateId == actor.UserId && row.Key == key, cancellationToken);
-        if (replay?.Application is { } original && original.VacancyId == request.VacancyId)
+        var now = clock.SubmissionTime();
+        var original = await database.FindSubmissionAsync(organization, actor.UserId, key, now, cancellationToken);
+        if (original is not null && original.VacancyId == request.VacancyId)
         {
-            if (original.PublicationId != request.PublicationId)
+            if (!original.MatchesSubmission(request, actor.UserId))
             {
                 return Failure("idempotency_conflict");
             }
@@ -63,28 +60,29 @@ internal sealed class CandidateApplications(SmartHireDbContext database, TimePro
             return Failure("not_found");
         }
 
-        if (replay is not null)
+        if (original is not null)
         {
             return Failure("idempotency_conflict");
         }
 
-        if (request.PublicationId is Guid publicationId && !await database.Set<VacancyPublication>().AnyAsync(row => row.Id == publicationId
-            && row.OrganizationId == organization && row.VacancyId == vacancy.Id && row.EndedAt == null, cancellationToken))
+        if (!await database.IsValidPublicationAsync(vacancy, request.PublicationId, cancellationToken))
         {
             return Failure("invalid_publication");
         }
 
-        if (await OwnedBy(actor).AnyAsync(row => row.VacancyId == vacancy.Id
-            && row.CanonicalStage != ApplicationStage.Withdrawn && row.CanonicalStage != ApplicationStage.Hired
-            && row.CanonicalStage != ApplicationStage.Rejected, cancellationToken))
+        if (await database.HasActiveApplicationAsync(organization, actor.UserId, vacancy.Id, cancellationToken))
         {
             return Failure("application_exists");
         }
 
-        var created = new CandidateApplication(Guid.NewGuid(), vacancy.Id, organization, actor.UserId, vacancy.Title, request.PublicationId, now);
-        database.Add(created);
-        database.Add(new StoredApplicationSubmission(organization, actor.UserId, key, created.Id, now.AddHours(24)));
-        AddEvent(created);
+        if (!await database.Set<RecruitingCandidate>().AnyAsync(row => row.OrganizationId == organization && row.UserId == actor.UserId,
+            cancellationToken))
+        {
+            var name = await database.Users.Where(row => row.Id == actor.UserId).Select(row => row.DisplayName).SingleAsync(cancellationToken);
+            database.Add(new RecruitingCandidate(organization, actor.UserId, actor.UserId, null, name, null, now));
+        }
+
+        var created = database.AddSubmission(vacancy, actor.UserId, actor.UserId, request.PublicationId, key, now);
         await database.SaveChangesAsync(cancellationToken);
         await transaction.CommitAsync(cancellationToken);
         return new Result<CandidateApplicationDetail>.Success(SubmittedResult(created));
@@ -165,7 +163,7 @@ internal sealed class CandidateApplications(SmartHireDbContext database, TimePro
         }
 
         application.Withdraw(clock.GetUtcNow());
-        AddEvent(application);
+        database.AddApplicationEvent(application);
         try
         {
             await database.SaveChangesAsync(cancellationToken);
@@ -180,10 +178,8 @@ internal sealed class CandidateApplications(SmartHireDbContext database, TimePro
     }
 
     private IQueryable<CandidateApplication> OwnedBy(SessionActor actor) => database.Set<CandidateApplication>()
-        .Where(row => row.CandidateId == actor.UserId);
-
-    private void AddEvent(CandidateApplication row) => database.Add(new StoredApplicationEvent(row.Id, row.Version, row.StageId,
-        row.CanonicalStage, row.StatusReason, row.UpdatedAt));
+        .Where(row => row.CandidateId == actor.UserId && database.Set<RecruitingCandidate>().Any(candidate => candidate.Id == row.CandidateId
+            && candidate.OrganizationId == row.OrganizationId && candidate.UserId == actor.UserId));
 
     private static bool IsCandidate(SessionActor actor) => actor.Role == UserRole.Candidate && actor.OrganizationId is null && actor.MembershipId is null;
 
