@@ -16,6 +16,8 @@ public sealed record VacancyContent(string Description, IReadOnlyList<string> Re
 
 public sealed class Vacancy
 {
+    public const int MaxApprovalRejectionReasonLength = 2000;
+
     private Vacancy() { }
 
     public Vacancy(Guid id, Guid organizationId, string title, string location, EmploymentType employmentType, DateTimeOffset now,
@@ -71,8 +73,14 @@ public sealed class Vacancy
     public DateTimeOffset UpdatedAt { get; private set; }
     public DateTimeOffset? ApprovedAt { get; private set; }
     public DateTimeOffset? PublishedAt { get; private set; }
+    public DateTimeOffset? ClosedAt { get; private set; }
+    public string? ApprovalRejectionReason { get; private set; }
 
-    public void Submit(DateTimeOffset now) => Transition(VacancyStatus.Draft, VacancyStatus.PendingApproval, now);
+    public void Submit(DateTimeOffset now)
+    {
+        Transition(VacancyStatus.Draft, VacancyStatus.PendingApproval, now);
+        ApprovalRejectionReason = null;
+    }
 
     public void Approve(DateTimeOffset now)
     {
@@ -85,6 +93,44 @@ public sealed class Vacancy
         Transition(VacancyStatus.Approved, VacancyStatus.Published, now);
         PublishedAt = UpdatedAt;
     }
+
+    public void RejectApproval(string reason, DateTimeOffset now)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(reason);
+        var trimmedReason = reason.Trim();
+        if (trimmedReason.Length > MaxApprovalRejectionReasonLength)
+        {
+            throw new ArgumentOutOfRangeException(nameof(reason));
+        }
+
+        Transition(VacancyStatus.PendingApproval, VacancyStatus.Draft, now);
+        ApprovalRejectionReason = trimmedReason;
+    }
+
+    public void Pause(DateTimeOffset now) => Transition(VacancyStatus.Published, VacancyStatus.Paused, now);
+
+    public void Reopen(DateTimeOffset now)
+    {
+        if (Status == VacancyStatus.Paused)
+        {
+            Transition(VacancyStatus.Paused, VacancyStatus.Published, now);
+            return;
+        }
+
+        Transition(VacancyStatus.Closed, VacancyStatus.PendingApproval, now);
+        ClosedAt = null;
+        PublishedAt = null;
+        ApprovedAt = null;
+    }
+
+    public void Close(DateTimeOffset now)
+    {
+        var expected = Status == VacancyStatus.Paused ? VacancyStatus.Paused : VacancyStatus.Published;
+        Transition(expected, VacancyStatus.Closed, now);
+        ClosedAt = UpdatedAt;
+    }
+
+    public void Archive(DateTimeOffset now) => Transition(VacancyStatus.Closed, VacancyStatus.Archived, now);
 
     private void Transition(VacancyStatus expected, VacancyStatus next, DateTimeOffset now)
     {

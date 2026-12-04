@@ -95,6 +95,20 @@ public sealed class PublicVacancyTests
         Assert.Equal(HttpStatusCode.BadRequest, badSort.StatusCode);
         using var badEmploymentType = await client.GetAsync("/api/v1/public/vacancies?employmentType=0", cancellation);
         Assert.Equal(HttpStatusCode.BadRequest, badEmploymentType.StatusCode);
+
+        await using (var scope = factory.Services.CreateAsyncScope())
+        {
+            var database = scope.ServiceProvider.GetRequiredService<SmartHireDbContext>();
+            var vacancy = await database.Set<Vacancy>().SingleAsync(row => row.Id == engineer.Id, cancellation);
+            vacancy.Pause(now.AddMinutes(5));
+            await database.SaveChangesAsync(cancellation);
+        }
+
+        using var pausedCard = await client.GetAsync($"/api/v1/public/vacancies/{engineer.Id}", cancellation);
+        Assert.Equal(HttpStatusCode.NotFound, pausedCard.StatusCode);
+        var available = await client.GetFromJsonAsync<PagedResult<VacancySummary>>("/api/v1/public/vacancies", Json, cancellation);
+        Assert.NotNull(available);
+        Assert.Equal(qa.Id, Assert.Single(available.Items).Id);
     }
 
     private static void Publish(Vacancy vacancy, DateTimeOffset start, int minutes)

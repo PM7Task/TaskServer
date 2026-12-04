@@ -40,6 +40,9 @@ internal sealed class VacancyConfiguration : IEntityTypeConfiguration<Vacancy>
         builder.Property(row => row.UpdatedAt).HasColumnName("updated_at");
         builder.Property(row => row.ApprovedAt).HasColumnName("approved_at");
         builder.Property(row => row.PublishedAt).HasColumnName("published_at");
+        builder.Property(row => row.ClosedAt).HasColumnName("closed_at");
+        builder.Property(row => row.ApprovalRejectionReason).HasColumnName("approval_rejection_reason")
+            .HasMaxLength(Vacancy.MaxApprovalRejectionReasonLength);
         builder.HasOne(row => row.Organization).WithMany().HasForeignKey(row => row.OrganizationId).OnDelete(DeleteBehavior.Restrict);
         builder.HasIndex(row => new { row.OrganizationId, row.Status, row.UpdatedAt });
         builder.HasIndex(row => new { row.Status, row.UpdatedAt, row.Id });
