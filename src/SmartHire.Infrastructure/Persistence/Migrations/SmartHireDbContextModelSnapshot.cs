@@ -545,6 +545,106 @@ namespace SmartHire.Infrastructure.Persistence.Migrations
                         });
                 });
 
+            modelBuilder.Entity("SmartHire.Domain.Vacancies.VacancyPublication", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uuid")
+                        .HasColumnName("id");
+
+                    b.Property<long?>("CostMinor")
+                        .HasColumnType("bigint")
+                        .HasColumnName("cost_minor");
+
+                    b.Property<string>("Currency")
+                        .HasMaxLength(3)
+                        .HasColumnType("character varying(3)")
+                        .HasColumnName("currency");
+
+                    b.Property<DateTimeOffset?>("EndedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("ended_at");
+
+                    b.Property<Guid>("OrganizationId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("organization_id");
+
+                    b.Property<DateTimeOffset>("PublishedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("published_at");
+
+                    b.Property<Guid>("SourceId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("source_id");
+
+                    b.Property<DateTimeOffset>("UpdatedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("updated_at");
+
+                    b.Property<Guid>("UpdatedByMembershipId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("updated_by_membership_id");
+
+                    b.Property<string>("Url")
+                        .IsRequired()
+                        .HasMaxLength(2048)
+                        .HasColumnType("character varying(2048)")
+                        .HasColumnName("url");
+
+                    b.Property<Guid>("VacancyId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("vacancy_id");
+
+                    b.Property<int>("Version")
+                        .IsConcurrencyToken()
+                        .HasColumnType("integer")
+                        .HasColumnName("version");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("OrganizationId", "SourceId");
+
+                    b.HasIndex("OrganizationId", "UpdatedByMembershipId");
+
+                    b.HasIndex("OrganizationId", "VacancyId", "SourceId")
+                        .IsUnique()
+                        .HasFilter("ended_at IS NULL");
+
+                    b.HasIndex("OrganizationId", "VacancyId", "PublishedAt", "Id");
+
+                    b.ToTable("vacancy_publications", null, t =>
+                        {
+                            t.HasCheckConstraint("ck_vacancy_publications_cost", "(cost_minor IS NULL AND currency IS NULL) OR (cost_minor IS NOT NULL AND cost_minor >= 0 AND currency IS NOT NULL AND currency ~ '^[A-Z]{3}$')");
+
+                            t.HasCheckConstraint("ck_vacancy_publications_dates", "updated_at >= published_at AND (ended_at IS NULL OR ended_at = updated_at)");
+
+                            t.HasCheckConstraint("ck_vacancy_publications_version", "version >= 1");
+                        });
+                });
+
+            modelBuilder.Entity("SmartHire.Domain.Vacancies.VacancySource", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uuid")
+                        .HasColumnName("id");
+
+                    b.Property<string>("Code")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)")
+                        .HasColumnName("code");
+
+                    b.Property<Guid>("OrganizationId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("organization_id");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("OrganizationId", "Code")
+                        .IsUnique();
+
+                    b.ToTable("sources", (string)null);
+                });
+
             modelBuilder.Entity("SmartHire.Infrastructure.Identity.AccountGrant", b =>
                 {
                     b.Property<Guid>("Id")
@@ -1048,6 +1148,41 @@ namespace SmartHire.Infrastructure.Persistence.Migrations
                         .OnDelete(DeleteBehavior.Restrict);
 
                     b.Navigation("Organization");
+                });
+
+            modelBuilder.Entity("SmartHire.Domain.Vacancies.VacancyPublication", b =>
+                {
+                    b.HasOne("SmartHire.Domain.Vacancies.VacancySource", "Source")
+                        .WithMany()
+                        .HasForeignKey("OrganizationId", "SourceId")
+                        .HasPrincipalKey("OrganizationId", "Id")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("SmartHire.Domain.Organizations.Membership", null)
+                        .WithMany()
+                        .HasForeignKey("OrganizationId", "UpdatedByMembershipId")
+                        .HasPrincipalKey("OrganizationId", "Id")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("SmartHire.Domain.Vacancies.Vacancy", null)
+                        .WithMany()
+                        .HasForeignKey("OrganizationId", "VacancyId")
+                        .HasPrincipalKey("OrganizationId", "Id")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.Navigation("Source");
+                });
+
+            modelBuilder.Entity("SmartHire.Domain.Vacancies.VacancySource", b =>
+                {
+                    b.HasOne("SmartHire.Domain.Organizations.Organization", null)
+                        .WithMany()
+                        .HasForeignKey("OrganizationId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
                 });
 
             modelBuilder.Entity("SmartHire.Infrastructure.Identity.AccountGrant", b =>

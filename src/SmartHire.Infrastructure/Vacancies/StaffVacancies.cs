@@ -13,12 +13,12 @@ internal sealed class StaffVacancies(SmartHireDbContext database, TimeProvider c
     public async Task<Result<PagedResult<StaffVacancySummary>>> ListAsync(SessionActor actor, StaffVacancyQuery query,
         CancellationToken cancellationToken)
     {
-        if (!CanRead(actor))
+        if (!actor.CanReadVacancies())
         {
             return new Result<PagedResult<StaffVacancySummary>>.Failure("forbidden");
         }
 
-        var entries = VisibleTo(actor).AsNoTracking();
+        var entries = database.VacanciesVisibleTo(actor).AsNoTracking();
         if (query.Search is { Length: > 0 } search)
         {
             var pattern = PublicVacancyCatalog.ContainsPattern(search);
@@ -45,12 +45,12 @@ internal sealed class StaffVacancies(SmartHireDbContext database, TimeProvider c
 
     public async Task<Result<StaffVacancyDetail>> GetAsync(SessionActor actor, Guid id, CancellationToken cancellationToken)
     {
-        if (!CanRead(actor))
+        if (!actor.CanReadVacancies())
         {
             return new Result<StaffVacancyDetail>.Failure("forbidden");
         }
 
-        var row = await VisibleTo(actor).AsNoTracking().Include(row => row.Organization)
+        var row = await database.VacanciesVisibleTo(actor).AsNoTracking().Include(row => row.Organization)
             .SingleOrDefaultAsync(row => row.Id == id, cancellationToken);
         return row is null ? new Result<StaffVacancyDetail>.Failure("not_found") : Success(row, row.Organization.Name);
     }
@@ -58,7 +58,7 @@ internal sealed class StaffVacancies(SmartHireDbContext database, TimeProvider c
     public async Task<Result<StaffVacancyDetail>> CreateAsync(SessionActor actor, CreateVacancyRequest request,
         CancellationToken cancellationToken)
     {
-        if (!CanRead(actor) || actor.Role != UserRole.Hr)
+        if (!actor.CanReadVacancies() || actor.Role != UserRole.Hr)
         {
             return new Result<StaffVacancyDetail>.Failure("forbidden");
         }
@@ -66,7 +66,7 @@ internal sealed class StaffVacancies(SmartHireDbContext database, TimeProvider c
         await using var transaction = await database.Database.BeginTransactionAsync(cancellationToken);
         var organizationId = actor.OrganizationId!.Value;
         var organization = await database.LockOrganizationAsync(organizationId, cancellationToken);
-        if (organization is null || !await MembershipStillActiveAsync(actor, cancellationToken))
+        if (organization is null || !await database.VacancyMembershipStillActiveAsync(actor, cancellationToken))
         {
             return new Result<StaffVacancyDetail>.Failure("forbidden");
         }
@@ -163,19 +163,19 @@ internal sealed class StaffVacancies(SmartHireDbContext database, TimeProvider c
     private async Task<Result<StaffVacancyDetail>> ChangeAsync(SessionActor actor, Guid id, UserRole requiredRole, int version,
         string action, string? reason, Func<Vacancy, Task<string?>> mutate, CancellationToken cancellationToken)
     {
-        if (!CanRead(actor))
+        if (!actor.CanReadVacancies())
         {
             return new Result<StaffVacancyDetail>.Failure("forbidden");
         }
 
         await using var transaction = await database.Database.BeginTransactionAsync(cancellationToken);
         var organization = await database.LockOrganizationAsync(actor.OrganizationId!.Value, cancellationToken);
-        if (organization is null || !await MembershipStillActiveAsync(actor, cancellationToken))
+        if (organization is null || !await database.VacancyMembershipStillActiveAsync(actor, cancellationToken))
         {
             return new Result<StaffVacancyDetail>.Failure("forbidden");
         }
 
-        var vacancy = await VisibleTo(actor).SingleOrDefaultAsync(row => row.Id == id, cancellationToken);
+        var vacancy = await database.VacanciesVisibleTo(actor).SingleOrDefaultAsync(row => row.Id == id, cancellationToken);
         if (vacancy is null)
         {
             return new Result<StaffVacancyDetail>.Failure("not_found");
@@ -221,24 +221,6 @@ internal sealed class StaffVacancies(SmartHireDbContext database, TimeProvider c
         }
     }
 
-    private IQueryable<Vacancy> VisibleTo(SessionActor actor)
-    {
-        var vacancies = database.Set<Vacancy>().Where(row => row.OrganizationId == actor.OrganizationId);
-        vacancies = actor.Role == UserRole.Hr ? vacancies.Where(row => row.RecruiterMembershipId == actor.MembershipId)
-            : vacancies.Where(row => row.HiringManagerMembershipId == actor.MembershipId);
-        if (actor.DepartmentId.HasValue)
-        {
-            var departments = database.DepartmentsInScope(actor.OrganizationId!.Value, actor.DepartmentId);
-            vacancies = vacancies.Where(row => departments.Any(department => department.Id == row.DepartmentId));
-        }
-
-        return vacancies;
-    }
-
-    private Task<bool> MembershipStillActiveAsync(SessionActor actor, CancellationToken cancellationToken) => database.Memberships.AnyAsync(
-        row => row.Id == actor.MembershipId && row.UserId == actor.UserId && row.OrganizationId == actor.OrganizationId
-            && row.IsActive && row.Role == actor.Role && row.DepartmentId == actor.DepartmentId, cancellationToken);
-
     private async Task<bool> ManagerAppliesAsync(Guid organizationId, Guid? departmentId, Guid managerId, CancellationToken cancellationToken)
     {
         var manager = await database.Memberships.AsNoTracking().SingleOrDefaultAsync(row => row.Id == managerId
@@ -246,9 +228,6 @@ internal sealed class StaffVacancies(SmartHireDbContext database, TimeProvider c
         return manager is not null && (manager.DepartmentId is null || departmentId.HasValue
             && await database.DepartmentsInScope(organizationId, manager.DepartmentId).AnyAsync(row => row.Id == departmentId, cancellationToken));
     }
-
-    private static bool CanRead(SessionActor actor) => actor.OrganizationId.HasValue && actor.MembershipId.HasValue
-        && actor.Role is UserRole.Hr or UserRole.HiringManager;
 
     private static Result<StaffVacancyDetail> Success(Vacancy row, string companyName) => new Result<StaffVacancyDetail>.Success(new(
         row.Id, row.Title, companyName, row.Location, row.EmploymentType, row.SalaryMinMinor, row.SalaryMaxMinor, row.Currency,

@@ -82,3 +82,15 @@ code="$(curl --silent --show-error --output /dev/null --write-out '%{http_code}'
 test "$code" = 404
 change_vacancy "$hr_token" publish 3 published
 curl --fail --silent --show-error "$public_card" | jq -e '.status == "published" and .title == "Smoke vacancy"' >/dev/null
+
+channels="$vacancy_path/$vacancy_id/publications"
+channel="$(jq -nc '{source:"job-board",url:"https://example.invalid/listing",cost:{amountMinor:2000,currency:"KZT"}}' |
+  curl --fail --silent --show-error -H "Authorization: Bearer $hr_token" -H 'Content-Type: application/json' \
+    --data-binary @- "$channels")"
+channel_id="$(jq -er 'select(.source == "job-board" and .version == 1) | .id' <<<"$channel")"
+curl --fail --silent --show-error -H "Authorization: Bearer $manager_token" "$channels?pageSize=1" |
+  jq -e --arg id "$channel_id" '.total == 1 and .items[0].id == $id' >/dev/null
+curl --fail --silent --show-error -H "Authorization: Bearer $hr_token" -H 'Content-Type: application/json' \
+  --request PATCH --data-binary '{"version":1,"end":true}' "$channels/$channel_id" |
+  jq -e '.endedAt != null and .version == 2' >/dev/null
+curl --fail --silent --show-error "$public_card" | jq -e '.status == "published" and (has("publications") | not)' >/dev/null

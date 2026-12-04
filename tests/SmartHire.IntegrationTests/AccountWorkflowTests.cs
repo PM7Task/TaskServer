@@ -654,6 +654,9 @@ public sealed class AccountWorkflowTests
         Assert.Equal(VacancyStatus.Draft, vacancy.Status);
         Assert.Equal(departmentId, vacancy.DepartmentId);
         Assert.Contains(manager.Context.MembershipId.Value, vacancy.OwnerIds);
+        using var draftPublication = await client.PostAsJsonAsync($"{path}/publications",
+            new CreateVacancyPublicationRequest("job-board", "https://example.invalid/post"), Json, cancellation);
+        Assert.Equal(HttpStatusCode.Conflict, draftPublication.StatusCode);
 
         foreach (var auth in new[] { outsider, unrelatedManager })
         {
@@ -702,6 +705,7 @@ public sealed class AccountWorkflowTests
         Authorize(client, null);
         using var published = await client.GetAsync(publicPath, cancellation);
         Assert.Equal("Senior support specialist", (await ReadAsync<VacancyDetail>(published, cancellation)).Title);
+        await CheckVacancyPublicationsAsync(client, recruiter, manager, outsider, path, vacancy, cancellation);
 
         vacancy = await VacancyActionAsync(client, recruiter, path, "pause", vacancy.Version, cancellation);
         vacancy = await VacancyActionAsync(client, recruiter, path, "reopen", vacancy.Version, cancellation);
@@ -730,6 +734,50 @@ public sealed class AccountWorkflowTests
         Authorize(client, auth);
         using var response = await client.PostAsJsonAsync($"{path}/{action}", new VacancyVersionRequest(version), cancellationToken);
         return await ReadAsync<StaffVacancyDetail>(response, cancellationToken);
+    }
+
+    private static async Task CheckVacancyPublicationsAsync(HttpClient client, AuthResponse recruiter, AuthResponse manager,
+        AuthResponse outsider, string path, StaffVacancyDetail vacancy, CancellationToken cancellation)
+    {
+        var publications = $"{path}/publications";
+        Authorize(client, recruiter);
+        var request = new CreateVacancyPublicationRequest("job-board", "https://example.invalid/listing", new PublicationCost(2000, "KZT"));
+        using var invalid = await client.PostAsJsonAsync(publications, request with { Url = "ftp://example.invalid/listing" }, Json, cancellation);
+        Assert.Equal(HttpStatusCode.BadRequest, invalid.StatusCode);
+        using var incompleteCost = await client.PostAsJsonAsync(publications, request with { Cost = new PublicationCost(null, "KZT") }, Json, cancellation);
+        Assert.Equal(HttpStatusCode.BadRequest, incompleteCost.StatusCode);
+        using var created = await client.PostAsJsonAsync(publications, request, Json, cancellation);
+        Assert.Equal(HttpStatusCode.Created, created.StatusCode);
+        var publication = await ReadAsync<VacancyPublicationSummary>(created, cancellation);
+        Assert.Equal(request.Cost, publication.Cost);
+        Assert.Equal(vacancy.Id, publication.VacancyId);
+        using var duplicate = await client.PostAsJsonAsync(publications, request, Json, cancellation);
+        Assert.Equal(HttpStatusCode.Conflict, duplicate.StatusCode);
+
+        var record = $"{publications}/{publication.Id}";
+        Authorize(client, manager);
+        using var managerList = await client.GetAsync(publications, cancellation);
+        Assert.Equal(publication.Id, Assert.Single((await ReadAsync<PagedResult<VacancyPublicationSummary>>(managerList, cancellation)).Items).Id);
+        using var denied = await client.PatchAsJsonAsync(record, new ReviseVacancyPublicationRequest(1, End: true), Json, cancellation);
+        Assert.Equal(HttpStatusCode.Forbidden, denied.StatusCode);
+        Authorize(client, outsider);
+        using var foreign = await client.GetAsync(publications, cancellation);
+        Assert.Equal(HttpStatusCode.NotFound, foreign.StatusCode);
+        Authorize(client, recruiter);
+        using var end = await client.PatchAsJsonAsync(record,
+            new ReviseVacancyPublicationRequest(1, Cost: new PublicationCost(null, null), End: true), Json, cancellation);
+        var ended = await ReadAsync<VacancyPublicationSummary>(end, cancellation);
+        Assert.NotNull(ended.EndedAt);
+        Assert.Null(ended.Cost);
+        using var stale = await client.PatchAsJsonAsync(record, new ReviseVacancyPublicationRequest(1, End: true), Json, cancellation);
+        Assert.Equal(HttpStatusCode.Conflict, stale.StatusCode);
+        using var replacement = await client.PostAsJsonAsync(publications, request, Json, cancellation);
+        Assert.Equal(HttpStatusCode.Created, replacement.StatusCode);
+        Assert.NotEqual(publication.Id, (await ReadAsync<VacancyPublicationSummary>(replacement, cancellation)).Id);
+        using var listed = await client.GetAsync($"{publications}?pageSize=1", cancellation);
+        Assert.Equal(2, (await ReadAsync<PagedResult<VacancyPublicationSummary>>(listed, cancellation)).Total);
+        using var unchanged = await client.GetAsync(path, cancellation);
+        Assert.Equal(vacancy.Version, (await ReadAsync<StaffVacancyDetail>(unchanged, cancellation)).Version);
     }
 
     private static WebApplicationFactory<Program> Configure(WebApplicationFactory<Program> application, PostgresTestDatabase postgres,
