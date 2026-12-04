@@ -72,7 +72,11 @@ public sealed class AccountsController(IAccountQueries queries, IAccountProfile 
         }
 
         var code = ((Result<T>.Failure)result).Code;
-        return ApiProblemDetails.ForCode(this,
-            code == "unauthenticated" ? StatusCodes.Status401Unauthorized : StatusCodes.Status400BadRequest, code);
+        return ApiProblemDetails.ForCode(this, code switch
+        {
+            "unauthenticated" => StatusCodes.Status401Unauthorized,
+            "forbidden" => StatusCodes.Status403Forbidden,
+            _ => StatusCodes.Status400BadRequest
+        }, code);
     }
 }

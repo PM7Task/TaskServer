@@ -21,7 +21,7 @@ internal sealed class AccountQueries(SmartHireDbContext database, OrganizationPr
         var actions = new List<string>
         {
             "session.list", "session.revoke", "session.logout", "session.logoutAll",
-            "profile.update", "preferences.read", "preferences.update"
+            "profile.update", "preferences.read", "preferences.update", "consent.list", "consent.grant", "consent.revoke"
         };
         if (actor.Role != UserRole.Candidate || await database.Memberships.AnyAsync(row => row.UserId == actor.UserId && row.IsActive, cancellationToken))
         {
@@ -29,7 +29,17 @@ internal sealed class AccountQueries(SmartHireDbContext database, OrganizationPr
         }
 
         actions.AddRange(permissions);
-        return new MyAccount(user, new AuthContext(actor.OrganizationId, actor.MembershipId, actor.Role, permissions, actor.DepartmentId), actions);
+        CandidateProfileSummary? candidate = null;
+        if (actor.Role == UserRole.Candidate)
+        {
+            actions.Add("candidateProfile.update");
+            candidate = await database.CandidateProfiles.Where(row => row.UserId == actor.UserId)
+                .Select(row => new CandidateProfileSummary(row.Phone, row.ResumeTitle, row.ResumeUpdatedAt))
+                .SingleOrDefaultAsync(cancellationToken) ?? new CandidateProfileSummary(null, null, null);
+        }
+
+        return new MyAccount(user, new AuthContext(actor.OrganizationId, actor.MembershipId, actor.Role, permissions, actor.DepartmentId), actions,
+            candidate);
     }
 
     public Task<PagedResult<MembershipSummary>> ListMembershipsAsync(SessionActor actor, PageRequest page, CancellationToken cancellationToken)
@@ -39,11 +49,11 @@ internal sealed class AccountQueries(SmartHireDbContext database, OrganizationPr
                           join organization in database.Organizations on membership.OrganizationId equals organization.Id
                           orderby organization.Name, membership.Id
                           select new MembershipSummary(membership.Id, organization.Id, organization.Name, membership.Role, membership.DepartmentId);
-        return PageAsync(memberships, page, cancellationToken);
+        return DatabasePaging.ReadAsync(memberships, page, cancellationToken);
     }
 
     public Task<PagedResult<OrganizationSummary>> ListOrganizationsAsync(SessionActor actor, PageRequest page, CancellationToken cancellationToken) =>
-        PageAsync(OrganizationsInContext(actor).OrderBy(row => row.Name).ThenBy(row => row.Id)
+        DatabasePaging.ReadAsync(OrganizationsInContext(actor).OrderBy(row => row.Name).ThenBy(row => row.Id)
             .Select(row => new OrganizationSummary(row.Id, row.Name, row.Version, row.UpdatedAt)), page, cancellationToken);
 
     public Task<OrganizationSummary?> GetOrganizationAsync(SessionActor actor, Guid organizationId, CancellationToken cancellationToken) =>
@@ -51,7 +61,7 @@ internal sealed class AccountQueries(SmartHireDbContext database, OrganizationPr
             .Select(row => new OrganizationSummary(row.Id, row.Name, row.Version, row.UpdatedAt)).SingleOrDefaultAsync(cancellationToken);
 
     public Task<PagedResult<SecurityEventSummary>> ListSecurityEventsAsync(Guid organizationId, PageRequest page, CancellationToken cancellationToken) =>
-        PageAsync(database.SecurityEvents.Where(row => row.OrganizationId == organizationId)
+        DatabasePaging.ReadAsync(database.SecurityEvents.Where(row => row.OrganizationId == organizationId)
             .OrderByDescending(row => row.OccurredAt).ThenBy(row => row.Id)
             .Select(row => new SecurityEventSummary(row.Id, row.UserId, row.SessionId, row.Code, row.Succeeded, row.OccurredAt, row.TraceId)),
             page, cancellationToken);
@@ -61,13 +71,4 @@ internal sealed class AccountQueries(SmartHireDbContext database, OrganizationPr
             && database.Memberships.Any(membership => membership.Id == actor.MembershipId && membership.UserId == actor.UserId
                 && membership.OrganizationId == row.Id && membership.Role == actor.Role && membership.IsActive));
 
-    private static async Task<PagedResult<T>> PageAsync<T>(IQueryable<T> query, PageRequest page, CancellationToken cancellationToken)
-    {
-        var total = await query.LongCountAsync(cancellationToken);
-        var offset = ((long)page.Page - 1) * page.PageSize;
-        var rows = offset < total && offset <= int.MaxValue
-            ? await query.Skip((int)offset).Take(page.PageSize).ToArrayAsync(cancellationToken)
-            : [];
-        return new PagedResult<T>(rows, page.Page, page.PageSize, total);
-    }
 }

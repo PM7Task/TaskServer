@@ -5,7 +5,14 @@ using SmartHire.Application.Common;
 namespace SmartHire.Application.Identity;
 
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
-public sealed record UpdateMyProfileRequest([Required, StringLength(160)] string DisplayName);
+public sealed record UpdateMyProfileRequest([StringLength(160)] string? DisplayName, CandidateProfileUpdate? CandidateProfile = null);
+
+[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
+public sealed record CandidateProfileUpdate(
+    [property: JsonRequired][RegularExpression("^[+][1-9][0-9]{7,14}$")] string? Phone,
+    [property: JsonRequired][StringLength(160)] string? ResumeTitle);
+
+public sealed record CandidateProfileSummary(string? Phone, string? ResumeTitle, DateTimeOffset? ResumeUpdatedAt);
 
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed record UpdateMyPreferencesRequest(

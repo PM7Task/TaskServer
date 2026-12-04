@@ -2,6 +2,8 @@ using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
 using SmartHire.Application.Common;
 using SmartHire.Application.Identity;
+using SmartHire.Domain.Candidates;
+using SmartHire.Domain.Identity;
 using SmartHire.Infrastructure.Persistence;
 
 namespace SmartHire.Infrastructure.Identity;
@@ -10,12 +12,24 @@ internal sealed class AccountProfile(
     SmartHireDbContext database,
     UserManager<SmartHireUser> users,
     AuthPersistence persistence,
-    IAccountQueries queries) : IAccountProfile
+    IAccountQueries queries,
+    TimeProvider clock) : IAccountProfile
 {
     private static readonly MyPreferences DefaultPreferences = new(UserPreferences.DefaultLocale, UserPreferences.DefaultTimeZone, false, false);
 
     public async Task<Result<MyAccount>> UpdateAsync(SessionActor actor, UpdateMyProfileRequest request, CancellationToken cancellationToken)
     {
+        if ((request.DisplayName is not null && string.IsNullOrWhiteSpace(request.DisplayName))
+            || (request.DisplayName is null && request.CandidateProfile is null))
+        {
+            return new Result<MyAccount>.Failure("invalid_input");
+        }
+
+        if (request.CandidateProfile is not null && actor.Role != UserRole.Candidate)
+        {
+            return new Result<MyAccount>.Failure("forbidden");
+        }
+
         await using var transaction = await database.Database.BeginTransactionAsync(cancellationToken);
         var account = await persistence.LockUserAsync(actor.UserId, cancellationToken);
         if (account is null)
@@ -23,8 +37,8 @@ internal sealed class AccountProfile(
             return new Result<MyAccount>.Failure("unauthenticated");
         }
 
-        var displayName = request.DisplayName.Trim();
-        if (!string.Equals(account.DisplayName, displayName, StringComparison.Ordinal))
+        var displayName = request.DisplayName?.Trim();
+        if (displayName is not null && !string.Equals(account.DisplayName, displayName, StringComparison.Ordinal))
         {
             account.DisplayName = displayName;
             if (!(await users.UpdateAsync(account)).Succeeded)
@@ -33,6 +47,19 @@ internal sealed class AccountProfile(
             }
 
             await persistence.RecordAsync("profile_updated", true, cancellationToken, actor.UserId, actor.SessionId);
+        }
+
+        if (request.CandidateProfile is { } update)
+        {
+            var candidate = await database.CandidateProfiles.SingleOrDefaultAsync(row => row.UserId == actor.UserId, cancellationToken);
+            if (candidate is null)
+            {
+                candidate = new CandidateProfile(actor.UserId);
+                database.CandidateProfiles.Add(candidate);
+            }
+
+            candidate.Update(update.Phone, update.ResumeTitle, clock.GetUtcNow());
+            await persistence.RecordAsync("candidate_profile_updated", true, cancellationToken, actor.UserId, actor.SessionId);
         }
 
         var profile = await queries.GetMeAsync(actor, cancellationToken);

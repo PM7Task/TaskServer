@@ -503,6 +503,79 @@ public sealed class AccountWorkflowTests
         Assert.Equal(hr.User, (await ReadAsync<MyAccount>(hrProfile, cancellation)).User);
     }
 
+    [Fact(SkipUnless = nameof(DatabaseAvailable), Skip = "Requires Docker or a disposable PostgreSQL instance.")]
+    public async Task CandidateMetadataAndConsentHistoryArePrivateAndRevocationIsIdempotent()
+    {
+        var cancellation = TestContext.Current.CancellationToken;
+        await using var postgres = await PostgresTestDatabase.StartAsync(cancellation);
+        using var mailbox = new TestMailbox();
+        await using var application = new WebApplicationFactory<Program>();
+        await using var baseFactory = Configure(application, postgres, mailbox);
+        await using var factory = baseFactory.WithWebHostBuilder(builder => builder.ConfigureAppConfiguration((_, config) =>
+            config.AddInMemoryCollection(new Dictionary<string, string?> { ["ConsentPolicies:recruitment"] = "v1" })));
+        var password = Password();
+        await PrepareAsync(factory, password, cancellation);
+        using var client = factory.CreateClient();
+        var candidate = await LoginAsync(client, "candidate@example.invalid", password, cancellation);
+        var hr = await LoginAsync(client, "hr@example.invalid", password, cancellation);
+
+        Authorize(client, candidate);
+        using var missing = await client.PatchAsJsonAsync("/api/v1/me",
+            new { candidateProfile = new { phone = "+77001234567" } }, cancellation);
+        Assert.Equal(HttpStatusCode.BadRequest, missing.StatusCode);
+        var update = new UpdateMyProfileRequest(null, new CandidateProfileUpdate("+77001234567", "Synthetic resume"));
+        using var profile = await client.PatchAsJsonAsync("/api/v1/me", update, cancellation);
+        var own = await ReadAsync<MyAccount>(profile, cancellation);
+        Assert.Equal(candidate.User.Id, own.User.Id);
+        var saved = Assert.IsType<CandidateProfileSummary>(own.CandidateProfile);
+        Assert.Equal("+77001234567", saved.Phone);
+        Assert.Equal("Synthetic resume", saved.ResumeTitle);
+        Assert.NotNull(saved.ResumeUpdatedAt);
+
+        using var outdated = await client.PostAsJsonAsync("/api/v1/me/consents", new GrantConsentRequest("recruitment", "old"), cancellation);
+        Assert.Equal(HttpStatusCode.Conflict, outdated.StatusCode);
+        var request = new GrantConsentRequest("recruitment", "v1");
+        using var granted = await client.PostAsJsonAsync("/api/v1/me/consents", request, cancellation);
+        Assert.Equal(HttpStatusCode.Created, granted.StatusCode);
+        var consent = await ReadAsync<ConsentSummary>(granted, cancellation);
+        using var duplicate = await client.PostAsJsonAsync("/api/v1/me/consents", request, cancellation);
+        Assert.Equal(HttpStatusCode.OK, duplicate.StatusCode);
+        Assert.Equal(consent.Id, (await ReadAsync<ConsentSummary>(duplicate, cancellation)).Id);
+
+        Authorize(client, hr);
+        using var foreignProfile = await client.PatchAsJsonAsync("/api/v1/me", update, cancellation);
+        Assert.Equal(HttpStatusCode.Forbidden, foreignProfile.StatusCode);
+        using var staffMe = await client.GetAsync("/api/v1/me", cancellation);
+        Assert.Null((await ReadAsync<MyAccount>(staffMe, cancellation)).CandidateProfile);
+        var revoke = $"/api/v1/me/consents/{consent.Id}/revoke";
+        using var foreign = await client.PostAsync(revoke, null, cancellation);
+        Assert.Equal(HttpStatusCode.NotFound, foreign.StatusCode);
+
+        Authorize(client, candidate);
+        using var revoked = await client.PostAsync(revoke, null, cancellation);
+        Assert.Equal(HttpStatusCode.NoContent, revoked.StatusCode);
+        using var retry = await client.PostAsync(revoke, null, cancellation);
+        Assert.Equal(HttpStatusCode.NoContent, retry.StatusCode);
+        using var history = await client.GetAsync("/api/v1/me/consents", cancellation);
+        var recorded = Assert.Single((await ReadAsync<PagedResult<ConsentSummary>>(history, cancellation)).Items);
+        Assert.Equal(consent.Id, recorded.Id);
+        Assert.NotNull(recorded.RevokedAt);
+        using var renewed = await client.PostAsJsonAsync("/api/v1/me/consents", request, cancellation);
+        Assert.Equal(HttpStatusCode.Created, renewed.StatusCode);
+        Assert.NotEqual(consent.Id, (await ReadAsync<ConsentSummary>(renewed, cancellation)).Id);
+
+        await using var nextFactory = factory.WithWebHostBuilder(builder => builder.ConfigureAppConfiguration((_, config) =>
+            config.AddInMemoryCollection(new Dictionary<string, string?> { ["ConsentPolicies:recruitment"] = "v2" })));
+        using var next = nextFactory.CreateClient();
+        Authorize(next, candidate);
+        using var revised = await next.PostAsJsonAsync("/api/v1/me/consents", new GrantConsentRequest("recruitment", "v2"), cancellation);
+        Assert.Equal(HttpStatusCode.Created, revised.StatusCode);
+        using var allHistory = await next.GetAsync("/api/v1/me/consents", cancellation);
+        var grants = (await ReadAsync<PagedResult<ConsentSummary>>(allHistory, cancellation)).Items;
+        Assert.Equal(3, grants.Count);
+        Assert.Equal("v2", Assert.Single(grants, item => item.RevokedAt is null).PolicyVersion);
+    }
+
     private static WebApplicationFactory<Program> Configure(WebApplicationFactory<Program> application, PostgresTestDatabase postgres,
         TestMailbox mailbox)
     {

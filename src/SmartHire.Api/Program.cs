@@ -12,6 +12,8 @@ var seedDemo = args is ["--seed-demo"];
 var builder = WebApplication.CreateBuilder(seedDemo ? [] : args);
 builder.Services.AddSmartHirePostgres(builder.Configuration);
 builder.Services.AddSmartHireIdentity();
+builder.Services.AddSingleton(provider => new ConsentPolicy(provider.GetRequiredService<IConfiguration>()
+    .GetSection("ConsentPolicies").Get<Dictionary<string, string>>() ?? []));
 new IdentityBuilder(typeof(SmartHireUser), builder.Services).AddDefaultTokenProviders();
 builder.Services.AddDataProtection();
 builder.Services.AddSingleton<IAccountDelivery, LocalAccountDelivery>();

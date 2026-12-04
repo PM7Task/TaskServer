@@ -1,6 +1,7 @@
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Identity.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore;
+using SmartHire.Domain.Candidates;
 using SmartHire.Domain.Organizations;
 using SmartHire.Infrastructure.Identity;
 
@@ -17,10 +18,13 @@ public sealed class SmartHireDbContext(DbContextOptions<SmartHireDbContext> opti
     public DbSet<StoredSecurityEvent> SecurityEvents => Set<StoredSecurityEvent>();
     public DbSet<AccountGrant> AccountGrants => Set<AccountGrant>();
     public DbSet<UserPreferences> UserPreferences => Set<UserPreferences>();
+    public DbSet<CandidateProfile> CandidateProfiles => Set<CandidateProfile>();
+    public DbSet<AccountConsent> AccountConsents => Set<AccountConsent>();
 
     protected override void OnModelCreating(ModelBuilder builder)
     {
         base.OnModelCreating(builder);
+        CandidateConfiguration.Apply(builder);
         ConfigureOrganizations(builder);
         builder.ApplyConfiguration(new DepartmentConfiguration());
         builder.ApplyConfiguration(new OrganizationCatalogConfiguration());

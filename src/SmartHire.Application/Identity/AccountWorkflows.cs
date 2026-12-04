@@ -17,7 +17,8 @@ public sealed record ResetPasswordRequest(
 
 public sealed record SessionActor(Guid UserId, Guid SessionId, Guid? OrganizationId, Guid? MembershipId, UserRole Role,
     Guid? DepartmentId = null);
-public sealed record MyAccount(AuthUser User, AuthContext Context, IReadOnlyList<string> AllowedActions);
+public sealed record MyAccount(AuthUser User, AuthContext Context, IReadOnlyList<string> AllowedActions,
+    CandidateProfileSummary? CandidateProfile = null);
 public sealed record MembershipSummary(Guid Id, Guid OrganizationId, string OrganizationName, UserRole Role, Guid? DepartmentId = null);
 public sealed record SecurityEventSummary(Guid Id, Guid? UserId, Guid? SessionId, string Code, bool Succeeded,
     DateTimeOffset OccurredAt, string? TraceId);
