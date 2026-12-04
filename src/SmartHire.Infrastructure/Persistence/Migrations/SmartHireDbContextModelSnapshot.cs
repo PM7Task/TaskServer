@@ -943,6 +943,10 @@ namespace SmartHire.Infrastructure.Persistence.Migrations
                         .HasColumnType("uuid")
                         .HasColumnName("actor_membership_id");
 
+                    b.Property<Guid?>("AssignedRecruiterMembershipId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("assigned_recruiter_membership_id");
+
                     b.Property<DateTimeOffset>("OccurredAt")
                         .HasColumnType("timestamp with time zone")
                         .HasColumnName("occurred_at");
@@ -961,6 +965,8 @@ namespace SmartHire.Infrastructure.Persistence.Migrations
                     b.HasKey("VacancyId", "Version");
 
                     b.HasIndex("ActorMembershipId");
+
+                    b.HasIndex("AssignedRecruiterMembershipId");
 
                     b.ToTable("vacancy_activity", (string)null);
                 });
@@ -1237,6 +1243,11 @@ namespace SmartHire.Infrastructure.Persistence.Migrations
                         .HasForeignKey("ActorMembershipId")
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();
+
+                    b.HasOne("SmartHire.Domain.Organizations.Membership", null)
+                        .WithMany()
+                        .HasForeignKey("AssignedRecruiterMembershipId")
+                        .OnDelete(DeleteBehavior.Restrict);
 
                     b.HasOne("SmartHire.Domain.Vacancies.Vacancy", null)
                         .WithMany()

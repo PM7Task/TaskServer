@@ -698,6 +698,9 @@
               }
             }
           },
+          "204": {
+            "description": "No Content"
+          },
           "400": {
             "description": "Bad Request",
             "content": {
@@ -7580,6 +7583,13 @@
             ]
           },
           "hiringManagerMembershipId": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "format": "uuid"
+          },
+          "recruiterMembershipId": {
             "type": [
               "null",
               "string"

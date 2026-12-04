@@ -56,11 +56,21 @@ public sealed class StaffVacanciesController(IStaffVacancies vacancies) : Contro
 
     [HttpPatch("{id:guid}")]
     [ProducesResponseType<StaffVacancyDetail>(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status204NoContent)]
     [ProducesResponseType<ProblemDetails>(StatusCodes.Status400BadRequest)]
     [ProducesResponseType<ProblemDetails>(StatusCodes.Status404NotFound)]
     [ProducesResponseType<ProblemDetails>(StatusCodes.Status409Conflict)]
-    public Task<IActionResult> Revise(Guid id, ReviseVacancyRequest request, CancellationToken cancellationToken) =>
-        ForActorAsync(actor => vacancies.ReviseAsync(actor, id, request, cancellationToken));
+    public Task<IActionResult> Revise(Guid id, ReviseVacancyRequest request, CancellationToken cancellationToken)
+    {
+        if (request.RecruiterMembershipId is not Guid recruiterId)
+        {
+            return ForActorAsync(actor => vacancies.ReviseAsync(actor, id, request, cancellationToken));
+        }
+
+        return request.HasContentChanges
+            ? Task.FromResult<IActionResult>(ApiProblemDetails.ForCode(this, StatusCodes.Status400BadRequest, "mixed_recruiter_assignment"))
+            : ForActorAsync(actor => vacancies.ReassignRecruiterAsync(actor, id, request.Version, recruiterId, cancellationToken), noContent: true);
+    }
 
     [HttpPost("{id:guid}/submit")]
     [ProducesResponseType<StaffVacancyDetail>(StatusCodes.Status200OK)]
@@ -129,7 +139,7 @@ public sealed class StaffVacanciesController(IStaffVacancies vacancies) : Contro
     private Task<IActionResult> ActAsync(Guid id, VacancyAction action, int version, CancellationToken cancellationToken, string? reason = null) =>
         ForActorAsync(actor => vacancies.ActAsync(actor, id, action, version, reason, cancellationToken));
 
-    private async Task<IActionResult> ForActorAsync<T>(Func<SessionActor, Task<Result<T>>> run, bool created = false)
+    private async Task<IActionResult> ForActorAsync<T>(Func<SessionActor, Task<Result<T>>> run, bool created = false, bool noContent = false)
     {
         var actor = JwtAccessTokens.GetActor(User);
         if (actor is null)
@@ -140,6 +150,11 @@ public sealed class StaffVacanciesController(IStaffVacancies vacancies) : Contro
         var result = await run(actor);
         if (result is Result<T>.Success success)
         {
+            if (noContent)
+            {
+                return NoContent();
+            }
+
             return created && success.Value is StaffVacancyDetail vacancy
                 ? CreatedAtAction(nameof(Detail), new { vacancy.Id }, vacancy)
                 : Ok(success.Value);

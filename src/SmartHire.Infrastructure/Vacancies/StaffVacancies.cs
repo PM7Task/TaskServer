@@ -78,7 +78,7 @@ internal sealed class StaffVacancies(SmartHireDbContext database, TimeProvider c
             return new Result<StaffVacancyDetail>.Failure("invalid_department");
         }
 
-        if (!await ManagerAppliesAsync(organizationId, departmentId, request.HiringManagerMembershipId, cancellationToken))
+        if (!await AssignmentAppliesAsync(organizationId, departmentId, request.HiringManagerMembershipId, UserRole.HiringManager, cancellationToken))
         {
             return new Result<StaffVacancyDetail>.Failure("invalid_hiring_manager");
         }
@@ -104,15 +104,14 @@ internal sealed class StaffVacancies(SmartHireDbContext database, TimeProvider c
             return "invalid_transition";
         }
 
-        if (request.Title == "" || request.Location == "" ||
-            (request.Title is null && request.Location is null && request.EmploymentType is null && request.Content is null
-                && request.HiringManagerMembershipId is null))
+        if (request.Title == "" || request.Location == "" || !request.HasContentChanges)
         {
             return "invalid_input";
         }
 
         var managerId = request.HiringManagerMembershipId ?? vacancy.HiringManagerMembershipId;
-        if (managerId is not Guid manager || !await ManagerAppliesAsync(vacancy.OrganizationId, vacancy.DepartmentId, manager, cancellationToken))
+        if (managerId is not Guid manager || !await AssignmentAppliesAsync(vacancy.OrganizationId, vacancy.DepartmentId, manager,
+            UserRole.HiringManager, cancellationToken))
         {
             return "invalid_hiring_manager";
         }
@@ -123,6 +122,64 @@ internal sealed class StaffVacancies(SmartHireDbContext database, TimeProvider c
         return null;
     }, cancellationToken);
 
+    public async Task<Result<bool>> ReassignRecruiterAsync(SessionActor actor, Guid id, int version, Guid recruiterMembershipId,
+        CancellationToken cancellationToken)
+    {
+        if (actor.OrganizationId is not Guid organizationId || actor.MembershipId is not Guid actorMembershipId
+            || actor.Role is not (UserRole.Hr or UserRole.Admin))
+        {
+            return new Result<bool>.Failure("forbidden");
+        }
+
+        await using var transaction = await database.Database.BeginTransactionAsync(cancellationToken);
+        if (await database.LockOrganizationAsync(organizationId, cancellationToken) is null
+            || !await database.VacancyMembershipStillActiveAsync(actor, cancellationToken))
+        {
+            return new Result<bool>.Failure("forbidden");
+        }
+
+        var accessible = actor.Role == UserRole.Admin ? database.Set<Vacancy>().Where(row => row.OrganizationId == organizationId)
+            : database.VacanciesVisibleTo(actor);
+        var vacancy = await accessible.SingleOrDefaultAsync(row => row.Id == id, cancellationToken);
+        if (vacancy is null)
+        {
+            return new Result<bool>.Failure("not_found");
+        }
+
+        if (vacancy.Version != version)
+        {
+            return new Result<bool>.Failure("version_conflict");
+        }
+
+        if (vacancy.Status == VacancyStatus.Archived || vacancy.RecruiterMembershipId is null)
+        {
+            return new Result<bool>.Failure("invalid_transition");
+        }
+
+        if (!await AssignmentAppliesAsync(organizationId, vacancy.DepartmentId, recruiterMembershipId, UserRole.Hr, cancellationToken))
+        {
+            return new Result<bool>.Failure("invalid_recruiter");
+        }
+
+        if (!vacancy.ReassignRecruiter(recruiterMembershipId, clock.GetUtcNow()))
+        {
+            return new Result<bool>.Success(false);
+        }
+
+        database.Add(new VacancyActivity(vacancy.Id, vacancy.Version, actorMembershipId, "reassign_recruiter", vacancy.Status,
+            vacancy.UpdatedAt, null, recruiterMembershipId));
+        try
+        {
+            await database.SaveChangesAsync(cancellationToken);
+            await transaction.CommitAsync(cancellationToken);
+            return new Result<bool>.Success(true);
+        }
+        catch (DbUpdateConcurrencyException)
+        {
+            return new Result<bool>.Failure("version_conflict");
+        }
+    }
+
     public Task<Result<StaffVacancyDetail>> ActAsync(SessionActor actor, Guid id, VacancyAction action, int version, string? reason,
         CancellationToken cancellationToken) => ChangeAsync(actor, id,
         action is VacancyAction.Approve or VacancyAction.RejectApproval ? UserRole.HiringManager : UserRole.Hr,
@@ -131,7 +188,7 @@ internal sealed class StaffVacancies(SmartHireDbContext database, TimeProvider c
             if ((action == VacancyAction.Submit && vacancy.Status == VacancyStatus.Draft
                 || action == VacancyAction.Reopen && vacancy.Status == VacancyStatus.Closed)
                 && (vacancy.HiringManagerMembershipId is not Guid managerId
-                    || !await ManagerAppliesAsync(vacancy.OrganizationId, vacancy.DepartmentId, managerId, cancellationToken)))
+                    || !await AssignmentAppliesAsync(vacancy.OrganizationId, vacancy.DepartmentId, managerId, UserRole.HiringManager, cancellationToken)))
             {
                 return "invalid_hiring_manager";
             }
@@ -221,12 +278,13 @@ internal sealed class StaffVacancies(SmartHireDbContext database, TimeProvider c
         }
     }
 
-    private async Task<bool> ManagerAppliesAsync(Guid organizationId, Guid? departmentId, Guid managerId, CancellationToken cancellationToken)
+    private async Task<bool> AssignmentAppliesAsync(Guid organizationId, Guid? departmentId, Guid membershipId, UserRole role,
+        CancellationToken cancellationToken)
     {
-        var manager = await database.Memberships.AsNoTracking().SingleOrDefaultAsync(row => row.Id == managerId
-            && row.OrganizationId == organizationId && row.Role == UserRole.HiringManager && row.IsActive, cancellationToken);
-        return manager is not null && (manager.DepartmentId is null || departmentId.HasValue
-            && await database.DepartmentsInScope(organizationId, manager.DepartmentId).AnyAsync(row => row.Id == departmentId, cancellationToken));
+        var member = await database.Memberships.AsNoTracking().SingleOrDefaultAsync(row => row.Id == membershipId
+            && row.OrganizationId == organizationId && row.Role == role && row.IsActive, cancellationToken);
+        return member is not null && (member.DepartmentId is null || departmentId.HasValue
+            && await database.DepartmentsInScope(organizationId, member.DepartmentId).AnyAsync(row => row.Id == departmentId, cancellationToken));
     }
 
     private static Result<StaffVacancyDetail> Success(Vacancy row, string companyName) => new Result<StaffVacancyDetail>.Success(new(

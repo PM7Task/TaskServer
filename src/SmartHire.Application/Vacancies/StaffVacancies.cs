@@ -54,7 +54,13 @@ public sealed record CreateVacancyRequest(
 public sealed record ReviseVacancyRequest([Range(1, int.MaxValue)] int Version,
     [StringLength(200), RegularExpression(@"[^\x00]*[^\s\x00][^\x00]*")] string? Title = null,
     [StringLength(160), RegularExpression(@"[^\x00]*[^\s\x00][^\x00]*")] string? Location = null,
-    EmploymentType? EmploymentType = null, VacancyContentRequest? Content = null, Guid? HiringManagerMembershipId = null);
+    EmploymentType? EmploymentType = null, VacancyContentRequest? Content = null, Guid? HiringManagerMembershipId = null,
+    Guid? RecruiterMembershipId = null)
+{
+    [JsonIgnore]
+    public bool HasContentChanges => Title is not null || Location is not null || EmploymentType is not null || Content is not null
+        || HiringManagerMembershipId is not null;
+}
 
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed record VacancyVersionRequest([Range(1, int.MaxValue)] int Version);
@@ -80,6 +86,7 @@ public interface IStaffVacancies
     Task<Result<StaffVacancyDetail>> GetAsync(SessionActor actor, Guid id, CancellationToken cancellationToken);
     Task<Result<StaffVacancyDetail>> CreateAsync(SessionActor actor, CreateVacancyRequest request, CancellationToken cancellationToken);
     Task<Result<StaffVacancyDetail>> ReviseAsync(SessionActor actor, Guid id, ReviseVacancyRequest request, CancellationToken cancellationToken);
+    Task<Result<bool>> ReassignRecruiterAsync(SessionActor actor, Guid id, int version, Guid recruiterMembershipId, CancellationToken cancellationToken);
     Task<Result<StaffVacancyDetail>> ActAsync(SessionActor actor, Guid id, VacancyAction action, int version, string? reason,
         CancellationToken cancellationToken);
 }

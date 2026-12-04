@@ -57,6 +57,10 @@ for pair in candidate:candidate hr:hr manager:hiringManager interviewer:intervie
     hiringManager)
       manager_token="$token"
       manager_membership="$(jq -er '.context.membershipId' <<<"$session")" ;;
+    interviewer) interviewer_user="$(jq -er '.user.id' <<<"$session")" ;;
+    admin)
+      admin_token="$token"
+      organization="$(jq -er '.context.organizationId' <<<"$session")" ;;
   esac
 done
 
@@ -94,3 +98,20 @@ curl --fail --silent --show-error -H "Authorization: Bearer $hr_token" -H 'Conte
   --request PATCH --data-binary '{"version":1,"end":true}' "$channels/$channel_id" |
   jq -e '.endedAt != null and .version == 2' >/dev/null
 curl --fail --silent --show-error "$public_card" | jq -e '.status == "published" and (has("publications") | not)' >/dev/null
+
+replacement="$(jq -nc --arg user "$interviewer_user" '{userId:$user,role:"hr"}' |
+  curl --fail --silent --show-error -H "Authorization: Bearer $admin_token" -H 'Content-Type: application/json' \
+    --data-binary @- "$base/api/v1/organizations/$organization/memberships" | jq -er '.id')"
+staff_card="$vacancy_path/$vacancy_id"
+code="$(jq -nc --arg id "$replacement" '{version:4,recruiterMembershipId:$id}' |
+  curl --fail --silent --show-error -H "Authorization: Bearer $admin_token" -H 'Content-Type: application/json' \
+    --request PATCH --data-binary @- --output /dev/null --write-out '%{http_code}' "$staff_card")"
+test "$code" = 204
+code="$(curl --silent --show-error -H "Authorization: Bearer $hr_token" --output /dev/null --write-out '%{http_code}' "$staff_card")"
+test "$code" = 404
+replacement_token="$(jq -nc --arg id "$replacement" --arg password "$demo_password" \
+  '{email:"interviewer@example.invalid",password:$password,membershipId:$id}' |
+  curl --fail --silent --show-error -H 'Content-Type: application/json' --data-binary @- "$base/api/v1/auth/login" |
+  jq -er '.accessToken')"
+curl --fail --silent --show-error -H "Authorization: Bearer $replacement_token" "$staff_card" |
+  jq -e --arg id "$replacement" '.status == "published" and .version == 5 and (.ownerIds | index($id) != null)' >/dev/null

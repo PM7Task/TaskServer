@@ -592,6 +592,9 @@ public sealed class AccountWorkflowTests
         var departmentId = Guid.NewGuid();
         var siblingId = Guid.NewGuid();
         var unrelatedManagerId = Guid.NewGuid();
+        var incomingRecruiterId = Guid.NewGuid();
+        var outOfScopeRecruiterId = Guid.NewGuid();
+        Guid managerMembershipId;
         Guid interviewerMembershipId;
         await using (var scope = factory.Services.CreateAsyncScope())
         {
@@ -600,6 +603,7 @@ public sealed class AccountWorkflowTests
             var hrMembership = await database.Memberships.SingleAsync(row => row.UserId == hrUser.Id, cancellation);
             var managerUser = await database.Users.SingleAsync(row => row.Email == "manager@example.invalid", cancellation);
             var managerMembership = await database.Memberships.SingleAsync(row => row.UserId == managerUser.Id, cancellation);
+            managerMembershipId = managerMembership.Id;
             var interviewer = await database.Users.SingleAsync(row => row.Email == "interviewer@example.invalid", cancellation);
             interviewerMembershipId = await database.Memberships.Where(row => row.UserId == interviewer.Id).Select(row => row.Id)
                 .SingleAsync(cancellation);
@@ -611,12 +615,14 @@ public sealed class AccountWorkflowTests
             hrMembership.Configure(UserRole.Hr, root.Id);
             managerMembership.Configure(UserRole.HiringManager, root.Id);
             database.Memberships.Add(new Membership(unrelatedManagerId, root.OrganizationId, interviewer.Id, UserRole.HiringManager, siblingId));
+            database.Memberships.AddRange(new Membership(incomingRecruiterId, root.OrganizationId, interviewer.Id, UserRole.Hr, departmentId),
+                new Membership(outOfScopeRecruiterId, root.OrganizationId, managerUser.Id, UserRole.Hr, siblingId));
             await database.SaveChangesAsync(cancellation);
         }
 
         using var client = factory.CreateClient();
         var recruiter = await LoginAsync(client, "hr@example.invalid", password, cancellation);
-        var manager = await LoginAsync(client, "manager@example.invalid", password, cancellation);
+        var manager = await LoginAsync(client, "manager@example.invalid", password, cancellation, managerMembershipId);
         var outsider = await LoginAsync(client, "second-hr@example.invalid", password, cancellation);
         var unrelatedManager = await LoginAsync(client, "interviewer@example.invalid", password, cancellation, unrelatedManagerId);
 
@@ -707,6 +713,11 @@ public sealed class AccountWorkflowTests
         Assert.Equal("Senior support specialist", (await ReadAsync<VacancyDetail>(published, cancellation)).Title);
         await CheckVacancyPublicationsAsync(client, recruiter, manager, outsider, path, vacancy, cancellation);
 
+        var incoming = await LoginAsync(client, "interviewer@example.invalid", password, cancellation, incomingRecruiterId);
+        var admin = await LoginAsync(client, "admin@example.invalid", password, cancellation);
+        vacancy = await CheckRecruiterReassignmentAsync(client, path, recruiter, incoming, admin, manager,
+            outsider.Context.MembershipId!.Value, outOfScopeRecruiterId, cancellation);
+
         vacancy = await VacancyActionAsync(client, recruiter, path, "pause", vacancy.Version, cancellation);
         vacancy = await VacancyActionAsync(client, recruiter, path, "reopen", vacancy.Version, cancellation);
         Assert.Equal(VacancyStatus.Published, vacancy.Status);
@@ -715,6 +726,10 @@ public sealed class AccountWorkflowTests
         Assert.Equal(VacancyStatus.Archived, vacancy.Status);
         using var archived = await client.PatchAsJsonAsync(path, new ReviseVacancyRequest(vacancy.Version, Title: "Readonly"), Json, cancellation);
         Assert.Equal(HttpStatusCode.Conflict, archived.StatusCode);
+        Authorize(client, admin);
+        using var reassignArchived = await client.PatchAsJsonAsync(path,
+            new ReviseVacancyRequest(vacancy.Version, RecruiterMembershipId: incomingRecruiterId), Json, cancellation);
+        Assert.Equal(HttpStatusCode.Conflict, reassignArchived.StatusCode);
 
         await using var auditScope = factory.Services.CreateAsyncScope();
         var auditDatabase = auditScope.ServiceProvider.GetRequiredService<SmartHireDbContext>();
@@ -726,6 +741,61 @@ public sealed class AccountWorkflowTests
             SELECT reason AS "Value" FROM vacancy_activity WHERE vacancy_id = {vacancy.Id} AND reason IS NOT NULL
             """).ToArrayAsync(cancellation);
         Assert.Equal("Clarify responsibilities", Assert.Single(reasons));
+        var assignees = await auditDatabase.Database.SqlQuery<Guid>($"""
+            SELECT assigned_recruiter_membership_id AS "Value" FROM vacancy_activity
+            WHERE vacancy_id = {vacancy.Id} AND action = 'reassign_recruiter' ORDER BY version
+            """).ToArrayAsync(cancellation);
+        Assert.Equal([incomingRecruiterId, recruiter.Context.MembershipId!.Value], assignees);
+    }
+
+    private static async Task<StaffVacancyDetail> CheckRecruiterReassignmentAsync(HttpClient client, string path,
+        AuthResponse original, AuthResponse incoming, AuthResponse admin, AuthResponse manager, Guid foreignId, Guid outOfScopeId,
+        CancellationToken cancellation)
+    {
+        Authorize(client, original);
+        using var before = await client.GetAsync(path, cancellation);
+        var vacancy = await ReadAsync<StaffVacancyDetail>(before, cancellation);
+        var request = new ReviseVacancyRequest(vacancy.Version, RecruiterMembershipId: incoming.Context.MembershipId);
+        Authorize(client, manager);
+        using var managerDenied = await client.PatchAsJsonAsync(path, request, Json, cancellation);
+        Assert.Equal(HttpStatusCode.Forbidden, managerDenied.StatusCode);
+        Authorize(client, original);
+        foreach (var ineligible in new[] { foreignId, outOfScopeId, manager.Context.MembershipId!.Value })
+        {
+            using var badTarget = await client.PatchAsJsonAsync(path, request with { RecruiterMembershipId = ineligible }, Json, cancellation);
+            Assert.Equal(HttpStatusCode.BadRequest, badTarget.StatusCode);
+        }
+
+        using var mixed = await client.PatchAsJsonAsync(path, request with { Title = "Unexpected title" }, Json, cancellation);
+        Assert.Equal(HttpStatusCode.BadRequest, mixed.StatusCode);
+        using var transfer = await client.PatchAsJsonAsync(path, request, Json, cancellation);
+        Assert.Equal(HttpStatusCode.NoContent, transfer.StatusCode);
+        using var previousAccess = await client.GetAsync(path, cancellation);
+        Assert.Equal(HttpStatusCode.NotFound, previousAccess.StatusCode);
+
+        Authorize(client, incoming);
+        using var incomingAccess = await client.GetAsync(path, cancellation);
+        var assigned = await ReadAsync<StaffVacancyDetail>(incomingAccess, cancellation);
+        Assert.Equal(vacancy.Version + 1, assigned.Version);
+        Assert.Equal(vacancy.ApprovedAt, assigned.ApprovedAt);
+        Assert.Equal(vacancy.PublishedAt, assigned.PublishedAt);
+        Assert.Equal(VacancyStatus.Published, assigned.Status);
+        Assert.Contains(incoming.Context.MembershipId!.Value, assigned.OwnerIds);
+        using var publicationHistory = await client.GetAsync($"{path}/publications", cancellation);
+        Assert.Equal(2, (await ReadAsync<PagedResult<VacancyPublicationSummary>>(publicationHistory, cancellation)).Total);
+
+        Authorize(client, admin);
+        var restore = new ReviseVacancyRequest(assigned.Version, RecruiterMembershipId: original.Context.MembershipId);
+        using var stale = await client.PatchAsJsonAsync(path, restore with { Version = vacancy.Version }, Json, cancellation);
+        Assert.Equal(HttpStatusCode.Conflict, stale.StatusCode);
+        using var restored = await client.PatchAsJsonAsync(path, restore, Json, cancellation);
+        Assert.Equal(HttpStatusCode.NoContent, restored.StatusCode);
+        Assert.Empty(await restored.Content.ReadAsStringAsync(cancellation));
+        using var sameAssignment = await client.PatchAsJsonAsync(path, restore with { Version = assigned.Version + 1 }, Json, cancellation);
+        Assert.Equal(HttpStatusCode.NoContent, sameAssignment.StatusCode);
+        Authorize(client, original);
+        using var current = await client.GetAsync(path, cancellation);
+        return await ReadAsync<StaffVacancyDetail>(current, cancellation);
     }
 
     private static async Task<StaffVacancyDetail> VacancyActionAsync(HttpClient client, AuthResponse auth, string path,

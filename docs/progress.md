@@ -161,3 +161,11 @@ GitHub Actions для коммита `8df52aa` успешно запустил �
 Прошли `dotnet build SmartHire.slnx -c Release --no-restore`, `dotnet test SmartHire.slnx -c Release --no-build` (39 тестов, включая 24 интеграционных на PostgreSQL 17.12), `dotnet format SmartHire.slnx --no-restore --verify-no-changes` и `dotnet ef migrations has-pending-model-changes`. Сгенерированная выгрузка OpenAPI содержит все 60 доступных операций из плана. Проверен синтаксис `bash -n scripts/smoke-compose.sh`.
 
 Команда отдельного локального прогона Kestrel была отклонена политикой выполнения команд. Реальные HTTP-запросы включены в `scripts/smoke-compose.sh` для изолированного Docker Compose в GitHub Actions.
+
+## 4 декабря 2026 года — BE-008, смена ответственного HR
+
+`PATCH /api/v1/vacancies/{id}` принимает `version` и `recruiterMembershipId` для передачи вакансии. Операция доступна текущему HR и администратору активной организации. Сервер проверяет роль, активность и область членства нового HR. Передача сохраняет статус, согласование и размещения, меняет версию и в той же транзакции записывает автора и нового HR в `vacancy_activity`. Архивная вакансия доступна для чтения.
+
+Android handoff и OpenAPI описывают ответ 204 при передаче и существующий 200 при обычном редактировании. В Compose smoke добавлена смена HR администратором с проверкой доступа прежнего и нового HR. Следующий срез BE-008 — шаблоны вакансий.
+
+Прошли `dotnet build SmartHire.slnx -c Release --no-restore`, `dotnet test SmartHire.slnx -c Release --no-build` (39 тестов), `dotnet format SmartHire.slnx --no-restore --verify-no-changes`, `dotnet ef migrations has-pending-model-changes` и `bash -n scripts/smoke-compose.sh`. PostgreSQL-сценарий подтвердил смену доступа, отказ для членства вне области и для архива, 409 при устаревшей версии, сохранение истории и отсутствие новой версии при повторе назначения.

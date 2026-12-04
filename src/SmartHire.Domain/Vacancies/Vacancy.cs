@@ -121,6 +121,24 @@ public sealed class Vacancy
 
     public bool CanRevise => Status is VacancyStatus.Draft or VacancyStatus.PendingApproval or VacancyStatus.Approved or VacancyStatus.Closed;
 
+    public bool ReassignRecruiter(Guid recruiterMembershipId, DateTimeOffset now)
+    {
+        ArgumentOutOfRangeException.ThrowIfEqual(recruiterMembershipId, Guid.Empty);
+        if (Status == VacancyStatus.Archived || RecruiterMembershipId is null || HiringManagerMembershipId is null)
+        {
+            throw new InvalidOperationException("The vacancy cannot be reassigned.");
+        }
+
+        if (RecruiterMembershipId == recruiterMembershipId)
+        {
+            return false;
+        }
+
+        Transition(Status, Status, now);
+        RecruiterMembershipId = recruiterMembershipId;
+        return true;
+    }
+
     public void Submit(DateTimeOffset now)
     {
         Transition(VacancyStatus.Draft, VacancyStatus.PendingApproval, now);

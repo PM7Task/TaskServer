@@ -6,7 +6,7 @@ using SmartHire.Domain.Vacancies;
 namespace SmartHire.Infrastructure.Persistence;
 
 internal sealed record VacancyActivity(Guid VacancyId, int Version, Guid ActorMembershipId, string Action, VacancyStatus Status,
-    DateTimeOffset OccurredAt, string? Reason);
+    DateTimeOffset OccurredAt, string? Reason, Guid? AssignedRecruiterMembershipId = null);
 
 internal sealed class VacancyActivityConfiguration : IEntityTypeConfiguration<VacancyActivity>
 {
@@ -21,7 +21,9 @@ internal sealed class VacancyActivityConfiguration : IEntityTypeConfiguration<Va
         builder.Property(row => row.Status).HasColumnName("status").HasConversion<string>().HasMaxLength(32);
         builder.Property(row => row.OccurredAt).HasColumnName("occurred_at");
         builder.Property(row => row.Reason).HasColumnName("reason").HasMaxLength(Vacancy.MaxApprovalRejectionReasonLength);
+        builder.Property(row => row.AssignedRecruiterMembershipId).HasColumnName("assigned_recruiter_membership_id");
         builder.HasOne<Vacancy>().WithMany().HasForeignKey(row => row.VacancyId).OnDelete(DeleteBehavior.Restrict);
         builder.HasOne<Membership>().WithMany().HasForeignKey(row => row.ActorMembershipId).OnDelete(DeleteBehavior.Restrict);
+        builder.HasOne<Membership>().WithMany().HasForeignKey(row => row.AssignedRecruiterMembershipId).OnDelete(DeleteBehavior.Restrict);
     }
 }
