@@ -46,7 +46,8 @@ internal static class ApplicationSubmissionStore
              on new { assignment.OrganizationId, assignment.TemplateId, Version = assignment.TemplateVersion }
              equals new { stage.OrganizationId, stage.TemplateId, stage.Version }
          where assignment.OrganizationId == vacancy.OrganizationId && assignment.VacancyId == vacancy.Id && stage.Position == 0
-         select new PipelineEntry(assignment.TemplateId, assignment.TemplateVersion, stage.StageId)).SingleOrDefaultAsync(cancellationToken);
+         select new PipelineEntry(assignment.TemplateId, assignment.TemplateVersion, stage.StageId, stage.SlaHours, stage.AssigneeRole))
+            .SingleOrDefaultAsync(cancellationToken);
 
     public static async Task<CandidateApplication> AddSubmissionAsync(this SmartHireDbContext database, Vacancy vacancy, Guid candidateId, Guid actorId,
         Guid? publicationId, Guid key, DateTimeOffset now, CancellationToken cancellationToken, ApplicationSubmissionRoute route = ApplicationSubmissionRoute.Apply)
@@ -59,6 +60,6 @@ internal static class ApplicationSubmissionStore
         return created;
     }
 
-    public static void AddApplicationEvent(this SmartHireDbContext database, CandidateApplication row) =>
-        database.Add(new StoredApplicationEvent(row.Id, row.Version, row.StageId, row.CanonicalStage, row.StatusReason, row.UpdatedAt));
+    public static void AddApplicationEvent(this SmartHireDbContext database, CandidateApplication row, string? transitionReason = null) =>
+        database.Add(new StoredApplicationEvent(row.Id, row.Version, row.StageId, row.CanonicalStage, row.StatusReason, row.UpdatedAt, transitionReason));
 }

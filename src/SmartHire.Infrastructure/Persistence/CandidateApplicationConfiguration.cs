@@ -7,7 +7,7 @@ using SmartHire.Infrastructure.Identity;
 namespace SmartHire.Infrastructure.Persistence;
 
 internal sealed record StoredApplicationEvent(Guid ApplicationId, int Version, Guid StageId, ApplicationStage CanonicalStage,
-    string? StatusReason, DateTimeOffset OccurredAt);
+    string? StatusReason, DateTimeOffset OccurredAt, string? TransitionReason = null);
 
 internal enum ApplicationSubmissionRoute { Apply, CandidateImport }
 
@@ -41,6 +41,9 @@ internal static class CandidateApplicationConfiguration
         application.Property(row => row.PipelineEntryStageId).HasColumnName("pipeline_entry_stage_id");
         application.Property(row => row.StageId).HasColumnName("stage_id");
         application.Property(row => row.CanonicalStage).HasColumnName("canonical_stage").HasConversion<string>().HasMaxLength(32);
+        application.Property(row => row.StageDueAt).HasColumnName("stage_due_at");
+        application.Property(row => row.StageAssigneeRole).HasColumnName("stage_assignee_role").HasConversion<string>().HasMaxLength(32);
+        application.Property(row => row.RejectionReason).HasColumnName("rejection_reason").HasMaxLength(1000);
         application.Property(row => row.StatusReason).HasColumnName("status_reason").HasMaxLength(64);
         application.Property(row => row.Version).HasColumnName("version").IsConcurrencyToken();
         application.Property(row => row.CreatedAt).HasColumnName("created_at");
@@ -68,6 +71,7 @@ internal static class CandidateApplicationConfiguration
         history.Property(row => row.CanonicalStage).HasColumnName("canonical_stage").HasConversion<string>().HasMaxLength(32);
         history.Property(row => row.StatusReason).HasColumnName("status_reason").HasMaxLength(64);
         history.Property(row => row.OccurredAt).HasColumnName("occurred_at");
+        history.Property(row => row.TransitionReason).HasColumnName("transition_reason").HasMaxLength(1000);
         history.HasOne<CandidateApplication>().WithMany().HasForeignKey(row => row.ApplicationId).OnDelete(DeleteBehavior.Restrict);
 
         var submission = model.Entity<StoredApplicationSubmission>();

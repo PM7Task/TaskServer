@@ -1,6 +1,8 @@
+using SmartHire.Domain.Identity;
+
 namespace SmartHire.Domain.Applications;
 
-public sealed record PipelineEntry(Guid TemplateId, int TemplateVersion, Guid StageId);
+public sealed record PipelineEntry(Guid TemplateId, int TemplateVersion, Guid StageId, int? SlaHours = null, UserRole? AssigneeRole = null);
 
 public sealed class VacancyPipeline(Guid organizationId, Guid vacancyId, Guid templateId, int templateVersion, DateTimeOffset updatedAt)
 {

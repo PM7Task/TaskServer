@@ -1980,6 +1980,109 @@ public sealed class AccountWorkflowTests
         Assert.All((await ReadAsync<PagedResult<CandidateApplicationEvent>>(timeline, cancellation)).Items, entry => Assert.Equal(first.Id, entry.StageId));
     }
 
+    [Fact(SkipUnless = nameof(DatabaseAvailable), Skip = "Requires Docker or a disposable PostgreSQL instance.")]
+    public async Task ApplicationTransitionUsesThePinnedGraphAndKeepsStaffReasonsPrivate()
+    {
+        var cancellation = TestContext.Current.CancellationToken;
+        await using var postgres = await PostgresTestDatabase.StartAsync(cancellation);
+        using var mailbox = new TestMailbox();
+        await using var application = new WebApplicationFactory<Program>();
+        await using var factory = Configure(application, postgres, mailbox);
+        var password = Password();
+        await PrepareAsync(factory, password, cancellation);
+        using var client = factory.CreateClient();
+        var admin = await LoginAsync(client, "admin@example.invalid", password, cancellation);
+        var hr = await LoginAsync(client, "hr@example.invalid", password, cancellation);
+        var manager = await LoginAsync(client, "manager@example.invalid", password, cancellation);
+        var outsider = await LoginAsync(client, "second-hr@example.invalid", password, cancellation);
+        var candidate = await LoginAsync(client, "candidate@example.invalid", password, cancellation);
+        var vacancy = await CreatePublishedVacancyAsync(client, hr, manager, cancellation);
+        var fallback = await CreatePublishedVacancyAsync(client, hr, manager, cancellation);
+        var pipelinePath = $"/api/v1/vacancies/{vacancy.Id}/pipeline";
+        var entry = new PipelineStageDraft(Guid.NewGuid(), "Received", ApplicationStage.New, 24, UserRole.Hr);
+        var interview = new PipelineStageDraft(Guid.NewGuid(), "Panel", ApplicationStage.Interview, 48, UserRole.HiringManager);
+        var rejection = new PipelineStageDraft(Guid.NewGuid(), "Rejected", ApplicationStage.Rejected, null, null);
+        var draft = new PipelineTemplateDraft("Interview pipeline", [entry, interview, rejection],
+            [new(entry.Id, interview.Id), new(interview.Id, rejection.Id)]);
+        const string templates = "/api/v1/templates/pipeline";
+        Authorize(client, admin);
+        using var templateResponse = await client.PostAsJsonAsync(templates, draft, Json, cancellation);
+        var template = await ReadAsync<PipelineTemplateDetail>(templateResponse, cancellation);
+        var revisedDraft = draft with { Stages = [entry, rejection], Transitions = [new(entry.Id, rejection.Id)] };
+        using var revised = await client.PatchAsJsonAsync($"{templates}/{template.Id}", new UpdatePipelineTemplateRequest(1, revisedDraft), Json, cancellation);
+        Assert.Equal(2, (await ReadAsync<PipelineTemplateDetail>(revised, cancellation)).Version);
+
+        Authorize(client, hr);
+        using var assigned = await client.PatchAsJsonAsync(pipelinePath, new AssignVacancyPipelineRequest(0, template.Id, 1), Json, cancellation);
+        Assert.Equal(HttpStatusCode.OK, assigned.StatusCode);
+        Authorize(client, candidate);
+        using var submitted = await SubmitApplicationAsync(client, new ApplyForVacancyRequest(vacancy.Id), Guid.NewGuid(), cancellation);
+        var initial = await ReadAsync<CandidateApplicationDetail>(submitted, cancellation);
+        using var fallbackSubmission = await SubmitApplicationAsync(client, new ApplyForVacancyRequest(fallback.Id), Guid.NewGuid(), cancellation);
+        var baseline = await ReadAsync<CandidateApplicationDetail>(fallbackSubmission, cancellation);
+        var detailsPath = $"/api/v1/applications/{initial.Id}";
+        var path = $"{detailsPath}/transition";
+        var move = new TransitionApplicationRequest(interview.Id, 1, "Panel review arranged");
+        using var candidateDenied = await client.PostAsJsonAsync(path, move, Json, cancellation);
+        Assert.Equal(HttpStatusCode.Forbidden, candidateDenied.StatusCode);
+        Authorize(client, manager);
+        using var managerDenied = await client.PostAsJsonAsync(path, move, Json, cancellation);
+        Assert.Equal(HttpStatusCode.Forbidden, managerDenied.StatusCode);
+        Authorize(client, outsider);
+        using var hidden = await client.PostAsJsonAsync(path, move, Json, cancellation);
+        Assert.Equal(HttpStatusCode.NotFound, hidden.StatusCode);
+
+        Authorize(client, hr);
+        using var reassigned = await client.PatchAsJsonAsync(pipelinePath, new AssignVacancyPipelineRequest(1, template.Id, 2), Json, cancellation);
+        Assert.Equal(HttpStatusCode.OK, reassigned.StatusCode);
+        using var beforeResponse = await client.GetAsync(detailsPath, cancellation);
+        var before = await ReadAsync<StaffApplicationDetail>(beforeResponse, cancellation);
+        Assert.Equal(initial.CreatedAt.AddHours(24), before.StageDueAt);
+        Assert.Equal(UserRole.Hr, before.StageAssigneeRole);
+        Assert.Equal(interview.Id, Assert.Single(before.TransitionTargets!).Id);
+        using var skipped = await client.PostAsJsonAsync(path, move with { StageId = rejection.Id }, Json, cancellation);
+        Assert.Equal(HttpStatusCode.Conflict, skipped.StatusCode);
+        using var advanced = await client.PostAsJsonAsync(path, move, Json, cancellation);
+        var receipt = await ReadAsync<ApplicationTransitionReceipt>(advanced, cancellation);
+        Assert.Equal((2, ApplicationStage.Interview, interview.Id), (receipt.Version, receipt.CanonicalStage, receipt.StageId));
+        Assert.Equal(receipt.UpdatedAt.AddHours(48), receipt.StageDueAt);
+        Assert.Equal(UserRole.HiringManager, receipt.StageAssigneeRole);
+        using var stale = await client.PostAsJsonAsync(path, move, Json, cancellation);
+        Assert.Equal(HttpStatusCode.Conflict, stale.StatusCode);
+        Assert.Equal("version_conflict", (await stale.Content.ReadFromJsonAsync<JsonElement>(cancellation)).GetProperty("code").GetString());
+        using var noReason = await client.PostAsJsonAsync(path, new TransitionApplicationRequest(rejection.Id, 2), Json, cancellation);
+        Assert.Equal(HttpStatusCode.BadRequest, noReason.StatusCode);
+        const string privateReason = "Internal panel feedback";
+        using var rejected = await client.PostAsJsonAsync(path, new TransitionApplicationRequest(rejection.Id, 2, privateReason), Json, cancellation);
+        var rejectedReceipt = await ReadAsync<ApplicationTransitionReceipt>(rejected, cancellation);
+        Assert.Equal(ApplicationStage.Rejected, rejectedReceipt.CanonicalStage);
+        Assert.Null(rejectedReceipt.StageDueAt);
+        using var staffResponse = await client.GetAsync(detailsPath, cancellation);
+        var staff = await ReadAsync<StaffApplicationDetail>(staffResponse, cancellation);
+        Assert.Empty(staff.TransitionTargets!);
+        Assert.Equal(privateReason, staff.RejectionReason);
+        using var baselineResponse = await client.GetAsync($"/api/v1/applications/{baseline.Id}", cancellation);
+        var defaultInterview = (await ReadAsync<StaffApplicationDetail>(baselineResponse, cancellation)).TransitionTargets!
+            .Single(stage => stage.CanonicalStage == ApplicationStage.Interview);
+        using var defaultAdvanced = await client.PostAsJsonAsync($"/api/v1/applications/{baseline.Id}/transition",
+            new TransitionApplicationRequest(defaultInterview.Id, 1), Json, cancellation);
+        Assert.Equal(ApplicationStage.Interview, (await ReadAsync<ApplicationTransitionReceipt>(defaultAdvanced, cancellation)).CanonicalStage);
+
+        Authorize(client, candidate);
+        using var candidateView = await client.GetAsync(detailsPath, cancellation);
+        var candidateBody = await candidateView.Content.ReadAsStringAsync(cancellation);
+        Assert.DoesNotContain(privateReason, candidateBody, StringComparison.Ordinal);
+        Assert.DoesNotContain("stageAssigneeRole", candidateBody, StringComparison.Ordinal);
+        using var historyResponse = await client.GetAsync($"{detailsPath}/timeline", cancellation);
+        var history = (await ReadAsync<PagedResult<CandidateApplicationEvent>>(historyResponse, cancellation)).Items;
+        Assert.Equal([1, 2, 3], history.Select(row => row.Version));
+        Assert.Equal([entry.Id, interview.Id, rejection.Id], history.Select(row => row.StageId));
+        Assert.Equal("application_rejected", history[^1].StatusReason);
+        await using var scope = factory.Services.CreateAsyncScope();
+        var database = scope.ServiceProvider.GetRequiredService<SmartHireDbContext>();
+        Assert.Equal(3, await database.SecurityEvents.CountAsync(row => row.Code == "application_stage_changed" && row.UserId == hr.User.Id, cancellation));
+    }
+
     private static async Task<Guid> AddManualCandidateAsync(HttpClient client, Guid vacancyId, string displayName, string email,
         CancellationToken cancellation)
     {

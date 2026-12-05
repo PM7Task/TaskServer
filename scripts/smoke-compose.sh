@@ -312,3 +312,14 @@ code="$(curl --fail --silent --show-error -H "Authorization: Bearer $admin_token
 test "$code" = 204
 curl --fail --silent --show-error -H "Authorization: Bearer $manager_token" "$vacancy_pipeline" |
   jq -e --arg start "$next_start_stage" '.template.version == 2 and .template.draft.stages[0].id == $start' >/dev/null
+
+pipeline_application_path="$base/api/v1/applications/$pipeline_application_id"
+curl --fail --silent --show-error -H "Authorization: Bearer $replacement_token" "$pipeline_application_path" |
+  jq -e --arg review "$review_stage" '.allowedActions == ["transition"] and .transitionTargets[0].id == $review and .stageDueAt != null' >/dev/null
+jq -nc --arg stage "$review_stage" '{stageId:$stage,version:1}' |
+  curl --fail --silent --show-error -H "Authorization: Bearer $replacement_token" -H 'Content-Type: application/json' \
+    --data-binary @- "$pipeline_application_path/transition" |
+  jq -e --arg review "$review_stage" '.stageId == $review and .canonicalStage == "screening" and .version == 2
+    and .stageDueAt != null and .stageAssigneeRole == "hiringManager"' >/dev/null
+curl --fail --silent --show-error -H "Authorization: Bearer $candidate_token" "$pipeline_application_path/timeline" |
+  jq -e '(.items | map(.canonicalStage)) == ["new","screening"]' >/dev/null

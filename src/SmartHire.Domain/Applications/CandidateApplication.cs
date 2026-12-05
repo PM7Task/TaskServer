@@ -1,3 +1,5 @@
+using SmartHire.Domain.Identity;
+
 namespace SmartHire.Domain.Applications;
 
 public sealed class CandidateApplication
@@ -22,6 +24,8 @@ public sealed class CandidateApplication
         PipelineTemplateVersion = entry?.TemplateVersion;
         PipelineEntryStageId = entry?.StageId;
         StageId = SubmissionStageId;
+        StageDueAt = entry?.SlaHours is int hours ? now.AddHours(hours) : null;
+        StageAssigneeRole = entry?.AssigneeRole;
         CanonicalStage = ApplicationStage.New;
         Version = 1;
     }
@@ -38,6 +42,9 @@ public sealed class CandidateApplication
     public Guid SubmissionStageId => PipelineEntryStageId ?? InitialStageId;
     public Guid StageId { get; private set; }
     public ApplicationStage CanonicalStage { get; private set; }
+    public DateTimeOffset? StageDueAt { get; private set; }
+    public UserRole? StageAssigneeRole { get; private set; }
+    public string? RejectionReason { get; private set; }
     public string? StatusReason { get; private set; }
     public int Version { get; private set; }
     public DateTimeOffset CreatedAt { get; private set; }
@@ -45,6 +52,28 @@ public sealed class CandidateApplication
 
     public bool CanWithdraw => StatusReason != TransferredReason
         && CanonicalStage is not (ApplicationStage.Hired or ApplicationStage.Rejected or ApplicationStage.Withdrawn);
+
+    public void Advance(PipelineStageDefinition target, string? reason, DateTimeOffset now)
+    {
+        if (!CanWithdraw || target.Id == StageId || target.CanonicalStage is ApplicationStage.New or ApplicationStage.Withdrawn)
+        {
+            throw new InvalidOperationException("The application cannot move to this stage.");
+        }
+
+        if (target.CanonicalStage == ApplicationStage.Rejected && string.IsNullOrWhiteSpace(reason))
+        {
+            throw new ArgumentException("A rejection requires a reason.", nameof(reason));
+        }
+
+        Version = checked(Version + 1);
+        UpdatedAt = now >= UpdatedAt ? now : UpdatedAt;
+        StageId = target.Id;
+        CanonicalStage = target.CanonicalStage;
+        StatusReason = CanonicalStage == ApplicationStage.Rejected ? "application_rejected" : null;
+        RejectionReason = CanonicalStage == ApplicationStage.Rejected ? reason : null;
+        StageDueAt = CanWithdraw && target.SlaHours is int hours ? UpdatedAt.AddHours(hours) : null;
+        StageAssigneeRole = CanWithdraw ? target.AssigneeRole : null;
+    }
 
     public CandidateApplication TransferTo(Guid vacancyId, string vacancyTitle, DateTimeOffset now, PipelineEntry? entry = null)
     {
@@ -55,6 +84,8 @@ public sealed class CandidateApplication
 
         Version = checked(Version + 1);
         StatusReason = TransferredReason;
+        StageDueAt = null;
+        StageAssigneeRole = null;
         UpdatedAt = now >= UpdatedAt ? now : UpdatedAt;
         return new CandidateApplication(Guid.NewGuid(), vacancyId, OrganizationId, CandidateId, vacancyTitle, null, UpdatedAt, entry)
         {
@@ -81,6 +112,8 @@ public sealed class CandidateApplication
         StageId = WithdrawnStageId;
         CanonicalStage = ApplicationStage.Withdrawn;
         StatusReason = "candidate_withdrew";
+        StageDueAt = null;
+        StageAssigneeRole = null;
         UpdatedAt = now >= UpdatedAt ? now : UpdatedAt;
     }
 }

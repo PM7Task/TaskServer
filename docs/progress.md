@@ -303,3 +303,15 @@ Compose smoke проверил создание, обновление, чтен�
 Прошли `dotnet build SmartHire.slnx -c Release --no-restore`, `dotnet test SmartHire.slnx -c Release --no-build` (51 тест, из них 36 интеграционных на PostgreSQL), `dotnet format SmartHire.slnx --no-restore --verify-no-changes`, `dotnet ef migrations has-pending-model-changes` и `bash -n scripts/smoke-compose.sh`. OpenAPI содержит все 95 доступных операций из плана.
 
 Следующий срез BE-011 — переходы по редакции отклика, история и сроки этапов.
+
+Compose smoke проверил назначение и замену редакции, подачу и сохранение исходного этапа при повторе запроса. [GitHub Actions](https://github.com/PM7Task/TaskServer/actions/runs/47532173286).
+
+## 6 декабря 2026 года — BE-011, одиночные переходы откликов
+
+Добавлен `POST /api/v1/applications/{id}/transition`. Назначенный HR выбирает цель из графа закреплённой редакции. Служебная карточка отдаёт допустимые цели, срок и роль ответственного. Переход обновляет отклик и записывает историю и аудит в одной транзакции. Отказ требует основания. Кандидату показывается общий код статуса, а служебная карточка содержит основание. Для откликов без закреплённой редакции доступны встроенные переходы до интервью и отказа.
+
+Сценарий `ApplicationTransitionUsesThePinnedGraphAndKeepsStaffReasonsPrivate` проверяет срок по SLA, старую редакцию, недопустимые переходы, конфликты версий, изоляцию организаций, видимость оснований и историю. В Compose smoke добавлен переход по прежней редакции после замены и архивирования шаблона.
+
+Прошли `dotnet build SmartHire.slnx -c Release --no-restore`, `dotnet test SmartHire.slnx -c Release --no-build` (52 теста, из них 37 интеграционных на PostgreSQL), `dotnet format SmartHire.slnx --no-restore --verify-no-changes`, `dotnet ef migrations has-pending-model-changes` и `bash -n scripts/smoke-compose.sh`. OpenAPI содержит все 96 доступных операций из плана.
+
+Следующий срез BE-011 — решение руководителя и назначение ответственных, затем пакетные переходы.

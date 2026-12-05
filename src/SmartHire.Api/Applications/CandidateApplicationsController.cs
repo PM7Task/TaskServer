@@ -20,7 +20,7 @@ namespace SmartHire.Api.Applications;
 [ProducesResponseType<ProblemDetails>(StatusCodes.Status401Unauthorized)]
 [ProducesResponseType<ProblemDetails>(StatusCodes.Status403Forbidden)]
 public sealed class CandidateApplicationsController(ICandidateApplications applications, IStaffApplications staffApplications,
-    IStaffApplicationIntake intake, IApplicationTransfers transfers) : ControllerBase
+    IStaffApplicationIntake intake, IApplicationTransfers transfers, IApplicationTransitions transitions) : ControllerBase
 {
     [HttpPost("applications")]
     [ProducesResponseType<CandidateApplicationDetail>(StatusCodes.Status201Created)]
@@ -134,6 +134,13 @@ public sealed class CandidateApplicationsController(ICandidateApplications appli
     [ProducesResponseType<ProblemDetails>(StatusCodes.Status409Conflict)]
     public Task<IActionResult> Transfer(Guid id, TransferApplicationRequest request, CancellationToken cancellationToken) =>
         ForActorAsync(actor => transfers.TransferAsync(actor, id, request, cancellationToken));
+
+    [HttpPost("applications/{id:guid}/transition")]
+    [ProducesResponseType<ApplicationTransitionReceipt>(StatusCodes.Status200OK)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status404NotFound)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status409Conflict)]
+    public Task<IActionResult> Transition(Guid id, TransitionApplicationRequest request, CancellationToken cancellationToken) =>
+        ForActorAsync(actor => transitions.TransitionAsync(actor, id, request, cancellationToken));
 
     private async Task<IActionResult> ForActorAsync<T>(Func<SessionActor, Task<Result<T>>> run, bool created = false)
     {

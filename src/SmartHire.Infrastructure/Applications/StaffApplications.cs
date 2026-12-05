@@ -4,6 +4,7 @@ using SmartHire.Application.Common;
 using SmartHire.Application.Identity;
 using SmartHire.Domain.Applications;
 using SmartHire.Domain.Candidates;
+using SmartHire.Domain.Identity;
 using SmartHire.Infrastructure.Persistence;
 using SmartHire.Infrastructure.Vacancies;
 
@@ -57,7 +58,19 @@ internal sealed class StaffApplications(SmartHireDbContext database) : IStaffApp
 
         var result = await StaffDetails(database.ApplicationsForVacancies(database.VacanciesVisibleTo(actor)).Where(row => row.Id == id))
             .SingleOrDefaultAsync(cancellationToken);
-        return result is null ? new Result<StaffApplicationDetail>.Failure("not_found") : new Result<StaffApplicationDetail>.Success(ToDetail(result));
+        if (result is null)
+        {
+            return new Result<StaffApplicationDetail>.Failure("not_found");
+        }
+
+        var detail = ToDetail(result);
+        if (actor.Role == UserRole.Hr)
+        {
+            var targets = await ApplicationTransitions.ReadTargetsAsync(database, result.Application, cancellationToken);
+            detail = detail with { AllowedActions = targets.Count > 0 ? ["transition"] : [], TransitionTargets = targets };
+        }
+
+        return new Result<StaffApplicationDetail>.Success(detail);
     }
 
     public Task<Result<PagedResult<CandidateApplicationEvent>>> TimelineAsync(SessionActor actor, Guid id, PageRequest page,
@@ -78,7 +91,7 @@ internal sealed class StaffApplications(SmartHireDbContext database) : IStaffApp
         var application = row.Application;
         return new(application.Id, application.VacancyId, application.VacancyTitle, application.CandidateId, row.DisplayName,
             application.PublicationId, application.StageId, application.CanonicalStage, application.StatusReason, application.Version,
-            application.CreatedAt, application.UpdatedAt, []);
+            application.CreatedAt, application.UpdatedAt, [], application.StageDueAt, application.StageAssigneeRole, application.RejectionReason);
     }
 
     private sealed class StaffRow
