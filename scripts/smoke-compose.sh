@@ -249,3 +249,22 @@ curl --fail --silent --show-error -H "Authorization: Bearer $replacement_token" 
 submit_manual_application | jq -e --arg id "$manual_candidate" '.candidateId == $id and .version == 1' >/dev/null
 curl --fail --silent --show-error -H "Authorization: Bearer $replacement_token" "$directory/$duplicate_id" |
   jq -e '.applicationCount == 1 and .inReserve == true' >/dev/null
+
+transfer_vacancy="$(jq -nc --arg manager "$manager_membership" \
+  '{title:"Transfer vacancy",location:"Almaty",employmentType:"fullTime",hiringManagerMembershipId:$manager,
+    content:{description:"Synthetic transfer destination",requirements:[],responsibilities:[],criteria:[]}}' |
+  curl --fail --silent --show-error -H "Authorization: Bearer $replacement_token" -H 'Content-Type: application/json' \
+    --data-binary @- "$vacancy_path" | jq -er '.id')"
+vacancy_id="$transfer_vacancy" change_vacancy "$replacement_token" submit 1 pendingApproval
+vacancy_id="$transfer_vacancy" change_vacancy "$manager_token" approve 2 approved
+vacancy_id="$transfer_vacancy" change_vacancy "$replacement_token" publish 3 published
+
+transferred_id="$(jq -nc --arg target "$transfer_vacancy" '{targetVacancyId:$target,version:2,reason:"Synthetic transfer"}' |
+  curl --fail --silent --show-error -H "Authorization: Bearer $replacement_token" -H 'Content-Type: application/json' \
+    --data-binary @- "$base/api/v1/applications/$manual_id/transfer" |
+  jq -er --arg source "$manual_id" --arg vacancy "$transfer_vacancy" 'select(.sourceApplicationId == $source and
+    .sourceVersion == 3 and .targetVacancyId == $vacancy and .targetVersion == 1) | .targetApplicationId')"
+curl --fail --silent --show-error -H "Authorization: Bearer $replacement_token" "$base/api/v1/applications/$manual_id/timeline" |
+  jq -e '.total == 3 and .items[1].statusReason == "candidate_merged" and .items[2].statusReason == "application_transferred"' >/dev/null
+curl --fail --silent --show-error -H "Authorization: Bearer $replacement_token" "$base/api/v1/applications/$transferred_id" |
+  jq -e --arg vacancy "$transfer_vacancy" --arg id "$duplicate_id" '.vacancyId == $vacancy and .candidateId == $id and .canonicalStage == "new"' >/dev/null

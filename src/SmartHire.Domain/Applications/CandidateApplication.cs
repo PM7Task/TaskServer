@@ -2,6 +2,7 @@ namespace SmartHire.Domain.Applications;
 
 public sealed class CandidateApplication
 {
+    public const string TransferredReason = "application_transferred";
     public static readonly Guid InitialStageId = new("525920a9-557a-40b9-a027-30a5718c936b");
     private static readonly Guid WithdrawnStageId = new("398c6ee7-cd70-4cbb-9a9c-a7fd88221066");
 
@@ -35,7 +36,24 @@ public sealed class CandidateApplication
     public DateTimeOffset CreatedAt { get; private set; }
     public DateTimeOffset UpdatedAt { get; private set; }
 
-    public bool CanWithdraw => CanonicalStage is not (ApplicationStage.Hired or ApplicationStage.Rejected or ApplicationStage.Withdrawn);
+    public bool CanWithdraw => StatusReason != TransferredReason
+        && CanonicalStage is not (ApplicationStage.Hired or ApplicationStage.Rejected or ApplicationStage.Withdrawn);
+
+    public CandidateApplication TransferTo(Guid vacancyId, string vacancyTitle, DateTimeOffset now)
+    {
+        if (!CanWithdraw || vacancyId == VacancyId)
+        {
+            throw new InvalidOperationException("The application cannot be transferred to this vacancy.");
+        }
+
+        Version = checked(Version + 1);
+        StatusReason = TransferredReason;
+        UpdatedAt = now >= UpdatedAt ? now : UpdatedAt;
+        return new CandidateApplication(Guid.NewGuid(), vacancyId, OrganizationId, CandidateId, vacancyTitle, null, UpdatedAt)
+        {
+            StatusReason = "application_received_by_transfer"
+        };
+    }
 
     public void ReassignCandidate(Guid candidateId, DateTimeOffset now)
     {

@@ -20,7 +20,7 @@ namespace SmartHire.Api.Applications;
 [ProducesResponseType<ProblemDetails>(StatusCodes.Status401Unauthorized)]
 [ProducesResponseType<ProblemDetails>(StatusCodes.Status403Forbidden)]
 public sealed class CandidateApplicationsController(ICandidateApplications applications, IStaffApplications staffApplications,
-    IStaffApplicationIntake intake) : ControllerBase
+    IStaffApplicationIntake intake, IApplicationTransfers transfers) : ControllerBase
 {
     [HttpPost("applications")]
     [ProducesResponseType<CandidateApplicationDetail>(StatusCodes.Status201Created)]
@@ -128,6 +128,13 @@ public sealed class CandidateApplicationsController(ICandidateApplications appli
     public Task<IActionResult> Withdraw(Guid id, WithdrawApplicationRequest request, CancellationToken cancellationToken) =>
         ForActorAsync(actor => applications.WithdrawAsync(actor, id, request, cancellationToken));
 
+    [HttpPost("applications/{id:guid}/transfer")]
+    [ProducesResponseType<ApplicationTransferReceipt>(StatusCodes.Status200OK)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status404NotFound)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status409Conflict)]
+    public Task<IActionResult> Transfer(Guid id, TransferApplicationRequest request, CancellationToken cancellationToken) =>
+        ForActorAsync(actor => transfers.TransferAsync(actor, id, request, cancellationToken));
+
     private async Task<IActionResult> ForActorAsync<T>(Func<SessionActor, Task<Result<T>>> run, bool created = false)
     {
         var actor = JwtAccessTokens.GetActor(User);
@@ -151,7 +158,8 @@ public sealed class CandidateApplicationsController(ICandidateApplications appli
         {
             "forbidden" => StatusCodes.Status403Forbidden,
             "not_found" => StatusCodes.Status404NotFound,
-            "idempotency_conflict" or "application_exists" or "candidate_exists" or "candidate_merged" or "version_conflict" or "invalid_transition" => StatusCodes.Status409Conflict,
+            "idempotency_conflict" or "application_exists" or "candidate_exists" or "candidate_merged" or "version_conflict"
+                or "invalid_transition" or "vacancy_not_open" => StatusCodes.Status409Conflict,
             _ => StatusCodes.Status400BadRequest
         };
         return ApiProblemDetails.ForCode(this, status, code);

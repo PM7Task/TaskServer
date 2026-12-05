@@ -63,8 +63,7 @@ internal sealed class CandidateMerge(SmartHireDbContext database, TimeProvider c
             return Failure("merge_identity_conflict");
         }
 
-        var active = applications.Where(row => row.CanonicalStage != ApplicationStage.Hired
-            && row.CanonicalStage != ApplicationStage.Rejected && row.CanonicalStage != ApplicationStage.Withdrawn);
+        var active = applications.ActiveApplications();
         if (await active.AnyAsync(row => row.CandidateId == source.Id && active.Any(other => other.CandidateId == target.Id
             && other.VacancyId == row.VacancyId), cancellationToken))
         {

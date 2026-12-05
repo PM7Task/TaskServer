@@ -1731,6 +1731,82 @@ public sealed class AccountWorkflowTests
         Assert.Equal(2, await database.SecurityEvents.CountAsync(row => row.Code == "candidates_merged" && row.UserId == hr.User.Id, cancellation));
     }
 
+    [Fact(SkipUnless = nameof(DatabaseAvailable), Skip = "Requires Docker or a disposable PostgreSQL instance.")]
+    public async Task ApplicationTransferPreservesHistoryAndChecksBothVacancies()
+    {
+        var cancellation = TestContext.Current.CancellationToken;
+        await using var postgres = await PostgresTestDatabase.StartAsync(cancellation);
+        using var mailbox = new TestMailbox();
+        await using var application = new WebApplicationFactory<Program>();
+        await using var factory = Configure(application, postgres, mailbox);
+        var password = Password();
+        await PrepareAsync(factory, password, cancellation);
+        using var client = factory.CreateClient();
+        var hr = await LoginAsync(client, "hr@example.invalid", password, cancellation);
+        var manager = await LoginAsync(client, "manager@example.invalid", password, cancellation);
+        var outsider = await LoginAsync(client, "second-hr@example.invalid", password, cancellation);
+        var candidate = await LoginAsync(client, "candidate@example.invalid", password, cancellation);
+        var origin = await CreatePublishedVacancyAsync(client, hr, manager, cancellation);
+        var destination = await CreatePublishedVacancyAsync(client, hr, manager, cancellation);
+        var occupied = await CreatePublishedVacancyAsync(client, hr, manager, cancellation);
+        var hidden = BuildVacancy(hr.Context.OrganizationId!.Value, "Unassigned vacancy", DateTimeOffset.UtcNow, published: true);
+        await using var scope = factory.Services.CreateAsyncScope();
+        var database = scope.ServiceProvider.GetRequiredService<SmartHireDbContext>();
+        database.Add(hidden);
+        await database.SaveChangesAsync(cancellation);
+
+        Authorize(client, candidate);
+        var payload = new ApplyForVacancyRequest(origin.Id);
+        var key = Guid.NewGuid();
+        using var submission = await SubmitApplicationAsync(client, payload, key, cancellation);
+        var originalBody = await submission.Content.ReadAsStringAsync(cancellation);
+        var source = Assert.IsType<CandidateApplicationDetail>(JsonSerializer.Deserialize<CandidateApplicationDetail>(originalBody, Json));
+        using var existing = await SubmitApplicationAsync(client, new ApplyForVacancyRequest(occupied.Id), Guid.NewGuid(), cancellation);
+        Assert.Equal(HttpStatusCode.Created, existing.StatusCode);
+
+        var route = $"/api/v1/applications/{source.Id}";
+        var request = new TransferApplicationRequest(destination.Id, source.Version, "Candidate requested a different vacancy");
+        using var candidateDenied = await client.PostAsJsonAsync($"{route}/transfer", request, Json, cancellation);
+        Assert.Equal(HttpStatusCode.Forbidden, candidateDenied.StatusCode);
+        Authorize(client, manager);
+        using var denied = await client.PostAsJsonAsync($"{route}/transfer", request, Json, cancellation);
+        Assert.Equal(HttpStatusCode.Forbidden, denied.StatusCode);
+        Authorize(client, outsider);
+        using var otherOrganization = await client.PostAsJsonAsync($"{route}/transfer", request, Json, cancellation);
+        Assert.Equal(HttpStatusCode.NotFound, otherOrganization.StatusCode);
+        Authorize(client, hr);
+        using var unassigned = await client.PostAsJsonAsync($"{route}/transfer", request with { TargetVacancyId = hidden.Id }, Json, cancellation);
+        Assert.Equal(HttpStatusCode.NotFound, unassigned.StatusCode);
+        using var conflict = await client.PostAsJsonAsync($"{route}/transfer", request with { TargetVacancyId = occupied.Id }, Json, cancellation);
+        Assert.Equal(HttpStatusCode.Conflict, conflict.StatusCode);
+        Assert.Equal("application_exists", (await conflict.Content.ReadFromJsonAsync<JsonElement>(cancellation)).GetProperty("code").GetString());
+
+        using var transferred = await client.PostAsJsonAsync($"{route}/transfer", request, Json, cancellation);
+        var receipt = await ReadAsync<ApplicationTransferReceipt>(transferred, cancellation);
+        Assert.Equal((source.Id, 2, destination.Id, 1), (receipt.SourceApplicationId, receipt.SourceVersion, receipt.TargetVacancyId, receipt.TargetVersion));
+        Assert.NotEqual(source.Id, receipt.TargetApplicationId);
+        using var stale = await client.PostAsJsonAsync($"{route}/transfer", request, Json, cancellation);
+        Assert.Equal(HttpStatusCode.Conflict, stale.StatusCode);
+        Assert.Equal("version_conflict", (await stale.Content.ReadFromJsonAsync<JsonElement>(cancellation)).GetProperty("code").GetString());
+
+        Authorize(client, candidate);
+        using var detail = await client.GetAsync($"/api/v1/applications/{receipt.TargetApplicationId}", cancellation);
+        var target = await ReadAsync<CandidateApplicationDetail>(detail, cancellation);
+        Assert.Equal((destination.Id, ApplicationStage.New, "application_received_by_transfer"), (target.VacancyId, target.CanonicalStage, target.StatusReason));
+        using var history = await client.GetAsync($"{route}/timeline", cancellation);
+        var events = (await ReadAsync<PagedResult<CandidateApplicationEvent>>(history, cancellation)).Items;
+        Assert.Equal([1, 2], events.Select(row => row.Version));
+        Assert.Equal(source.CanonicalStage, events[^1].CanonicalStage);
+        Assert.Equal("application_transferred", events[^1].StatusReason);
+        using var withdraw = await client.PostAsJsonAsync($"{route}/withdraw", new WithdrawApplicationRequest(2), Json, cancellation);
+        Assert.Equal(HttpStatusCode.Conflict, withdraw.StatusCode);
+        using var replay = await SubmitApplicationAsync(client, payload, key, cancellation);
+        Assert.Equal(originalBody, await replay.Content.ReadAsStringAsync(cancellation));
+        using var reapply = await SubmitApplicationAsync(client, payload, Guid.NewGuid(), cancellation);
+        Assert.Equal(HttpStatusCode.Created, reapply.StatusCode);
+        Assert.Equal(1, await database.SecurityEvents.CountAsync(row => row.Code == "application_transferred" && row.UserId == hr.User.Id, cancellation));
+    }
+
     private static async Task<Guid> AddManualCandidateAsync(HttpClient client, Guid vacancyId, string displayName, string email,
         CancellationToken cancellation)
     {

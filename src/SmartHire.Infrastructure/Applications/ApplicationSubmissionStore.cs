@@ -24,9 +24,12 @@ internal static class ApplicationSubmissionStore
     }
 
     public static Task<bool> HasActiveApplicationAsync(this SmartHireDbContext database, Guid organizationId, Guid candidateId, Guid vacancyId,
-        CancellationToken cancellationToken) => database.Set<CandidateApplication>().AnyAsync(row => row.OrganizationId == organizationId
-            && row.CandidateId == candidateId && row.VacancyId == vacancyId && row.CanonicalStage != ApplicationStage.Withdrawn
-            && row.CanonicalStage != ApplicationStage.Hired && row.CanonicalStage != ApplicationStage.Rejected, cancellationToken);
+        CancellationToken cancellationToken) => database.Set<CandidateApplication>().ActiveApplications()
+            .AnyAsync(row => row.OrganizationId == organizationId && row.CandidateId == candidateId && row.VacancyId == vacancyId, cancellationToken);
+
+    public static IQueryable<CandidateApplication> ActiveApplications(this IQueryable<CandidateApplication> rows) =>
+        rows.Where(row => row.StatusReason != CandidateApplication.TransferredReason && row.CanonicalStage != ApplicationStage.Withdrawn
+            && row.CanonicalStage != ApplicationStage.Hired && row.CanonicalStage != ApplicationStage.Rejected);
 
     public static Task<bool> IsValidPublicationAsync(this SmartHireDbContext database, Vacancy vacancy, Guid? publicationId,
         CancellationToken cancellationToken) => publicationId is null ? Task.FromResult(true) : database.Set<VacancyPublication>()

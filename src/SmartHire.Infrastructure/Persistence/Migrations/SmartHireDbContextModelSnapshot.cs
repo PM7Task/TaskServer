@@ -212,7 +212,7 @@ namespace SmartHire.Infrastructure.Persistence.Migrations
 
                     b.HasIndex("CandidateId", "VacancyId")
                         .IsUnique()
-                        .HasFilter("canonical_stage NOT IN ('Hired', 'Rejected', 'Withdrawn')");
+                        .HasFilter("canonical_stage NOT IN ('Hired', 'Rejected', 'Withdrawn') AND status_reason IS DISTINCT FROM 'application_transferred'");
 
                     b.HasIndex("OrganizationId", "CandidateId");
 
@@ -1414,6 +1414,54 @@ namespace SmartHire.Infrastructure.Persistence.Migrations
                     b.ToTable("application_submissions", (string)null);
                 });
 
+            modelBuilder.Entity("SmartHire.Infrastructure.Persistence.StoredApplicationTransfer", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uuid")
+                        .HasColumnName("id");
+
+                    b.Property<Guid>("ActorMembershipId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("actor_membership_id");
+
+                    b.Property<DateTimeOffset>("OccurredAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("occurred_at");
+
+                    b.Property<Guid>("OrganizationId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("organization_id");
+
+                    b.Property<string>("Reason")
+                        .IsRequired()
+                        .HasMaxLength(1000)
+                        .HasColumnType("character varying(1000)")
+                        .HasColumnName("reason");
+
+                    b.Property<Guid>("SourceApplicationId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("source_application_id");
+
+                    b.Property<Guid>("TargetApplicationId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("target_application_id");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("OrganizationId", "ActorMembershipId");
+
+                    b.HasIndex("OrganizationId", "SourceApplicationId")
+                        .IsUnique();
+
+                    b.HasIndex("OrganizationId", "TargetApplicationId")
+                        .IsUnique();
+
+                    b.ToTable("application_transfers", null, t =>
+                        {
+                            t.HasCheckConstraint("ck_application_transfer_pair", "source_application_id <> target_application_id");
+                        });
+                });
+
             modelBuilder.Entity("SmartHire.Infrastructure.Persistence.StoredCandidateMerge", b =>
                 {
                     b.Property<Guid>("Id")
@@ -1921,6 +1969,30 @@ namespace SmartHire.Infrastructure.Persistence.Migrations
                         .IsRequired();
 
                     b.Navigation("Application");
+                });
+
+            modelBuilder.Entity("SmartHire.Infrastructure.Persistence.StoredApplicationTransfer", b =>
+                {
+                    b.HasOne("SmartHire.Domain.Organizations.Membership", null)
+                        .WithMany()
+                        .HasForeignKey("OrganizationId", "ActorMembershipId")
+                        .HasPrincipalKey("OrganizationId", "Id")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("SmartHire.Domain.Applications.CandidateApplication", null)
+                        .WithMany()
+                        .HasForeignKey("OrganizationId", "SourceApplicationId")
+                        .HasPrincipalKey("OrganizationId", "Id")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("SmartHire.Domain.Applications.CandidateApplication", null)
+                        .WithMany()
+                        .HasForeignKey("OrganizationId", "TargetApplicationId")
+                        .HasPrincipalKey("OrganizationId", "Id")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
                 });
 
             modelBuilder.Entity("SmartHire.Infrastructure.Persistence.StoredCandidateMerge", b =>

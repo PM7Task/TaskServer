@@ -47,7 +47,7 @@ internal static class CandidateApplicationConfiguration
         application.HasOne<RecruitingCandidate>().WithMany().HasForeignKey(row => new { row.OrganizationId, Id = row.CandidateId })
             .OnDelete(DeleteBehavior.Restrict);
         application.HasIndex(row => new { row.CandidateId, row.VacancyId }).IsUnique()
-            .HasFilter("canonical_stage NOT IN ('Hired', 'Rejected', 'Withdrawn')");
+            .HasFilter($"canonical_stage NOT IN ('Hired', 'Rejected', 'Withdrawn') AND status_reason IS DISTINCT FROM '{CandidateApplication.TransferredReason}'");
         application.HasIndex(row => new { row.CandidateId, row.UpdatedAt, row.Id });
         application.HasIndex(row => new { row.OrganizationId, row.CanonicalStage, row.UpdatedAt });
 

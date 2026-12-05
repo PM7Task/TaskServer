@@ -266,4 +266,16 @@ Compose smoke для тегов и резерва прошёл реальные 
 
 Прошли `dotnet build SmartHire.slnx -c Release --no-restore`, `dotnet test SmartHire.slnx -c Release --no-build` (48 тестов, из них 33 интеграционных на PostgreSQL), `dotnet format SmartHire.slnx --no-restore --verify-no-changes`, `dotnet ef migrations has-pending-model-changes` и `bash -n scripts/smoke-compose.sh`. OpenAPI содержит все 87 доступных операций из плана.
 
+Compose smoke проверил объединение и повтор ручной подачи через HTTP. [GitHub Actions](https://github.com/PM7Task/TaskServer/actions/runs/47504482534).
+
 Следующий срез BE-010 — перенос откликов между вакансиями с сохранением истории и проверкой конфликтов.
+
+## 5 декабря 2026 года — BE-010, перенос откликов между вакансиями
+
+Добавлен `POST /api/v1/applications/{id}/transfer`. Назначенный на обе вакансии HR указывает опубликованную целевую вакансию, текущую версию отклика и основание. Транзакция закрывает исходный отклик с сохранением этапа и истории, создаёт связанный отклик на начальном этапе и сохраняет события истории, связь и аудит. Активный отклик на целевой вакансии приводит к 409.
+
+Сценарий `ApplicationTransferPreservesHistoryAndChecksBothVacancies` проверяет назначения, разграничение по организациям и ролям, конфликт действующего отклика, устаревшую версию, доступ кандидата и сохранение ответа по прежнему ключу подачи. Compose smoke дополнен переносом отклика после объединения кандидатов.
+
+Прошли `dotnet build SmartHire.slnx -c Release --no-restore`, `dotnet test SmartHire.slnx -c Release --no-build` (49 тестов, из них 34 интеграционных на PostgreSQL), `dotnet format SmartHire.slnx --no-restore --verify-no-changes`, `dotnet ef migrations has-pending-model-changes` и `bash -n scripts/smoke-compose.sh`. OpenAPI содержит все 88 доступных операций из плана.
+
+Следующий этап BE-011 — конфигурация шаблонов, этапов и допустимых переходов воронки.

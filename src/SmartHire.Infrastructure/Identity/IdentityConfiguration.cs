@@ -42,6 +42,7 @@ public static class IdentityConfiguration
         services.AddScoped<IVacancyTemplates, VacancyTemplates>();
         services.AddScoped<ICandidateApplications, CandidateApplications>();
         services.AddScoped<IStaffApplications, StaffApplications>();
+        services.AddScoped<IApplicationTransfers, ApplicationTransfers>();
         services.AddScoped<IStaffApplicationIntake, StaffApplicationIntake>();
         services.AddScoped<IRecruitingCandidates, RecruitingCandidates>();
         services.AddScoped<ICandidateClassification, CandidateClassification>();
