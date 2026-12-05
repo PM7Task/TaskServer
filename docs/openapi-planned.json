@@ -184,7 +184,7 @@
       "get": {"tags":["Candidates"],"x-implementation-status":"available","parameters":[{"name":"id","in":"path","required":true,"schema":{"type":"string","format":"uuid"}}],"responses":{"default":{"$ref":"#/components/responses/SeeRuntimeContract"}}}
     },
     "/api/v1/candidates/duplicates": {
-      "get": {"tags":["Candidates"],"x-implementation-status":"planned","responses":{"default":{"$ref":"#/components/responses/SeeRuntimeContract"}}}
+      "get": {"tags":["Candidates"],"x-implementation-status":"available","parameters":[{"name":"candidateId","in":"query","required":true,"schema":{"type":"string","format":"uuid"}}],"responses":{"default":{"$ref":"#/components/responses/SeeRuntimeContract"}}}
     },
     "/api/v1/candidate-segments": {
       "get": {"tags":["Candidates"],"x-implementation-status":"available","responses":{"default":{"$ref":"#/components/responses/SeeRuntimeContract"}}},

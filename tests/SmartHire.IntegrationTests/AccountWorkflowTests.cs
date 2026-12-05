@@ -1540,6 +1540,86 @@ public sealed class AccountWorkflowTests
         Assert.Empty((await ReadAsync<PagedResult<CandidateSegmentDetail>>(remaining, cancellation)).Items);
     }
 
+    [Fact(SkipUnless = nameof(DatabaseAvailable), Skip = "Requires Docker or a disposable PostgreSQL instance.")]
+    public async Task DuplicateHintsMatchContactsAndNamesOnlyInsideRecruiterScope()
+    {
+        var cancellation = TestContext.Current.CancellationToken;
+        await using var postgres = await PostgresTestDatabase.StartAsync(cancellation);
+        using var mailbox = new TestMailbox();
+        await using var application = new WebApplicationFactory<Program>();
+        await using var factory = Configure(application, postgres, mailbox);
+        var password = Password();
+        await PrepareAsync(factory, password, cancellation);
+        using var client = factory.CreateClient();
+        var hr = await LoginAsync(client, "hr@example.invalid", password, cancellation);
+        var manager = await LoginAsync(client, "manager@example.invalid", password, cancellation);
+        var outsider = await LoginAsync(client, "second-hr@example.invalid", password, cancellation);
+        var candidate = await LoginAsync(client, "candidate@example.invalid", password, cancellation);
+        using var registration = await client.PostAsJsonAsync("/api/v1/auth/register",
+            new RegisterRequest("phone-match@example.invalid", password, "Phone comparison"), Json, cancellation);
+        var phoneMatch = await ReadAsync<AuthResponse>(registration, cancellation);
+        var vacancy = await CreatePublishedVacancyAsync(client, hr, manager, cancellation);
+        const string subjectName = "Duplicate_% Subject";
+        foreach (var account in new[] { candidate, phoneMatch })
+        {
+            Authorize(client, account);
+            using var profile = await client.PatchAsJsonAsync("/api/v1/me", new UpdateMyProfileRequest(account.User.Id == candidate.User.Id ? subjectName : null,
+                new CandidateProfileUpdate("+77001234567", null)), Json, cancellation);
+            Assert.Equal(HttpStatusCode.OK, profile.StatusCode);
+            using var sent = await SubmitApplicationAsync(client, new ApplyForVacancyRequest(vacancy.Id), Guid.NewGuid(), cancellation);
+            Assert.Equal(HttpStatusCode.Created, sent.StatusCode);
+        }
+
+        var now = DateTimeOffset.UtcNow;
+        var organization = hr.Context.OrganizationId!.Value;
+        var hiddenVacancy = BuildVacancy(organization, "Unassigned", now, published: true);
+        var otherVacancy = BuildVacancy(outsider.Context.OrganizationId!.Value, "Other organization", now, published: true);
+        var emailMatch = new RecruitingCandidate(organization, Guid.NewGuid(), null, vacancy.Id, "Email comparison", "candidate@example.invalid", now);
+        var nameMatch = new RecruitingCandidate(organization, Guid.NewGuid(), null, vacancy.Id, subjectName.ToLowerInvariant(),
+            "name-match@example.invalid", now);
+        var hidden = new RecruitingCandidate(organization, Guid.NewGuid(), null, hiddenVacancy.Id, subjectName, "candidate@example.invalid", now);
+        var foreign = new RecruitingCandidate(otherVacancy.OrganizationId, Guid.NewGuid(), null, otherVacancy.Id, subjectName,
+            "candidate@example.invalid", now);
+        var unrelated = new RecruitingCandidate(organization, Guid.NewGuid(), null, vacancy.Id, "Duplicate_A Subject", "different@example.invalid", now);
+        await using (var scope = factory.Services.CreateAsyncScope())
+        {
+            var database = scope.ServiceProvider.GetRequiredService<SmartHireDbContext>();
+            database.AddRange(hiddenVacancy, otherVacancy, emailMatch, nameMatch, hidden, foreign, unrelated);
+            await database.SaveChangesAsync(cancellation);
+        }
+
+        const string route = "/api/v1/candidates/duplicates";
+        var path = $"{route}?candidateId={candidate.User.Id}";
+        Authorize(client, manager);
+        using var wrongRole = await client.GetAsync(path, cancellation);
+        Assert.Equal(HttpStatusCode.Forbidden, wrongRole.StatusCode);
+        Authorize(client, outsider);
+        using var wrongOrganization = await client.GetAsync(path, cancellation);
+        Assert.Equal(HttpStatusCode.NotFound, wrongOrganization.StatusCode);
+        Authorize(client, hr);
+        using var noId = await client.GetAsync(route, cancellation);
+        Assert.Equal(HttpStatusCode.BadRequest, noId.StatusCode);
+        using var unassigned = await client.GetAsync($"{route}?candidateId={hidden.Id}", cancellation);
+        Assert.Equal(HttpStatusCode.NotFound, unassigned.StatusCode);
+        using var response = await client.GetAsync(path, cancellation);
+        var body = await ReadAsync<JsonElement>(response, cancellation);
+        var page = Assert.IsType<PagedResult<CandidateDuplicateHint>>(body.Deserialize<PagedResult<CandidateDuplicateHint>>(Json));
+        Assert.Equal(3, page.Total);
+        Assert.Equal([DuplicateMatchReason.SameEmail], Assert.Single(page.Items, row => row.CandidateId == emailMatch.Id).Reasons);
+        Assert.Equal([DuplicateMatchReason.SamePhone], Assert.Single(page.Items, row => row.CandidateId == phoneMatch.User.Id).Reasons);
+        Assert.Equal([DuplicateMatchReason.SameDisplayName], page.Items[^1].Reasons);
+        Assert.Equal(nameMatch.Id, page.Items[^1].CandidateId);
+        Assert.All(body.GetProperty("items").EnumerateArray(), row =>
+        {
+            Assert.False(row.TryGetProperty("email", out _));
+            Assert.False(row.TryGetProperty("phone", out _));
+        });
+        using var paged = await client.GetAsync($"{path}&page=3&pageSize=1", cancellation);
+        Assert.Equal(nameMatch.Id, Assert.Single((await ReadAsync<PagedResult<CandidateDuplicateHint>>(paged, cancellation)).Items).CandidateId);
+        using var none = await client.GetAsync($"{route}?candidateId={unrelated.Id}", cancellation);
+        Assert.Empty((await ReadAsync<PagedResult<CandidateDuplicateHint>>(none, cancellation)).Items);
+    }
+
     private static async Task<StaffVacancyDetail> CreatePublishedVacancyAsync(HttpClient client, AuthResponse hr, AuthResponse manager,
         CancellationToken cancellation)
     {

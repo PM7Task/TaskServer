@@ -229,3 +229,13 @@ curl --fail --silent --show-error -H "Authorization: Bearer $replacement_token" 
 code="$(curl --silent --show-error -H "Authorization: Bearer $hr_token" --output /dev/null --write-out '%{http_code}' "$segments/$segment_id/candidates")"
 test "$code" = 404
 curl --fail --silent --show-error -H "Authorization: Bearer $replacement_token" -X DELETE "$segments/$segment_id?version=1" >/dev/null
+
+duplicate_id="$(jq -nc --arg vacancy "$vacancy_id" \
+  '{vacancyId:$vacancy,displayName:"manual smoke candidate",email:"manual-match@example.invalid"}' |
+  curl --fail --silent --show-error -H "Authorization: Bearer $replacement_token" -H 'Content-Type: application/json' \
+    --data-binary @- "$directory" | jq -er '.id')"
+curl --fail --silent --show-error -H "Authorization: Bearer $replacement_token" "$directory/duplicates?candidateId=$manual_candidate" |
+  jq -e --arg id "$duplicate_id" '.total == 1 and .items[0].candidateId == $id and .items[0].reasons == ["sameDisplayName"] and (.items[0] | has("email") | not)' >/dev/null
+code="$(curl --silent --show-error -H "Authorization: Bearer $hr_token" --output /dev/null --write-out '%{http_code}' \
+  "$directory/duplicates?candidateId=$manual_candidate")"
+test "$code" = 404

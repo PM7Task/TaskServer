@@ -247,3 +247,13 @@ Compose smoke для тегов и резерва прошёл реальные 
 Прошли `dotnet build SmartHire.slnx -c Release --no-restore`, `dotnet test SmartHire.slnx -c Release --no-build` (46 тестов, из них 31 интеграционный на PostgreSQL), `dotnet format SmartHire.slnx --no-restore --verify-no-changes`, `dotnet ef migrations has-pending-model-changes` и `bash -n scripts/smoke-compose.sh`. OpenAPI содержит все 85 доступных операций из плана.
 
 Следующий срез BE-010 — подсказки дубликатов, затем объединение кандидатов и перенос откликов с сохранением истории.
+
+## 5 декабря 2026 года — BE-010, подсказки о дубликатах
+
+`GET /api/v1/candidates/duplicates` принимает UUID исходного кандидата и параметры пагинации. Поиск использует совпадения сохранённых email, телефона E.164 и отображаемого имени. Результаты ранжируются по совпадениям контактов, затем по имени. Запрос ограничивает как исходную запись, так и результаты назначениями HR в активной организации. DTO содержит UUID, имя и признаки совпадения. Миграция не требуется.
+
+Сценарий `DuplicateHintsMatchContactsAndNamesOnlyInsideRecruiterScope` проверяет три признака, имена с буквальными `%` и `_`, пагинацию, недоступного исходного кандидата, скрытые совпадения в своей и чужой организации, отказ руководителю и отсутствие контактов в DTO. Compose smoke проверяет подсказку по имени и отказ прежнему HR.
+
+Прошли `dotnet build SmartHire.slnx -c Release --no-restore`, `dotnet test SmartHire.slnx -c Release --no-build` (47 тестов, из них 32 интеграционных на PostgreSQL), `dotnet format SmartHire.slnx --no-restore --verify-no-changes`, `dotnet ef migrations has-pending-model-changes` и `bash -n scripts/smoke-compose.sh`. OpenAPI содержит все 86 доступных операций из плана.
+
+Следующий срез BE-010 — объединение кандидатов с явной политикой конфликтов и сохранением истории.

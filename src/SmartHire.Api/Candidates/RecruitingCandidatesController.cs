@@ -20,7 +20,8 @@ namespace SmartHire.Api.Candidates;
 [ProducesResponseType<ProblemDetails>(StatusCodes.Status401Unauthorized)]
 [ProducesResponseType<ProblemDetails>(StatusCodes.Status403Forbidden)]
 [ProducesResponseType<ProblemDetails>(StatusCodes.Status404NotFound)]
-public sealed class RecruitingCandidatesController(IRecruitingCandidates candidates, ICandidateClassification classification) : ControllerBase
+public sealed class RecruitingCandidatesController(IRecruitingCandidates candidates, ICandidateClassification classification,
+    ICandidateDuplicates duplicates) : ControllerBase
 {
     [HttpGet]
     [ProducesResponseType<PagedResult<RecruitingCandidateCard>>(StatusCodes.Status200OK)]
@@ -56,6 +57,13 @@ public sealed class RecruitingCandidatesController(IRecruitingCandidates candida
     [ProducesResponseType<RecruitingCandidateCard>(StatusCodes.Status200OK)]
     public Task<IActionResult> Detail(Guid id, CancellationToken cancellationToken) =>
         ForActorAsync(actor => candidates.GetAsync(actor, id, cancellationToken));
+
+    [HttpGet("duplicates")]
+    [ProducesResponseType<PagedResult<CandidateDuplicateHint>>(StatusCodes.Status200OK)]
+    public Task<IActionResult> Duplicates([FromQuery, Required] Guid? candidateId, CancellationToken cancellationToken,
+        [FromQuery, Range(1, int.MaxValue)] int page = PageRequest.DefaultPage,
+        [FromQuery, Range(1, PageRequest.MaxPageSize)] int pageSize = PageRequest.DefaultPageSize) =>
+        ForActorAsync(actor => duplicates.FindAsync(actor, candidateId!.Value, new PageRequest { Page = page, PageSize = pageSize }, cancellationToken));
 
     [HttpGet("{id:guid}/timeline")]
     [ProducesResponseType<PagedResult<RecruitingCandidateTimelineEntry>>(StatusCodes.Status200OK)]
