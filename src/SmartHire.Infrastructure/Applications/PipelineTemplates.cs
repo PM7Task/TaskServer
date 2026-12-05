@@ -19,7 +19,7 @@ internal sealed class PipelineTemplates(SmartHireDbContext database, TimeProvide
             return new Result<PagedResult<PipelineTemplateSummary>>.Failure("forbidden");
         }
 
-        var rows = from template in Active(actor.OrganizationId!.Value).AsNoTracking()
+        var rows = from template in Active(database, actor.OrganizationId!.Value).AsNoTracking()
                    join revision in database.Set<StoredPipelineRevision>().AsNoTracking()
                        on new { template.OrganizationId, TemplateId = template.Id, template.Version }
                        equals new { revision.OrganizationId, revision.TemplateId, revision.Version }
@@ -35,27 +35,30 @@ internal sealed class PipelineTemplates(SmartHireDbContext database, TimeProvide
             return Failure("forbidden");
         }
 
-        var organization = actor.OrganizationId!.Value;
-        var revisions = from template in Active(organization).AsNoTracking()
-                        join revision in database.Set<StoredPipelineRevision>().AsNoTracking()
-                            on new { template.OrganizationId, TemplateId = template.Id }
-                            equals new { revision.OrganizationId, revision.TemplateId }
-                        where template.Id == id && revision.Version == (version ?? template.Version)
-                        select revision;
-        var row = await revisions.SingleOrDefaultAsync(cancellationToken);
-        if (row is null)
-        {
-            return Failure("not_found");
-        }
+        var row = await FindActiveRevisionAsync(database, actor.OrganizationId!.Value, id, version, cancellationToken);
+        return row is null ? Failure("not_found")
+            : new Result<PipelineTemplateDetail>.Success(await ReadRevisionAsync(database, row, cancellationToken));
+    }
 
+    internal static Task<StoredPipelineRevision?> FindActiveRevisionAsync(SmartHireDbContext database, Guid organization, Guid id,
+        int? version, CancellationToken cancellationToken) =>
+        (from template in Active(database, organization).AsNoTracking()
+         join revision in database.Set<StoredPipelineRevision>().AsNoTracking() on new { template.OrganizationId, TemplateId = template.Id }
+             equals new { revision.OrganizationId, revision.TemplateId }
+         where template.Id == id && revision.Version == (version ?? template.Version)
+         select revision).SingleOrDefaultAsync(cancellationToken);
+
+    internal static async Task<PipelineTemplateDetail> ReadRevisionAsync(SmartHireDbContext database, StoredPipelineRevision row,
+        CancellationToken cancellationToken)
+    {
         var stages = await database.Set<StoredPipelineStage>().AsNoTracking()
-            .Where(stage => stage.OrganizationId == organization && stage.TemplateId == id && stage.Version == row.Version)
+            .Where(stage => stage.OrganizationId == row.OrganizationId && stage.TemplateId == row.TemplateId && stage.Version == row.Version)
             .OrderBy(stage => stage.Position).ToArrayAsync(cancellationToken);
         var transitions = await database.Set<StoredPipelineTransition>().AsNoTracking()
-            .Where(edge => edge.OrganizationId == organization && edge.TemplateId == id && edge.Version == row.Version)
+            .Where(edge => edge.OrganizationId == row.OrganizationId && edge.TemplateId == row.TemplateId && edge.Version == row.Version)
             .OrderBy(edge => edge.FromStageId).ThenBy(edge => edge.ToStageId)
             .Select(edge => new PipelineTransitionDefinition(edge.FromStageId, edge.ToStageId)).ToArrayAsync(cancellationToken);
-        return Success(row, stages.Select(stage => stage.ToDefinition()).ToArray(), transitions);
+        return ToDetail(row, stages.Select(stage => stage.ToDefinition()).ToArray(), transitions);
     }
 
     public Task<Result<PipelineTemplateDetail>> CreateAsync(SessionActor actor, PipelineTemplateDraft request, CancellationToken cancellationToken) =>
@@ -74,7 +77,7 @@ internal sealed class PipelineTemplates(SmartHireDbContext database, TimeProvide
     public Task<Result<PipelineTemplateDetail>> UpdateAsync(SessionActor actor, Guid id, UpdatePipelineTemplateRequest request,
         CancellationToken cancellationToken) => WriteAsync(actor, "pipeline_template_revised", async organization =>
         {
-            var template = await Active(organization).SingleOrDefaultAsync(row => row.Id == id, cancellationToken);
+            var template = await Active(database, organization).SingleOrDefaultAsync(row => row.Id == id, cancellationToken);
             if (template is null)
             {
                 return Failure("not_found");
@@ -92,7 +95,7 @@ internal sealed class PipelineTemplates(SmartHireDbContext database, TimeProvide
     public Task<Result<bool>> ArchiveAsync(SessionActor actor, Guid id, int version, CancellationToken cancellationToken) =>
         WriteAsync<bool>(actor, "pipeline_template_archived", async organization =>
         {
-            var template = await Active(organization).SingleOrDefaultAsync(row => row.Id == id, cancellationToken);
+            var template = await Active(database, organization).SingleOrDefaultAsync(row => row.Id == id, cancellationToken);
             if (template is null)
             {
                 return new Result<bool>.Failure("not_found");
@@ -107,7 +110,7 @@ internal sealed class PipelineTemplates(SmartHireDbContext database, TimeProvide
             return new Result<bool>.Success(true);
         }, cancellationToken);
 
-    private IQueryable<PipelineTemplate> Active(Guid organization) =>
+    private static IQueryable<PipelineTemplate> Active(SmartHireDbContext database, Guid organization) =>
         database.Set<PipelineTemplate>().Where(row => row.OrganizationId == organization && row.ArchivedAt == null);
 
     private Result<PipelineTemplateDetail> AddRevision(SessionActor actor, PipelineTemplate template, PipelineTemplateDraft request)
@@ -131,7 +134,7 @@ internal sealed class PipelineTemplates(SmartHireDbContext database, TimeProvide
         var orderedEdges = graph.Transitions.OrderBy(edge => edge.FromStageId).ThenBy(edge => edge.ToStageId).ToArray();
         database.AddRange(orderedEdges.Select(edge => new StoredPipelineTransition(row.OrganizationId, row.TemplateId, row.Version,
             edge.FromStageId, edge.ToStageId)));
-        return Success(row, graph.Stages.ToArray(), orderedEdges);
+        return new Result<PipelineTemplateDetail>.Success(ToDetail(row, graph.Stages.ToArray(), orderedEdges));
     }
 
     private async Task<Result<T>> WriteAsync<T>(SessionActor actor, string eventCode, Func<Guid, Task<Result<T>>> apply,
@@ -170,10 +173,10 @@ internal sealed class PipelineTemplates(SmartHireDbContext database, TimeProvide
     private static bool CanRead(SessionActor actor) => actor.OrganizationId.HasValue && actor.MembershipId.HasValue
         && actor.Role is UserRole.Admin or UserRole.Hr;
 
-    private static Result<PipelineTemplateDetail> Success(StoredPipelineRevision row, PipelineStageDefinition[] stages,
-        PipelineTransitionDefinition[] transitions) => new Result<PipelineTemplateDetail>.Success(new(row.TemplateId, row.Version,
+    private static PipelineTemplateDetail ToDetail(StoredPipelineRevision row, PipelineStageDefinition[] stages,
+        PipelineTransitionDefinition[] transitions) => new(row.TemplateId, row.Version,
             row.CreatedAt, new PipelineTemplateDraft(row.Name, stages.Select(stage => new PipelineStageDraft(stage.Id, stage.Name,
-                stage.CanonicalStage, stage.SlaHours, stage.AssigneeRole)).ToArray(), transitions)));
+                stage.CanonicalStage, stage.SlaHours, stage.AssigneeRole)).ToArray(), transitions));
 
     private static Result<PipelineTemplateDetail> Failure(string code) => new Result<PipelineTemplateDetail>.Failure(code);
 }

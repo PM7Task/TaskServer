@@ -92,7 +92,7 @@ internal sealed class StaffApplicationIntake(SmartHireDbContext database, TimePr
                 return new Result<StaffApplicationDetail>.Failure("application_exists");
             }
 
-            var created = database.AddSubmission(vacancy, candidateId, actor.UserId, request.PublicationId, key, now);
+            var created = await database.AddSubmissionAsync(vacancy, candidateId, actor.UserId, request.PublicationId, key, now, cancellationToken);
             audit.AddEvent("application_created_by_hr", true, actor.UserId, actor.SessionId, vacancy.OrganizationId);
             return Submitted(created, candidateId, candidate.DisplayName);
         }, cancellationToken);
@@ -209,7 +209,8 @@ internal sealed class StaffApplicationIntake(SmartHireDbContext database, TimePr
         }
 
         candidate ??= AddCandidate(actor, vacancy, name, email, now);
-        var created = database.AddSubmission(vacancy, candidate.Id, actor.UserId, publication, key, now, ApplicationSubmissionRoute.CandidateImport);
+        var created = await database.AddSubmissionAsync(vacancy, candidate.Id, actor.UserId, publication, key, now, cancellationToken,
+            ApplicationSubmissionRoute.CandidateImport);
         audit.AddEvent("application_imported_by_hr", true, actor.UserId, actor.SessionId, vacancy.OrganizationId);
         return new Result<ImportReceipt>.Success(new(candidate.Id, created.Id));
     }
@@ -267,7 +268,7 @@ internal sealed class StaffApplicationIntake(SmartHireDbContext database, TimePr
 
     private static Result<StaffApplicationDetail> Submitted(CandidateApplication row, Guid candidateId, string name) =>
         new Result<StaffApplicationDetail>.Success(new(row.Id, row.VacancyId, row.VacancyTitle, candidateId, name, row.PublicationId,
-            CandidateApplication.InitialStageId, ApplicationStage.New, null, 1, row.CreatedAt, row.CreatedAt, []));
+            row.SubmissionStageId, ApplicationStage.New, null, 1, row.CreatedAt, row.CreatedAt, []));
 
     private readonly record struct ImportReceipt(Guid CandidateId, Guid ApplicationId);
 }

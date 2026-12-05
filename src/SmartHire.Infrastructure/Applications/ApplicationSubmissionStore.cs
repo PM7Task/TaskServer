@@ -40,10 +40,19 @@ internal static class ApplicationSubmissionStore
         existing.Application.VacancyId == request.VacancyId && existing.Application.PublicationId == request.PublicationId
         && existing.CandidateId == candidateId;
 
-    public static CandidateApplication AddSubmission(this SmartHireDbContext database, Vacancy vacancy, Guid candidateId, Guid actorId,
-        Guid? publicationId, Guid key, DateTimeOffset now, ApplicationSubmissionRoute route = ApplicationSubmissionRoute.Apply)
+    public static Task<PipelineEntry?> FindPipelineEntryAsync(this SmartHireDbContext database, Vacancy vacancy, CancellationToken cancellationToken) =>
+        (from assignment in database.Set<VacancyPipeline>().AsNoTracking()
+         join stage in database.Set<StoredPipelineStage>().AsNoTracking()
+             on new { assignment.OrganizationId, assignment.TemplateId, Version = assignment.TemplateVersion }
+             equals new { stage.OrganizationId, stage.TemplateId, stage.Version }
+         where assignment.OrganizationId == vacancy.OrganizationId && assignment.VacancyId == vacancy.Id && stage.Position == 0
+         select new PipelineEntry(assignment.TemplateId, assignment.TemplateVersion, stage.StageId)).SingleOrDefaultAsync(cancellationToken);
+
+    public static async Task<CandidateApplication> AddSubmissionAsync(this SmartHireDbContext database, Vacancy vacancy, Guid candidateId, Guid actorId,
+        Guid? publicationId, Guid key, DateTimeOffset now, CancellationToken cancellationToken, ApplicationSubmissionRoute route = ApplicationSubmissionRoute.Apply)
     {
-        var created = new CandidateApplication(Guid.NewGuid(), vacancy.Id, vacancy.OrganizationId, candidateId, vacancy.Title, publicationId, now);
+        var entry = await database.FindPipelineEntryAsync(vacancy, cancellationToken);
+        var created = new CandidateApplication(Guid.NewGuid(), vacancy.Id, vacancy.OrganizationId, candidateId, vacancy.Title, publicationId, now, entry);
         database.Add(created);
         database.Add(new StoredApplicationSubmission(vacancy.OrganizationId, actorId, route, candidateId, key, created.Id, now.AddHours(24)));
         database.AddApplicationEvent(created);

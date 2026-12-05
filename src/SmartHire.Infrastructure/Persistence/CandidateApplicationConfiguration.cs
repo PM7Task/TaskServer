@@ -26,6 +26,8 @@ internal static class CandidateApplicationConfiguration
         {
             table.HasCheckConstraint("ck_applications_version", "version >= 1");
             table.HasCheckConstraint("ck_applications_dates", "updated_at >= created_at");
+            table.HasCheckConstraint("ck_applications_pipeline_entry",
+                "num_nonnulls(pipeline_template_id, pipeline_template_version, pipeline_entry_stage_id) IN (0, 3)");
         });
         application.HasKey(row => row.Id);
         application.Property(row => row.Id).HasColumnName("id").ValueGeneratedNever();
@@ -34,6 +36,9 @@ internal static class CandidateApplicationConfiguration
         application.Property(row => row.CandidateId).HasColumnName("candidate_id");
         application.Property(row => row.VacancyTitle).HasColumnName("vacancy_title").HasMaxLength(200);
         application.Property(row => row.PublicationId).HasColumnName("publication_id");
+        application.Property(row => row.PipelineTemplateId).HasColumnName("pipeline_template_id");
+        application.Property(row => row.PipelineTemplateVersion).HasColumnName("pipeline_template_version");
+        application.Property(row => row.PipelineEntryStageId).HasColumnName("pipeline_entry_stage_id");
         application.Property(row => row.StageId).HasColumnName("stage_id");
         application.Property(row => row.CanonicalStage).HasColumnName("canonical_stage").HasConversion<string>().HasMaxLength(32);
         application.Property(row => row.StatusReason).HasColumnName("status_reason").HasMaxLength(64);
@@ -45,6 +50,9 @@ internal static class CandidateApplicationConfiguration
         application.HasOne<VacancyPublication>().WithMany().HasForeignKey(row => new { row.OrganizationId, row.VacancyId, row.PublicationId })
             .HasPrincipalKey(row => new { row.OrganizationId, row.VacancyId, row.Id }).OnDelete(DeleteBehavior.Restrict);
         application.HasOne<RecruitingCandidate>().WithMany().HasForeignKey(row => new { row.OrganizationId, Id = row.CandidateId })
+            .OnDelete(DeleteBehavior.Restrict);
+        application.HasOne<StoredPipelineStage>().WithMany()
+            .HasForeignKey(row => new { row.OrganizationId, row.PipelineTemplateId, row.PipelineTemplateVersion, row.PipelineEntryStageId })
             .OnDelete(DeleteBehavior.Restrict);
         application.HasIndex(row => new { row.CandidateId, row.VacancyId }).IsUnique()
             .HasFilter($"canonical_stage NOT IN ('Hired', 'Rejected', 'Withdrawn') AND status_reason IS DISTINCT FROM '{CandidateApplication.TransferredReason}'");

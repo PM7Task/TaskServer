@@ -176,6 +176,18 @@ namespace SmartHire.Infrastructure.Persistence.Migrations
                         .HasColumnType("uuid")
                         .HasColumnName("organization_id");
 
+                    b.Property<Guid?>("PipelineEntryStageId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("pipeline_entry_stage_id");
+
+                    b.Property<Guid?>("PipelineTemplateId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("pipeline_template_id");
+
+                    b.Property<int?>("PipelineTemplateVersion")
+                        .HasColumnType("integer")
+                        .HasColumnName("pipeline_template_version");
+
                     b.Property<Guid?>("PublicationId")
                         .HasColumnType("uuid")
                         .HasColumnName("publication_id");
@@ -222,9 +234,13 @@ namespace SmartHire.Infrastructure.Persistence.Migrations
 
                     b.HasIndex("OrganizationId", "VacancyId", "PublicationId");
 
+                    b.HasIndex("OrganizationId", "PipelineTemplateId", "PipelineTemplateVersion", "PipelineEntryStageId");
+
                     b.ToTable("applications", null, t =>
                         {
                             t.HasCheckConstraint("ck_applications_dates", "updated_at >= created_at");
+
+                            t.HasCheckConstraint("ck_applications_pipeline_entry", "num_nonnulls(pipeline_template_id, pipeline_template_version, pipeline_entry_stage_id) IN (0, 3)");
 
                             t.HasCheckConstraint("ck_applications_version", "version >= 1");
                         });
@@ -261,6 +277,43 @@ namespace SmartHire.Infrastructure.Persistence.Migrations
                     b.ToTable("pipeline_templates", null, t =>
                         {
                             t.HasCheckConstraint("ck_pipeline_template_version", "version >= 1");
+                        });
+                });
+
+            modelBuilder.Entity("SmartHire.Domain.Applications.VacancyPipeline", b =>
+                {
+                    b.Property<Guid>("OrganizationId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("organization_id");
+
+                    b.Property<Guid>("VacancyId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("vacancy_id");
+
+                    b.Property<Guid>("TemplateId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("template_id");
+
+                    b.Property<int>("TemplateVersion")
+                        .HasColumnType("integer")
+                        .HasColumnName("template_version");
+
+                    b.Property<DateTimeOffset>("UpdatedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("updated_at");
+
+                    b.Property<int>("Version")
+                        .IsConcurrencyToken()
+                        .HasColumnType("integer")
+                        .HasColumnName("version");
+
+                    b.HasKey("OrganizationId", "VacancyId");
+
+                    b.HasIndex("OrganizationId", "TemplateId", "TemplateVersion");
+
+                    b.ToTable("vacancy_pipelines", null, t =>
+                        {
+                            t.HasCheckConstraint("ck_vacancy_pipeline_version", "version >= 1");
                         });
                 });
 
@@ -1831,6 +1884,11 @@ namespace SmartHire.Infrastructure.Persistence.Migrations
                         .HasForeignKey("OrganizationId", "VacancyId", "PublicationId")
                         .HasPrincipalKey("OrganizationId", "VacancyId", "Id")
                         .OnDelete(DeleteBehavior.Restrict);
+
+                    b.HasOne("SmartHire.Infrastructure.Persistence.StoredPipelineStage", null)
+                        .WithMany()
+                        .HasForeignKey("OrganizationId", "PipelineTemplateId", "PipelineTemplateVersion", "PipelineEntryStageId")
+                        .OnDelete(DeleteBehavior.Restrict);
                 });
 
             modelBuilder.Entity("SmartHire.Domain.Applications.PipelineTemplate", b =>
@@ -1838,6 +1896,22 @@ namespace SmartHire.Infrastructure.Persistence.Migrations
                     b.HasOne("SmartHire.Domain.Organizations.Organization", null)
                         .WithMany()
                         .HasForeignKey("OrganizationId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("SmartHire.Domain.Applications.VacancyPipeline", b =>
+                {
+                    b.HasOne("SmartHire.Domain.Vacancies.Vacancy", null)
+                        .WithMany()
+                        .HasForeignKey("OrganizationId", "VacancyId")
+                        .HasPrincipalKey("OrganizationId", "Id")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("SmartHire.Infrastructure.Persistence.StoredPipelineRevision", null)
+                        .WithMany()
+                        .HasForeignKey("OrganizationId", "TemplateId", "TemplateVersion")
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();
                 });

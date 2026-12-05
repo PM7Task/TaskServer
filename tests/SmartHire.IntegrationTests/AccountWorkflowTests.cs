@@ -1880,6 +1880,106 @@ public sealed class AccountWorkflowTests
             cancellation));
     }
 
+    [Fact(SkipUnless = nameof(DatabaseAvailable), Skip = "Requires Docker or a disposable PostgreSQL instance.")]
+    public async Task VacancyPipelineKeepsTheEntryStageAcrossReassignmentAndReplays()
+    {
+        var cancellation = TestContext.Current.CancellationToken;
+        await using var postgres = await PostgresTestDatabase.StartAsync(cancellation);
+        using var mailbox = new TestMailbox();
+        await using var application = new WebApplicationFactory<Program>();
+        await using var factory = Configure(application, postgres, mailbox);
+        var password = Password();
+        await PrepareAsync(factory, password, cancellation);
+        using var client = factory.CreateClient();
+        var admin = await LoginAsync(client, "admin@example.invalid", password, cancellation);
+        var hr = await LoginAsync(client, "hr@example.invalid", password, cancellation);
+        var manager = await LoginAsync(client, "manager@example.invalid", password, cancellation);
+        var outsider = await LoginAsync(client, "second-hr@example.invalid", password, cancellation);
+        var candidate = await LoginAsync(client, "candidate@example.invalid", password, cancellation);
+        var origin = await CreatePublishedVacancyAsync(client, hr, manager, cancellation);
+        var target = await CreatePublishedVacancyAsync(client, hr, manager, cancellation);
+        var path = $"/api/v1/vacancies/{origin.Id}/pipeline";
+        var targetPath = $"/api/v1/vacancies/{target.Id}/pipeline";
+        const string templates = "/api/v1/templates/pipeline";
+        var first = new PipelineStageDraft(Guid.NewGuid(), "Received", ApplicationStage.New, 24, UserRole.Hr);
+        var second = first with { Id = Guid.NewGuid(), Name = "Inbox" };
+        Authorize(client, admin);
+        using var created = await client.PostAsJsonAsync(templates, new PipelineTemplateDraft("Hiring", [first], []), Json, cancellation);
+        var template = await ReadAsync<PipelineTemplateDetail>(created, cancellation);
+        using var revised = await client.PatchAsJsonAsync($"{templates}/{template.Id}",
+            new UpdatePipelineTemplateRequest(1, new PipelineTemplateDraft("Hiring", [second], [])), Json, cancellation);
+        Assert.Equal(2, (await ReadAsync<PipelineTemplateDetail>(revised, cancellation)).Version);
+
+        Authorize(client, manager);
+        using var empty = await client.GetAsync(path, cancellation);
+        Assert.Equal(new VacancyPipelineDetail(origin.Id, 0, null, null), await ReadAsync<VacancyPipelineDetail>(empty, cancellation));
+        var assignFirst = new AssignVacancyPipelineRequest(0, template.Id, 1);
+        using var denied = await client.PatchAsJsonAsync(path, assignFirst, Json, cancellation);
+        Assert.Equal(HttpStatusCode.Forbidden, denied.StatusCode);
+        Authorize(client, outsider);
+        using var foreign = await client.GetAsync(path, cancellation);
+        Assert.Equal(HttpStatusCode.NotFound, foreign.StatusCode);
+        using var foreignWrite = await client.PatchAsJsonAsync(path, assignFirst, Json, cancellation);
+        Assert.Equal(HttpStatusCode.NotFound, foreignWrite.StatusCode);
+
+        Authorize(client, hr);
+        using var assigned = await client.PatchAsJsonAsync(path, assignFirst, Json, cancellation);
+        var pinned = await ReadAsync<VacancyPipelineDetail>(assigned, cancellation);
+        Assert.Equal((1, 1), (pinned.Version, pinned.Template!.Version));
+        using var targetAssigned = await client.PatchAsJsonAsync(targetPath, assignFirst with { TemplateVersion = 2 }, Json, cancellation);
+        Assert.Equal(2, (await ReadAsync<VacancyPipelineDetail>(targetAssigned, cancellation)).Template!.Version);
+
+        var manualCandidate = await AddManualCandidateAsync(client, origin.Id, "Manual pipeline applicant", "pipeline-manual@example.invalid", cancellation);
+        var manualPayload = new ApplyForVacancyRequest(origin.Id, CandidateId: manualCandidate);
+        var manualKey = Guid.NewGuid();
+        using var manual = await SubmitApplicationAsync(client, manualPayload, manualKey, cancellation);
+        var manualBody = await manual.Content.ReadAsStringAsync(cancellation);
+        Assert.Equal(first.Id, Assert.IsType<StaffApplicationDetail>(JsonSerializer.Deserialize<StaffApplicationDetail>(manualBody, Json)).StageId);
+
+        Authorize(client, candidate);
+        var payload = new ApplyForVacancyRequest(origin.Id);
+        var key = Guid.NewGuid();
+        using var applicationResponse = await SubmitApplicationAsync(client, payload, key, cancellation);
+        var original = await applicationResponse.Content.ReadAsStringAsync(cancellation);
+        var submitted = Assert.IsType<CandidateApplicationDetail>(JsonSerializer.Deserialize<CandidateApplicationDetail>(original, Json));
+        Assert.Equal(first.Id, submitted.StageId);
+
+        Authorize(client, hr);
+        using var stale = await client.PatchAsJsonAsync(path, assignFirst with { TemplateVersion = 2 }, Json, cancellation);
+        Assert.Equal(HttpStatusCode.Conflict, stale.StatusCode);
+        using var reassigned = await client.PatchAsJsonAsync(path, assignFirst with { Version = 1, TemplateVersion = 2 }, Json, cancellation);
+        Assert.Equal(2, (await ReadAsync<VacancyPipelineDetail>(reassigned, cancellation)).Version);
+        using var manualReplay = await SubmitApplicationAsync(client, manualPayload, manualKey, cancellation);
+        Assert.Equal(manualBody, await manualReplay.Content.ReadAsStringAsync(cancellation));
+        using var imported = await client.PostAsJsonAsync("/api/v1/candidates/import", new ImportRecruitingCandidatesRequest(origin.Id,
+            [new ImportRecruitingCandidateRow("Imported applicant", "pipeline-import@example.invalid", Guid.NewGuid().ToString())]), Json, cancellation);
+        var importedRow = Assert.Single((await ReadAsync<RecruitingCandidateImportResult>(imported, cancellation)).Rows);
+        using var importedDetail = await client.GetAsync($"/api/v1/applications/{importedRow.ApplicationId}", cancellation);
+        Assert.Equal(second.Id, (await ReadAsync<StaffApplicationDetail>(importedDetail, cancellation)).StageId);
+
+        Authorize(client, admin);
+        using var archived = await client.DeleteAsync($"{templates}/{template.Id}?version=2", cancellation);
+        Assert.Equal(HttpStatusCode.NoContent, archived.StatusCode);
+        Authorize(client, manager);
+        using var pipeline = await client.GetAsync(targetPath, cancellation);
+        Assert.Equal(second.Id, Assert.Single((await ReadAsync<VacancyPipelineDetail>(pipeline, cancellation)).Template!.Draft.Stages).Id);
+
+        Authorize(client, hr);
+        using var transfer = await client.PostAsJsonAsync($"/api/v1/applications/{submitted.Id}/transfer",
+            new TransferApplicationRequest(target.Id, 1, "Candidate requested another role"), Json, cancellation);
+        var transferReceipt = await ReadAsync<ApplicationTransferReceipt>(transfer, cancellation);
+        using var moved = await client.GetAsync($"/api/v1/applications/{transferReceipt.TargetApplicationId}", cancellation);
+        Assert.Equal(second.Id, (await ReadAsync<StaffApplicationDetail>(moved, cancellation)).StageId);
+
+        Authorize(client, candidate);
+        using var replay = await SubmitApplicationAsync(client, payload, key, cancellation);
+        Assert.Equal(original, await replay.Content.ReadAsStringAsync(cancellation));
+        using var newSubmission = await SubmitApplicationAsync(client, payload, Guid.NewGuid(), cancellation);
+        Assert.Equal(second.Id, (await ReadAsync<CandidateApplicationDetail>(newSubmission, cancellation)).StageId);
+        using var timeline = await client.GetAsync($"/api/v1/applications/{submitted.Id}/timeline", cancellation);
+        Assert.All((await ReadAsync<PagedResult<CandidateApplicationEvent>>(timeline, cancellation)).Items, entry => Assert.Equal(first.Id, entry.StageId));
+    }
+
     private static async Task<Guid> AddManualCandidateAsync(HttpClient client, Guid vacancyId, string displayName, string email,
         CancellationToken cancellation)
     {

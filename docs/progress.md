@@ -290,4 +290,16 @@ Compose smoke проверил перенос через HTTP после объ�
 
 Прошли `dotnet build SmartHire.slnx -c Release --no-restore`, `dotnet test SmartHire.slnx -c Release --no-build` (50 тестов, из них 35 интеграционных на PostgreSQL), `dotnet format SmartHire.slnx --no-restore --verify-no-changes`, `dotnet ef migrations has-pending-model-changes` и `bash -n scripts/smoke-compose.sh`. OpenAPI содержит все 93 доступные операции из плана.
 
+Compose smoke проверил создание, обновление, чтение прежней редакции и архивирование шаблона через HTTP. [GitHub Actions](https://github.com/PM7Task/TaskServer/actions/runs/47529375160).
+
 Следующий срез BE-011 — назначение версии воронки вакансии и использование её этапов при кандидатской подаче, ручной подаче, импорте и переносе. Ответ на повторную подачу должен сохранять исходный UUID этапа после изменения воронки.
+
+## 5 декабря 2026 года — BE-011, привязка воронки к вакансии
+
+Добавлены чтение и назначение редакции через `GET/PATCH /api/v1/vacancies/{id}/pipeline`. Назначенный HR меняет привязку с проверкой отдельной версии. Назначенный руководитель может её читать. Архивирование шаблона сохраняет уже назначенные редакции. Составные ключи миграции `VacancyPipelines` ограничивают привязку организацией и сохраняют исходную редакцию и UUID входного этапа в каждом новом отклике.
+
+Сценарий `VacancyPipelineKeepsTheEntryStageAcrossReassignmentAndReplays` проверяет права, смену редакции, кандидатскую и ручную подачу, импорт, перенос, точный повтор ответа после смены редакции и сохранение истории. Сценарий миграции проверяет старые отклики и ключи подачи. В Compose smoke добавлены назначение редакции, подача, смена редакции и повтор подачи через HTTP.
+
+Прошли `dotnet build SmartHire.slnx -c Release --no-restore`, `dotnet test SmartHire.slnx -c Release --no-build` (51 тест, из них 36 интеграционных на PostgreSQL), `dotnet format SmartHire.slnx --no-restore --verify-no-changes`, `dotnet ef migrations has-pending-model-changes` и `bash -n scripts/smoke-compose.sh`. OpenAPI содержит все 95 доступных операций из плана.
+
+Следующий срез BE-011 — переходы по редакции отклика, история и сроки этапов.

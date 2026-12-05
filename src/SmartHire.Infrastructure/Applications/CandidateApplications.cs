@@ -82,7 +82,7 @@ internal sealed class CandidateApplications(SmartHireDbContext database, TimePro
             database.Add(new RecruitingCandidate(organization, actor.UserId, actor.UserId, null, name, null, now));
         }
 
-        var created = database.AddSubmission(vacancy, actor.UserId, actor.UserId, request.PublicationId, key, now);
+        var created = await database.AddSubmissionAsync(vacancy, actor.UserId, actor.UserId, request.PublicationId, key, now, cancellationToken);
         await database.SaveChangesAsync(cancellationToken);
         await transaction.CommitAsync(cancellationToken);
         return new Result<CandidateApplicationDetail>.Success(SubmittedResult(created));
@@ -189,5 +189,5 @@ internal sealed class CandidateApplications(SmartHireDbContext database, TimePro
         row.CanonicalStage, row.StatusReason, row.Version, row.CreatedAt, row.UpdatedAt, row.CanWithdraw ? ["withdraw"] : []);
 
     private static CandidateApplicationDetail SubmittedResult(CandidateApplication row) => new(row.Id, row.VacancyId, row.VacancyTitle,
-        CandidateApplication.InitialStageId, ApplicationStage.New, null, 1, row.CreatedAt, row.CreatedAt, ["withdraw"]);
+        row.SubmissionStageId, ApplicationStage.New, null, 1, row.CreatedAt, row.CreatedAt, ["withdraw"]);
 }

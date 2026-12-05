@@ -66,7 +66,8 @@ internal sealed class ApplicationTransfers(SmartHireDbContext database, TimeProv
             return Failure("application_exists");
         }
 
-        var target = source.TransferTo(vacancy.Id, vacancy.Title, clock.SubmissionTime());
+        var entry = await database.FindPipelineEntryAsync(vacancy, cancellationToken);
+        var target = source.TransferTo(vacancy.Id, vacancy.Title, clock.SubmissionTime(), entry);
         database.Add(target);
         database.AddApplicationEvent(source);
         database.AddApplicationEvent(target);

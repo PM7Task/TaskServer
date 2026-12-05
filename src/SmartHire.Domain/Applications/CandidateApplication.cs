@@ -9,7 +9,7 @@ public sealed class CandidateApplication
     private CandidateApplication() { }
 
     public CandidateApplication(Guid id, Guid vacancyId, Guid organizationId, Guid candidateId, string vacancyTitle,
-        Guid? publicationId, DateTimeOffset now)
+        Guid? publicationId, DateTimeOffset now, PipelineEntry? entry = null)
     {
         Id = id;
         VacancyId = vacancyId;
@@ -18,7 +18,10 @@ public sealed class CandidateApplication
         VacancyTitle = vacancyTitle;
         PublicationId = publicationId;
         CreatedAt = UpdatedAt = now;
-        StageId = InitialStageId;
+        PipelineTemplateId = entry?.TemplateId;
+        PipelineTemplateVersion = entry?.TemplateVersion;
+        PipelineEntryStageId = entry?.StageId;
+        StageId = SubmissionStageId;
         CanonicalStage = ApplicationStage.New;
         Version = 1;
     }
@@ -29,6 +32,10 @@ public sealed class CandidateApplication
     public Guid CandidateId { get; private set; }
     public string VacancyTitle { get; private set; } = "";
     public Guid? PublicationId { get; private set; }
+    public Guid? PipelineTemplateId { get; private set; }
+    public int? PipelineTemplateVersion { get; private set; }
+    public Guid? PipelineEntryStageId { get; private set; }
+    public Guid SubmissionStageId => PipelineEntryStageId ?? InitialStageId;
     public Guid StageId { get; private set; }
     public ApplicationStage CanonicalStage { get; private set; }
     public string? StatusReason { get; private set; }
@@ -39,7 +46,7 @@ public sealed class CandidateApplication
     public bool CanWithdraw => StatusReason != TransferredReason
         && CanonicalStage is not (ApplicationStage.Hired or ApplicationStage.Rejected or ApplicationStage.Withdrawn);
 
-    public CandidateApplication TransferTo(Guid vacancyId, string vacancyTitle, DateTimeOffset now)
+    public CandidateApplication TransferTo(Guid vacancyId, string vacancyTitle, DateTimeOffset now, PipelineEntry? entry = null)
     {
         if (!CanWithdraw || vacancyId == VacancyId)
         {
@@ -49,7 +56,7 @@ public sealed class CandidateApplication
         Version = checked(Version + 1);
         StatusReason = TransferredReason;
         UpdatedAt = now >= UpdatedAt ? now : UpdatedAt;
-        return new CandidateApplication(Guid.NewGuid(), vacancyId, OrganizationId, CandidateId, vacancyTitle, null, UpdatedAt)
+        return new CandidateApplication(Guid.NewGuid(), vacancyId, OrganizationId, CandidateId, vacancyTitle, null, UpdatedAt, entry)
         {
             StatusReason = "application_received_by_transfer"
         };

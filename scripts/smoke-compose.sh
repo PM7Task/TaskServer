@@ -278,12 +278,37 @@ pipeline_draft="$(jq -nc --arg start "$start_stage" --arg review "$review_stage"
   transitions:[{fromStageId:$start,toStageId:$review}]}')"
 pipeline_id="$(curl --fail --silent --show-error -H "Authorization: Bearer $admin_token" -H 'Content-Type: application/json' \
   --data-binary "$pipeline_draft" "$pipelines" | jq -er 'select(.version == 1) | .id')"
-jq -nc --argjson draft "$pipeline_draft" '{version:1,draft:($draft | .stages[1].slaHours = 72)}' |
+next_start_stage="$(cat /proc/sys/kernel/random/uuid)"
+jq -nc --argjson draft "$pipeline_draft" --arg start "$next_start_stage" \
+  '{version:1,draft:($draft | .stages[1].slaHours = 72 | .stages[0].id = $start | .transitions[0].fromStageId = $start)}' |
   curl --fail --silent --show-error -H "Authorization: Bearer $admin_token" -H 'Content-Type: application/json' \
     --request PATCH --data-binary @- "$pipelines/$pipeline_id" | jq -e '.version == 2 and .draft.stages[1].slaHours == 72' >/dev/null
 curl --fail --silent --show-error -H "Authorization: Bearer $replacement_token" "$pipelines/$pipeline_id?version=1" |
   jq -e --arg start "$start_stage" --arg review "$review_stage" '.version == 1 and .draft.stages[1].slaHours == 48
     and .draft.transitions == [{fromStageId:$start,toStageId:$review}]' >/dev/null
+
+vacancy_pipeline="$vacancy_path/$transfer_vacancy/pipeline"
+curl --fail --silent --show-error -H "Authorization: Bearer $manager_token" "$vacancy_pipeline" |
+  jq -e '.version == 0 and .template == null' >/dev/null
+assign_pipeline() {
+  jq -nc --arg id "$pipeline_id" --argjson version "$1" --argjson revision "$2" \
+    '{version:$version,templateId:$id,templateVersion:$revision}' |
+    curl --fail --silent --show-error -H "Authorization: Bearer $replacement_token" -H 'Content-Type: application/json' \
+      --request PATCH --data-binary @- "$vacancy_pipeline"
+}
+assign_pipeline 0 1 | jq -e --arg start "$start_stage" '.version == 1 and .template.version == 1 and .template.draft.stages[0].id == $start' >/dev/null
+pipeline_apply_key="$(cat /proc/sys/kernel/random/uuid)"
+pipeline_application_payload="$(jq -nc --arg id "$transfer_vacancy" '{vacancyId:$id}')"
+submit_pipeline_application() {
+  curl --fail --silent --show-error -H "Authorization: Bearer $candidate_token" -H "Idempotency-Key: $pipeline_apply_key" \
+    -H 'Content-Type: application/json' --data-binary "$pipeline_application_payload" "$base/api/v1/applications"
+}
+pipeline_application_id="$(submit_pipeline_application | jq -er --arg start "$start_stage" 'select(.stageId == $start and .version == 1) | .id')"
+assign_pipeline 1 2 | jq -e --arg start "$next_start_stage" '.version == 2 and .template.version == 2 and .template.draft.stages[0].id == $start' >/dev/null
+submit_pipeline_application | jq -e --arg id "$pipeline_application_id" --arg start "$start_stage" '.id == $id and .stageId == $start' >/dev/null
+
 code="$(curl --fail --silent --show-error -H "Authorization: Bearer $admin_token" --request DELETE \
   --output /dev/null --write-out '%{http_code}' "$pipelines/$pipeline_id?version=2")"
 test "$code" = 204
+curl --fail --silent --show-error -H "Authorization: Bearer $manager_token" "$vacancy_pipeline" |
+  jq -e --arg start "$next_start_stage" '.template.version == 2 and .template.draft.stages[0].id == $start' >/dev/null
