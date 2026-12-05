@@ -1,9 +1,11 @@
 using Microsoft.Extensions.DependencyInjection;
 using SmartHire.Application.Applications;
+using SmartHire.Application.Candidates;
 using SmartHire.Application.Identity;
 using SmartHire.Application.Organizations;
 using SmartHire.Application.Vacancies;
 using SmartHire.Infrastructure.Applications;
+using SmartHire.Infrastructure.Candidates;
 using SmartHire.Infrastructure.Organizations;
 using SmartHire.Infrastructure.Persistence;
 using SmartHire.Infrastructure.Vacancies;
@@ -41,6 +43,7 @@ public static class IdentityConfiguration
         services.AddScoped<ICandidateApplications, CandidateApplications>();
         services.AddScoped<IStaffApplications, StaffApplications>();
         services.AddScoped<IStaffApplicationIntake, StaffApplicationIntake>();
+        services.AddScoped<IRecruitingCandidates, RecruitingCandidates>();
         return services;
     }
 }

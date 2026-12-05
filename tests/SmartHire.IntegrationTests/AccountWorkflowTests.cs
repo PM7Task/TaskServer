@@ -10,6 +10,7 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using SmartHire.Application.Applications;
+using SmartHire.Application.Candidates;
 using SmartHire.Application.Common;
 using SmartHire.Application.Identity;
 using SmartHire.Application.Organizations;
@@ -1121,6 +1122,7 @@ public sealed class AccountWorkflowTests
         Assert.False((await ReadAsync<JsonElement>(publicCard, cancellation)).TryGetProperty("candidateId", out _));
         using var removed = await client.PostAsJsonAsync($"{path}/withdraw", new WithdrawApplicationRequest(1), cancellation);
         Assert.Equal(HttpStatusCode.OK, removed.StatusCode);
+        await CheckCandidateCatalogAsync(client, hr, manager, outsider, candidate, scoped.Id, outsideDepartment.Id, caseId, cancellation);
 
         foreach (var staff in new[] { hr, manager })
         {
@@ -1167,9 +1169,65 @@ public sealed class AccountWorkflowTests
         Authorize(client, hr);
         using var lost = await client.GetAsync(path, cancellation);
         Assert.Equal(HttpStatusCode.NotFound, lost.StatusCode);
+        using var lostCandidate = await client.GetAsync($"/api/v1/candidates/{candidate.User.Id}", cancellation);
+        Assert.Equal(HttpStatusCode.NotFound, lostCandidate.StatusCode);
         Authorize(client, nextHr);
         using var gained = await client.GetAsync(path, cancellation);
         Assert.Equal(caseId, (await ReadAsync<StaffApplicationDetail>(gained, cancellation)).Id);
+        using var gainedCandidate = await client.GetAsync($"/api/v1/candidates/{candidate.User.Id}", cancellation);
+        Assert.Equal(1, (await ReadAsync<RecruitingCandidateCard>(gainedCandidate, cancellation)).ApplicationCount);
+    }
+
+    private static async Task CheckCandidateCatalogAsync(HttpClient client, AuthResponse hr, AuthResponse manager, AuthResponse outsider,
+        AuthResponse candidate, Guid visibleVacancy, Guid hiddenVacancy, Guid visibleApplication, CancellationToken cancellation)
+    {
+        const string route = "/api/v1/candidates";
+        var detailPath = $"{route}/{candidate.User.Id}";
+        Authorize(client, hr);
+        using var manual = await client.PostAsJsonAsync(route,
+            new CreateRecruitingCandidateRequest(visibleVacancy, "Manual% applicant", "candidate-catalog@example.invalid"), Json, cancellation);
+        var manualId = (await ReadAsync<RecruitingCandidateReceipt>(manual, cancellation)).Id;
+        using var initial = await client.GetAsync($"{route}?vacancyId={visibleVacancy}&sort=name&pageSize=1", cancellation);
+        var page = await ReadAsync<PagedResult<RecruitingCandidateCard>>(initial, cancellation);
+        Assert.Equal(2, page.Total);
+        Assert.Single(page.Items);
+        using var manualList = await client.GetAsync($"{route}?origin=staffIntake&search=%25", cancellation);
+        var manuallyRegistered = Assert.Single((await ReadAsync<PagedResult<RecruitingCandidateCard>>(manualList, cancellation)).Items);
+        Assert.Equal(manualId, manuallyRegistered.Id);
+        Assert.Equal(0, manuallyRegistered.ApplicationCount);
+        Assert.Null(manuallyRegistered.LastApplicationAt);
+        using var onlyMatches = await client.GetAsync($"{route}?vacancyId={visibleVacancy}&origin=selfApplied&stage=withdrawn", cancellation);
+        var linked = Assert.Single((await ReadAsync<PagedResult<RecruitingCandidateCard>>(onlyMatches, cancellation)).Items);
+        Assert.Equal(candidate.User.Id, linked.Id);
+        Assert.Equal(1, linked.ApplicationCount);
+        using var notVisibleStage = await client.GetAsync($"{route}?stage=new&origin=selfApplied", cancellation);
+        Assert.Empty((await ReadAsync<PagedResult<RecruitingCandidateCard>>(notVisibleStage, cancellation)).Items);
+        using var privateVacancy = await client.GetAsync($"{route}?vacancyId={hiddenVacancy}", cancellation);
+        Assert.Equal(HttpStatusCode.NotFound, privateVacancy.StatusCode);
+        using var invalidSort = await client.GetAsync($"{route}?sort=email", cancellation);
+        Assert.Equal(HttpStatusCode.BadRequest, invalidSort.StatusCode);
+
+        using var detail = await client.GetAsync(detailPath, cancellation);
+        var shape = await ReadAsync<JsonElement>(detail, cancellation);
+        Assert.False(shape.TryGetProperty("email", out _));
+        Assert.False(shape.TryGetProperty("userId", out _));
+        Assert.Equal(1, shape.GetProperty("applicationCount").GetInt64());
+        using var history = await client.GetAsync($"{detailPath}/timeline?pageSize=1", cancellation);
+        var events = await ReadAsync<PagedResult<RecruitingCandidateTimelineEntry>>(history, cancellation);
+        Assert.Equal(2, events.Total);
+        var first = Assert.Single(events.Items);
+        Assert.Equal(visibleApplication, first.ApplicationId);
+        Assert.Equal(visibleVacancy, first.VacancyId);
+        Assert.Equal(ApplicationStage.Withdrawn, first.CanonicalStage);
+        using var manualHistory = await client.GetAsync($"{route}/{manualId}/timeline", cancellation);
+        Assert.Empty((await ReadAsync<PagedResult<RecruitingCandidateTimelineEntry>>(manualHistory, cancellation)).Items);
+
+        Authorize(client, outsider);
+        using var hidden = await client.GetAsync($"{detailPath}/timeline", cancellation);
+        Assert.Equal(HttpStatusCode.NotFound, hidden.StatusCode);
+        Authorize(client, manager);
+        using var denied = await client.GetAsync(route, cancellation);
+        Assert.Equal(HttpStatusCode.Forbidden, denied.StatusCode);
     }
 
     [Fact(SkipUnless = nameof(DatabaseAvailable), Skip = "Requires Docker or a disposable PostgreSQL instance.")]

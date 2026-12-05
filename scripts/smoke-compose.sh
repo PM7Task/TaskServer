@@ -194,3 +194,14 @@ imported_id="$(jq -er 'select(.succeeded == 1 and .failed == 1 and .rows[1].erro
 import_candidates | jq -e --arg id "$imported_id" '.rows[0].applicationId == $id and .rows[0].row == 1' >/dev/null
 curl --fail --silent --show-error -H "Authorization: Bearer $manager_token" "$base/api/v1/applications/$imported_id" |
   jq -e '.candidateDisplayName == "Imported smoke candidate" and .canonicalStage == "new"' >/dev/null
+
+directory="$base/api/v1/candidates"
+curl --fail --silent --show-error -H "Authorization: Bearer $replacement_token" \
+  "$directory?vacancyId=$vacancy_id&origin=staffIntake&stage=new&search=Manual" |
+  jq -e --arg id "$manual_candidate" '.total == 1 and .items[0].id == $id and .items[0].applicationCount == 1' >/dev/null
+curl --fail --silent --show-error -H "Authorization: Bearer $replacement_token" "$directory/$manual_candidate" |
+  jq -e '.origin == "staffIntake" and (has("email") | not)' >/dev/null
+curl --fail --silent --show-error -H "Authorization: Bearer $replacement_token" "$directory/$manual_candidate/timeline" |
+  jq -e --arg id "$manual_id" '.total == 1 and .items[0].applicationId == $id' >/dev/null
+code="$(curl --silent --show-error -H "Authorization: Bearer $hr_token" --output /dev/null --write-out '%{http_code}' "$directory/$manual_candidate")"
+test "$code" = 404

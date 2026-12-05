@@ -4,7 +4,6 @@ using SmartHire.Application.Common;
 using SmartHire.Application.Identity;
 using SmartHire.Domain.Applications;
 using SmartHire.Domain.Candidates;
-using SmartHire.Domain.Vacancies;
 using SmartHire.Infrastructure.Persistence;
 using SmartHire.Infrastructure.Vacancies;
 
@@ -30,7 +29,7 @@ internal sealed class StaffApplications(SmartHireDbContext database) : IStaffApp
             }
         }
 
-        var rows = StaffDetails(ForVacancies(vacancies));
+        var rows = StaffDetails(database.ApplicationsForVacancies(vacancies));
         if (query.Stage is ApplicationStage stage)
         {
             rows = rows.Where(row => row.Application.CanonicalStage == stage);
@@ -56,19 +55,15 @@ internal sealed class StaffApplications(SmartHireDbContext database) : IStaffApp
             return new Result<StaffApplicationDetail>.Failure("forbidden");
         }
 
-        var result = await StaffDetails(ForVacancies(database.VacanciesVisibleTo(actor)).Where(row => row.Id == id))
+        var result = await StaffDetails(database.ApplicationsForVacancies(database.VacanciesVisibleTo(actor)).Where(row => row.Id == id))
             .SingleOrDefaultAsync(cancellationToken);
         return result is null ? new Result<StaffApplicationDetail>.Failure("not_found") : new Result<StaffApplicationDetail>.Success(ToDetail(result));
     }
 
     public Task<Result<PagedResult<CandidateApplicationEvent>>> TimelineAsync(SessionActor actor, Guid id, PageRequest page,
         CancellationToken cancellationToken) => actor.CanReadVacancies()
-            ? database.ReadApplicationTimelineAsync(ForVacancies(database.VacanciesVisibleTo(actor)), id, page, cancellationToken)
+            ? database.ReadApplicationTimelineAsync(database.ApplicationsForVacancies(database.VacanciesVisibleTo(actor)), id, page, cancellationToken)
             : Task.FromResult<Result<PagedResult<CandidateApplicationEvent>>>(new Result<PagedResult<CandidateApplicationEvent>>.Failure("forbidden"));
-
-    private IQueryable<CandidateApplication> ForVacancies(IQueryable<Vacancy> vacancies) =>
-        database.Set<CandidateApplication>().AsNoTracking()
-            .Where(row => vacancies.Any(vacancy => vacancy.Id == row.VacancyId && vacancy.OrganizationId == row.OrganizationId));
 
     private IQueryable<StaffRow> StaffDetails(IQueryable<CandidateApplication> rows) =>
         from application in rows
