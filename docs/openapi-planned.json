@@ -187,11 +187,11 @@
       "get": {"tags":["Candidates"],"x-implementation-status":"planned","responses":{"default":{"$ref":"#/components/responses/SeeRuntimeContract"}}}
     },
     "/api/v1/candidate-segments": {
-      "get": {"tags":["Candidates"],"x-implementation-status":"planned","responses":{"default":{"$ref":"#/components/responses/SeeRuntimeContract"}}},
-      "post": {"tags":["Candidates"],"x-implementation-status":"planned","responses":{"default":{"$ref":"#/components/responses/SeeRuntimeContract"}}}
+      "get": {"tags":["Candidates"],"x-implementation-status":"available","responses":{"default":{"$ref":"#/components/responses/SeeRuntimeContract"}}},
+      "post": {"tags":["Candidates"],"x-implementation-status":"available","responses":{"default":{"$ref":"#/components/responses/SeeRuntimeContract"}}}
     },
     "/api/v1/candidate-segments/{id}/candidates": {
-      "get": {"tags":["Candidates"],"x-implementation-status":"planned","parameters":[{"name":"id","in":"path","required":true,"schema":{"type":"string","format":"uuid"}}],"responses":{"default":{"$ref":"#/components/responses/SeeRuntimeContract"}}}
+      "get": {"tags":["Candidates"],"x-implementation-status":"available","parameters":[{"name":"id","in":"path","required":true,"schema":{"type":"string","format":"uuid"}}],"responses":{"default":{"$ref":"#/components/responses/SeeRuntimeContract"}}}
     },
     "/api/v1/candidates/{id}/tags": {
       "post": {"tags":["Candidates"],"x-implementation-status":"available","parameters":[{"name":"id","in":"path","required":true,"schema":{"type":"string","format":"uuid"}}],"responses":{"default":{"$ref":"#/components/responses/SeeRuntimeContract"}}}
@@ -204,8 +204,8 @@
       "post": {"tags":["Candidates"],"x-implementation-status":"planned","responses":{"default":{"$ref":"#/components/responses/SeeRuntimeContract"}}}
     },
     "/api/v1/candidate-segments/{id}": {
-      "patch": {"tags":["Candidates"],"x-implementation-status":"planned","parameters":[{"name":"id","in":"path","required":true,"schema":{"type":"string","format":"uuid"}}],"responses":{"default":{"$ref":"#/components/responses/SeeRuntimeContract"}}},
-      "delete": {"tags":["Candidates"],"x-implementation-status":"planned","parameters":[{"name":"id","in":"path","required":true,"schema":{"type":"string","format":"uuid"}}],"responses":{"default":{"$ref":"#/components/responses/SeeRuntimeContract"}}}
+      "patch": {"tags":["Candidates"],"x-implementation-status":"available","parameters":[{"name":"id","in":"path","required":true,"schema":{"type":"string","format":"uuid"}}],"responses":{"default":{"$ref":"#/components/responses/SeeRuntimeContract"}}},
+      "delete": {"tags":["Candidates"],"x-implementation-status":"available","parameters":[{"name":"id","in":"path","required":true,"schema":{"type":"string","format":"uuid"}}],"responses":{"default":{"$ref":"#/components/responses/SeeRuntimeContract"}}}
     },
     "/api/v1/candidates/{id}/tags/{tagId}": {
       "delete": {"tags":["Candidates"],"x-implementation-status":"available","parameters":[{"name":"id","in":"path","required":true,"schema":{"type":"string","format":"uuid"}},{"name":"tagId","in":"path","required":true,"schema":{"type":"string","format":"uuid"}}],"responses":{"default":{"$ref":"#/components/responses/SeeRuntimeContract"}}}

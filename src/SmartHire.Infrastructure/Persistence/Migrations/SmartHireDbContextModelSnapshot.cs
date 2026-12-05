@@ -331,6 +331,74 @@ namespace SmartHire.Infrastructure.Persistence.Migrations
                         });
                 });
 
+            modelBuilder.Entity("SmartHire.Domain.Candidates.CandidateSegment", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uuid")
+                        .HasColumnName("id");
+
+                    b.Property<bool?>("InReserve")
+                        .HasColumnType("boolean")
+                        .HasColumnName("in_reserve");
+
+                    b.Property<bool?>("LinkedAccount")
+                        .HasColumnType("boolean")
+                        .HasColumnName("linked_account");
+
+                    b.Property<Guid>("MembershipId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("membership_id");
+
+                    b.Property<string>("Name")
+                        .IsRequired()
+                        .HasMaxLength(120)
+                        .HasColumnType("character varying(120)")
+                        .HasColumnName("name");
+
+                    b.Property<Guid>("OrganizationId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("organization_id");
+
+                    b.Property<string>("Search")
+                        .HasMaxLength(128)
+                        .HasColumnType("character varying(128)")
+                        .HasColumnName("search");
+
+                    b.Property<string>("Stage")
+                        .HasMaxLength(32)
+                        .HasColumnType("character varying(32)")
+                        .HasColumnName("stage");
+
+                    b.Property<string>("Tag")
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)")
+                        .HasColumnName("tag");
+
+                    b.Property<DateTimeOffset>("UpdatedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("updated_at");
+
+                    b.Property<Guid?>("VacancyId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("vacancy_id");
+
+                    b.Property<int>("Version")
+                        .IsConcurrencyToken()
+                        .HasColumnType("integer")
+                        .HasColumnName("version");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("OrganizationId", "VacancyId");
+
+                    b.HasIndex("OrganizationId", "MembershipId", "UpdatedAt", "Id");
+
+                    b.ToTable("candidate_segments", null, t =>
+                        {
+                            t.HasCheckConstraint("ck_candidate_segments_version", "version >= 1");
+                        });
+                });
+
             modelBuilder.Entity("SmartHire.Domain.Candidates.CandidateTag", b =>
                 {
                     b.Property<Guid>("Id")
@@ -1515,6 +1583,22 @@ namespace SmartHire.Infrastructure.Persistence.Migrations
                         .HasForeignKey("OrganizationId", "CandidateId")
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();
+                });
+
+            modelBuilder.Entity("SmartHire.Domain.Candidates.CandidateSegment", b =>
+                {
+                    b.HasOne("SmartHire.Domain.Organizations.Membership", null)
+                        .WithMany()
+                        .HasForeignKey("OrganizationId", "MembershipId")
+                        .HasPrincipalKey("OrganizationId", "Id")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("SmartHire.Domain.Vacancies.Vacancy", null)
+                        .WithMany()
+                        .HasForeignKey("OrganizationId", "VacancyId")
+                        .HasPrincipalKey("OrganizationId", "Id")
+                        .OnDelete(DeleteBehavior.Restrict);
                 });
 
             modelBuilder.Entity("SmartHire.Domain.Candidates.CandidateTag", b =>

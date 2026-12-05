@@ -216,3 +216,16 @@ curl --fail --silent --show-error -H "Authorization: Bearer $replacement_token" 
 curl --fail --silent --show-error -H "Authorization: Bearer $replacement_token" -X DELETE "$classification/tags/$tag_id" >/dev/null
 curl --fail --silent --show-error -H "Authorization: Bearer $replacement_token" "$classification" |
   jq -e '.inReserve == false and (.tags | length == 0)' >/dev/null
+
+segments="$base/api/v1/candidate-segments"
+segment_id="$(jq -nc --arg vacancy "$vacancy_id" '{name:"Smoke reserve",filters:{vacancyId:$vacancy,search:"Manual",inReserve:true}}' |
+  curl --fail --silent --show-error -H "Authorization: Bearer $replacement_token" -H 'Content-Type: application/json' \
+    --data-binary @- "$segments" | jq -er 'select(.version == 1) | .id')"
+curl --fail --silent --show-error -H "Authorization: Bearer $replacement_token" "$segments/$segment_id/candidates" |
+  jq -e '.total == 0' >/dev/null
+curl --fail --silent --show-error -H "Authorization: Bearer $replacement_token" -X POST "$classification/reserve" >/dev/null
+curl --fail --silent --show-error -H "Authorization: Bearer $replacement_token" "$segments/$segment_id/candidates" |
+  jq -e --arg id "$manual_candidate" '.total == 1 and .items[0].id == $id' >/dev/null
+code="$(curl --silent --show-error -H "Authorization: Bearer $hr_token" --output /dev/null --write-out '%{http_code}' "$segments/$segment_id/candidates")"
+test "$code" = 404
+curl --fail --silent --show-error -H "Authorization: Bearer $replacement_token" -X DELETE "$segments/$segment_id?version=1" >/dev/null

@@ -42,21 +42,13 @@ public sealed class RecruitingCandidatesController(IRecruitingCandidates candida
             return Task.FromResult<IActionResult>(ApiProblemDetails.ForCode(this, StatusCodes.Status400BadRequest, "invalid_origin"));
         }
 
-        CandidateSort? order = sort switch
-        {
-            null or "-createdAt" => CandidateSort.Recent,
-            "createdAt" => CandidateSort.Oldest,
-            "name" => CandidateSort.Name,
-            "-name" => CandidateSort.NameDescending,
-            _ => null
-        };
-        if (order is null)
+        if (CandidateQueryParameters.ParseSort(sort) is not CandidateSort order)
         {
             return Task.FromResult<IActionResult>(ApiProblemDetails.ForCode(this, StatusCodes.Status400BadRequest, "invalid_sort"));
         }
 
         var query = new RecruitingCandidateQuery(new PageRequest { Page = page, PageSize = pageSize }, search?.Trim(), vacancyId,
-            canonicalStage, candidateOrigin, order.Value, tag?.Trim(), inReserve);
+            canonicalStage, candidateOrigin, order, tag?.Trim(), inReserve);
         return ForActorAsync(actor => candidates.ListAsync(actor, query, cancellationToken));
     }
 

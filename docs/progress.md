@@ -234,4 +234,16 @@ Android handoff и OpenAPI описывают ответ 204 при переда
 
 Прошли `dotnet build SmartHire.slnx -c Release --no-restore`, `dotnet test SmartHire.slnx -c Release --no-build` (45 тестов, из них 30 интеграционных на PostgreSQL), `dotnet format SmartHire.slnx --no-restore --verify-no-changes`, `dotnet ef migrations has-pending-model-changes` и `bash -n scripts/smoke-compose.sh`. Проверены параллельное добавление тега, повтор входа и выхода, сохранение двух периодов резерва, фильтры и отказ при попытке записи из другой организации и другой роли. OpenAPI содержит все 80 доступных операций из плана.
 
+Compose smoke для тегов и резерва прошёл реальные HTTP-проверки. [GitHub Actions](https://github.com/PM7Task/TaskServer/actions/runs/47478763394).
+
 Следующий срез BE-010 — подборки кандидатов, затем подсказки дубликатов, объединение и перенос откликов.
+
+## 5 декабря 2026 года — BE-010, сохранённые подборки
+
+Добавлены список, создание, изменение, удаление и просмотр результатов подборок через `/api/v1/candidate-segments`. Подборка принадлежит активному членству HR и хранит фильтры каталога. Изменение и удаление требуют текущую версию. Результаты вычисляются по данным каталога и актуальной области назначения HR.
+
+Миграция `CandidateSegments` добавляет таблицу с составными ссылками на членство и вакансию в той же организации. Создание, изменение и удаление сохраняются вместе с событием аудита. Проверка `CandidateSegmentsKeepPersonalFiltersAndReevaluateVacancyAccess` охватывает обновление результата после входа в резерв, чужие подборки, устаревшую версию и потерю доступа после передачи вакансии. HTTP-сценарий включён в Compose smoke.
+
+Прошли `dotnet build SmartHire.slnx -c Release --no-restore`, `dotnet test SmartHire.slnx -c Release --no-build` (46 тестов, из них 31 интеграционный на PostgreSQL), `dotnet format SmartHire.slnx --no-restore --verify-no-changes`, `dotnet ef migrations has-pending-model-changes` и `bash -n scripts/smoke-compose.sh`. OpenAPI содержит все 85 доступных операций из плана.
+
+Следующий срез BE-010 — подсказки дубликатов, затем объединение кандидатов и перенос откликов с сохранением истории.

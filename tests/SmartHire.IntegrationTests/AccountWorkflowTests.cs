@@ -1466,6 +1466,80 @@ public sealed class AccountWorkflowTests
         Assert.Equal(2, await database.SecurityEvents.CountAsync(row => row.Code == "application_imported_by_hr" && row.UserId == hr.User.Id, cancellation));
     }
 
+    [Fact(SkipUnless = nameof(DatabaseAvailable), Skip = "Requires Docker or a disposable PostgreSQL instance.")]
+    public async Task CandidateSegmentsKeepPersonalFiltersAndReevaluateVacancyAccess()
+    {
+        var cancellation = TestContext.Current.CancellationToken;
+        await using var postgres = await PostgresTestDatabase.StartAsync(cancellation);
+        using var mailbox = new TestMailbox();
+        await using var application = new WebApplicationFactory<Program>();
+        await using var factory = Configure(application, postgres, mailbox);
+        var password = Password();
+        await PrepareAsync(factory, password, cancellation);
+        using var client = factory.CreateClient();
+        var hr = await LoginAsync(client, "hr@example.invalid", password, cancellation);
+        var manager = await LoginAsync(client, "manager@example.invalid", password, cancellation);
+        var other = await LoginAsync(client, "second-hr@example.invalid", password, cancellation);
+        var admin = await LoginAsync(client, "admin@example.invalid", password, cancellation);
+        var interviewer = await LoginAsync(client, "interviewer@example.invalid", password, cancellation);
+        var vacancy = await CreatePublishedVacancyAsync(client, hr, manager, cancellation);
+
+        const string route = "/api/v1/candidate-segments";
+        var filters = new CandidateSegmentFilters(VacancyId: vacancy.Id, Origin: CandidateOrigin.StaffIntake, InReserve: true);
+        var request = new CreateCandidateSegmentRequest("Reserve candidates", filters);
+        Authorize(client, manager);
+        using var forbidden = await client.PostAsJsonAsync(route, request, Json, cancellation);
+        Assert.Equal(HttpStatusCode.Forbidden, forbidden.StatusCode);
+        Authorize(client, other);
+        using var hiddenVacancy = await client.PostAsJsonAsync(route, request, Json, cancellation);
+        Assert.Equal(HttpStatusCode.NotFound, hiddenVacancy.StatusCode);
+
+        Authorize(client, hr);
+        using var manual = await client.PostAsJsonAsync("/api/v1/candidates",
+            new CreateRecruitingCandidateRequest(vacancy.Id, "Segment candidate", "segment@example.invalid"), Json, cancellation);
+        var candidate = await ReadAsync<RecruitingCandidateReceipt>(manual, cancellation);
+        using var created = await client.PostAsJsonAsync(route, request, Json, cancellation);
+        Assert.Equal(HttpStatusCode.Created, created.StatusCode);
+        var segment = await ReadAsync<CandidateSegmentDetail>(created, cancellation);
+        var path = $"{route}/{segment.Id}";
+        using var before = await client.GetAsync($"{path}/candidates", cancellation);
+        Assert.Empty((await ReadAsync<PagedResult<RecruitingCandidateCard>>(before, cancellation)).Items);
+        using var entered = await client.PostAsync($"/api/v1/candidates/{candidate.Id}/reserve", null, cancellation);
+        Assert.Equal(HttpStatusCode.NoContent, entered.StatusCode);
+        using var after = await client.GetAsync($"{path}/candidates?sort=name&pageSize=1", cancellation);
+        Assert.Equal(candidate.Id, Assert.Single((await ReadAsync<PagedResult<RecruitingCandidateCard>>(after, cancellation)).Items).Id);
+        using var update = await client.PatchAsJsonAsync(path, new UpdateCandidateSegmentRequest(1, "Priority reserve", filters), Json, cancellation);
+        Assert.Equal(2, (await ReadAsync<CandidateSegmentDetail>(update, cancellation)).Version);
+        using var stale = await client.DeleteAsync($"{path}?version=1", cancellation);
+        Assert.Equal(HttpStatusCode.Conflict, stale.StatusCode);
+        using var list = await client.GetAsync($"{route}?search=PRIORITY&pageSize=1", cancellation);
+        Assert.Equal(segment.Id, Assert.Single((await ReadAsync<PagedResult<CandidateSegmentDetail>>(list, cancellation)).Items).Id);
+
+        var replacementId = Guid.NewGuid();
+        await using (var scope = factory.Services.CreateAsyncScope())
+        {
+            var database = scope.ServiceProvider.GetRequiredService<SmartHireDbContext>();
+            database.Memberships.Add(new Membership(replacementId, hr.Context.OrganizationId!.Value, interviewer.User.Id, UserRole.Hr));
+            await database.SaveChangesAsync(cancellation);
+        }
+
+        var replacement = await LoginAsync(client, "interviewer@example.invalid", password, cancellation, replacementId);
+        Authorize(client, admin);
+        using var transfer = await client.PatchAsJsonAsync($"/api/v1/vacancies/{vacancy.Id}",
+            new ReviseVacancyRequest(vacancy.Version, RecruiterMembershipId: replacementId), Json, cancellation);
+        Assert.Equal(HttpStatusCode.NoContent, transfer.StatusCode);
+        Authorize(client, replacement);
+        using var notShared = await client.GetAsync($"{path}/candidates", cancellation);
+        Assert.Equal(HttpStatusCode.NotFound, notShared.StatusCode);
+        Authorize(client, hr);
+        using var revokedScope = await client.GetAsync($"{path}/candidates", cancellation);
+        Assert.Equal(HttpStatusCode.NotFound, revokedScope.StatusCode);
+        using var removed = await client.DeleteAsync($"{path}?version=2", cancellation);
+        Assert.Equal(HttpStatusCode.NoContent, removed.StatusCode);
+        using var remaining = await client.GetAsync(route, cancellation);
+        Assert.Empty((await ReadAsync<PagedResult<CandidateSegmentDetail>>(remaining, cancellation)).Items);
+    }
+
     private static async Task<StaffVacancyDetail> CreatePublishedVacancyAsync(HttpClient client, AuthResponse hr, AuthResponse manager,
         CancellationToken cancellation)
     {
