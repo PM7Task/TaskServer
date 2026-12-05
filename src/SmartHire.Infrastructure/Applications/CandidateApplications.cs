@@ -42,7 +42,7 @@ internal sealed class CandidateApplications(SmartHireDbContext database, TimePro
 
         var now = clock.SubmissionTime();
         var original = await database.FindSubmissionAsync(organization, actor.UserId, key, now, cancellationToken);
-        if (original is not null && original.VacancyId == request.VacancyId)
+        if (original is not null && original.Application.VacancyId == request.VacancyId)
         {
             if (!original.MatchesSubmission(request, actor.UserId))
             {
@@ -50,7 +50,7 @@ internal sealed class CandidateApplications(SmartHireDbContext database, TimePro
             }
 
             await transaction.CommitAsync(cancellationToken);
-            return new Result<CandidateApplicationDetail>.Success(SubmittedResult(original));
+            return new Result<CandidateApplicationDetail>.Success(SubmittedResult(original.Application));
         }
 
         var vacancy = await vacancies.SingleOrDefaultAsync(row => row.Id == request.VacancyId && row.OrganizationId == organization

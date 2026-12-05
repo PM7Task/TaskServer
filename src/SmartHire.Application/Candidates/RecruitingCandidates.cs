@@ -19,7 +19,7 @@ public sealed record RecruitingCandidateTag(Guid Id, string Name);
 public sealed record AddRecruitingCandidateTagRequest([Required, StringLength(64), RegularExpression(@"[^\x00-\x1F\x7F]+")] string Name);
 
 public sealed record RecruitingCandidateCard(Guid Id, string DisplayName, CandidateOrigin Origin, DateTimeOffset CreatedAt,
-    long ApplicationCount, DateTimeOffset? LastApplicationAt, bool InReserve, RecruitingCandidateTag[] Tags);
+    long ApplicationCount, DateTimeOffset? LastApplicationAt, bool InReserve, RecruitingCandidateTag[] Tags, int Version);
 
 public sealed record RecruitingCandidateTimelineEntry(Guid ApplicationId, Guid VacancyId, string VacancyTitle, int Version, Guid StageId,
     ApplicationStage CanonicalStage, string? StatusReason, DateTimeOffset OccurredAt);

@@ -15,7 +15,7 @@ internal static class RecruitingCandidateAccess
 
     public static IQueryable<RecruitingCandidate> CandidatesInScope(this SmartHireDbContext database, SessionActor actor,
         IQueryable<Vacancy> vacancies, IQueryable<CandidateApplication> applications, bool includeIntake = true) =>
-        database.Set<RecruitingCandidate>().AsNoTracking().Where(row => row.OrganizationId == actor.OrganizationId
+        database.Set<RecruitingCandidate>().AsNoTracking().Where(row => row.OrganizationId == actor.OrganizationId && row.MergedIntoCandidateId == null
             && (applications.Any(application => application.CandidateId == row.Id && application.OrganizationId == row.OrganizationId)
                 || includeIntake && vacancies.Any(vacancy => vacancy.Id == row.IntakeVacancyId)));
 }

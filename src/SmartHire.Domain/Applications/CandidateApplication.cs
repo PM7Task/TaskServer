@@ -37,6 +37,14 @@ public sealed class CandidateApplication
 
     public bool CanWithdraw => CanonicalStage is not (ApplicationStage.Hired or ApplicationStage.Rejected or ApplicationStage.Withdrawn);
 
+    public void ReassignCandidate(Guid candidateId, DateTimeOffset now)
+    {
+        ArgumentOutOfRangeException.ThrowIfEqual(candidateId, Guid.Empty);
+        CandidateId = candidateId;
+        Version = checked(Version + 1);
+        UpdatedAt = now >= UpdatedAt ? now : UpdatedAt;
+    }
+
     public void Withdraw(DateTimeOffset now)
     {
         if (!CanWithdraw)

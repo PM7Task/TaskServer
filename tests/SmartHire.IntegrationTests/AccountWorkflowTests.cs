@@ -1620,6 +1620,125 @@ public sealed class AccountWorkflowTests
         Assert.Empty((await ReadAsync<PagedResult<CandidateDuplicateHint>>(none, cancellation)).Items);
     }
 
+    [Fact(SkipUnless = nameof(DatabaseAvailable), Skip = "Requires Docker or a disposable PostgreSQL instance.")]
+    public async Task CandidateMergePreservesApplicationHistoryAndOriginalReplay()
+    {
+        var cancellation = TestContext.Current.CancellationToken;
+        await using var postgres = await PostgresTestDatabase.StartAsync(cancellation);
+        using var mailbox = new TestMailbox();
+        await using var application = new WebApplicationFactory<Program>();
+        await using var factory = Configure(application, postgres, mailbox);
+        var password = Password();
+        await PrepareAsync(factory, password, cancellation);
+        using var client = factory.CreateClient();
+        var hr = await LoginAsync(client, "hr@example.invalid", password, cancellation);
+        var manager = await LoginAsync(client, "manager@example.invalid", password, cancellation);
+        var outsider = await LoginAsync(client, "second-hr@example.invalid", password, cancellation);
+        var target = await LoginAsync(client, "candidate@example.invalid", password, cancellation);
+        var intake = await CreatePublishedVacancyAsync(client, hr, manager, cancellation);
+        var second = await CreatePublishedVacancyAsync(client, hr, manager, cancellation);
+        Authorize(client, target);
+        using var existingApplication = await SubmitApplicationAsync(client, new ApplyForVacancyRequest(second.Id), Guid.NewGuid(), cancellation);
+        Assert.Equal(HttpStatusCode.Created, existingApplication.StatusCode);
+
+        Authorize(client, hr);
+        var source = await AddManualCandidateAsync(client, intake.Id, "Manual source", "candidate@example.invalid", cancellation);
+        var sameVacancy = await AddManualCandidateAsync(client, second.Id, "Conflicting source", "candidate@example.invalid", cancellation);
+        var differentEmail = await AddManualCandidateAsync(client, intake.Id, "Different identity", "different-email@example.invalid", cancellation);
+        var key = Guid.NewGuid();
+        var sourceApplication = new ApplyForVacancyRequest(intake.Id, CandidateId: source);
+        using var submission = await SubmitApplicationAsync(client, sourceApplication, key, cancellation);
+        Assert.Equal(HttpStatusCode.Created, submission.StatusCode);
+        var originalBody = await submission.Content.ReadAsStringAsync(cancellation);
+        var versionOne = Assert.IsType<StaffApplicationDetail>(JsonSerializer.Deserialize<StaffApplicationDetail>(originalBody, Json));
+        using var conflictApplication = await SubmitApplicationAsync(client,
+            new ApplyForVacancyRequest(second.Id, CandidateId: sameVacancy), Guid.NewGuid(), cancellation);
+        Assert.Equal(HttpStatusCode.Created, conflictApplication.StatusCode);
+        using var tag = await client.PostAsJsonAsync($"/api/v1/candidates/{source}/tags", new AddRecruitingCandidateTagRequest("Available"), Json, cancellation);
+        Assert.Equal(HttpStatusCode.OK, tag.StatusCode);
+        using var reserve = await client.PostAsync($"/api/v1/candidates/{source}/reserve", null, cancellation);
+        Assert.Equal(HttpStatusCode.NoContent, reserve.StatusCode);
+
+        const string route = "/api/v1/candidates/merge";
+        var request = new MergeCandidatesRequest(source, target.User.Id, 1, 1, "Reviewed matching email");
+        Authorize(client, manager);
+        using var denied = await client.PostAsJsonAsync(route, request, Json, cancellation);
+        Assert.Equal(HttpStatusCode.Forbidden, denied.StatusCode);
+        Authorize(client, outsider);
+        using var crossTenant = await client.PostAsJsonAsync(route, request, Json, cancellation);
+        Assert.Equal(HttpStatusCode.NotFound, crossTenant.StatusCode);
+        Authorize(client, hr);
+        using var identity = await client.PostAsJsonAsync(route, request with { SourceId = differentEmail }, Json, cancellation);
+        Assert.Equal(HttpStatusCode.Conflict, identity.StatusCode);
+        Assert.Equal("merge_identity_conflict", (await identity.Content.ReadFromJsonAsync<JsonElement>(cancellation)).GetProperty("code").GetString());
+        using var active = await client.PostAsJsonAsync(route, request with { SourceId = sameVacancy }, Json, cancellation);
+        Assert.Equal(HttpStatusCode.Conflict, active.StatusCode);
+        Assert.Equal("merge_application_conflict", (await active.Content.ReadFromJsonAsync<JsonElement>(cancellation)).GetProperty("code").GetString());
+        using var stale = await client.PostAsJsonAsync(route, request with { TargetVersion = 2 }, Json, cancellation);
+        Assert.Equal(HttpStatusCode.Conflict, stale.StatusCode);
+
+        using var merged = await client.PostAsJsonAsync(route, request, Json, cancellation);
+        var receipt = await ReadAsync<CandidateMergeReceipt>(merged, cancellation);
+        Assert.Equal(1, receipt.ApplicationsMoved);
+        Assert.Equal(2, receipt.TargetVersion);
+        using var archived = await client.GetAsync($"/api/v1/candidates/{source}", cancellation);
+        Assert.Equal(HttpStatusCode.NotFound, archived.StatusCode);
+        using var targetCard = await client.GetAsync($"/api/v1/candidates/{target.User.Id}", cancellation);
+        var details = await ReadAsync<RecruitingCandidateCard>(targetCard, cancellation);
+        Assert.Equal(2, details.ApplicationCount);
+        Assert.Equal("Available", Assert.Single(details.Tags).Name);
+        Assert.True(details.InReserve);
+        using var replay = await SubmitApplicationAsync(client, sourceApplication, key, cancellation);
+        Assert.Equal(HttpStatusCode.Created, replay.StatusCode);
+        Assert.Equal(originalBody, await replay.Content.ReadAsStringAsync(cancellation));
+        using var noNewSubmission = await SubmitApplicationAsync(client, sourceApplication, Guid.NewGuid(), cancellation);
+        Assert.Equal(HttpStatusCode.Conflict, noNewSubmission.StatusCode);
+
+        Authorize(client, target);
+        using var moved = await client.GetAsync($"/api/v1/applications/{versionOne.Id}", cancellation);
+        var candidateView = await ReadAsync<CandidateApplicationDetail>(moved, cancellation);
+        Assert.Equal(versionOne.Id, candidateView.Id);
+        Assert.Equal(versionOne.CanonicalStage, candidateView.CanonicalStage);
+        Assert.Equal(2, candidateView.Version);
+        using var history = await client.GetAsync($"/api/v1/applications/{versionOne.Id}/timeline", cancellation);
+        var events = (await ReadAsync<PagedResult<CandidateApplicationEvent>>(history, cancellation)).Items;
+        Assert.Equal([1, 2], events.Select(item => item.Version));
+        Assert.Equal("candidate_merged", events[^1].StatusReason);
+
+        var importVacancy = await CreatePublishedVacancyAsync(client, hr, manager, cancellation);
+        var import = new ImportRecruitingCandidatesRequest(importVacancy.Id,
+            [new ImportRecruitingCandidateRow("Imported source", "candidate@example.invalid", Guid.NewGuid().ToString())]);
+        Authorize(client, hr);
+        using var imported = await client.PostAsJsonAsync("/api/v1/candidates/import", import, Json, cancellation);
+        var importedRow = Assert.Single((await ReadAsync<RecruitingCandidateImportResult>(imported, cancellation)).Rows);
+        using var mergedImport = await client.PostAsJsonAsync(route, request with { SourceId = importedRow.CandidateId!.Value, TargetVersion = 2 },
+            Json, cancellation);
+        Assert.Equal(3, (await ReadAsync<CandidateMergeReceipt>(mergedImport, cancellation)).TargetVersion);
+        using var importReplay = await client.PostAsJsonAsync("/api/v1/candidates/import", import, Json, cancellation);
+        Assert.Equal(importedRow, Assert.Single((await ReadAsync<RecruitingCandidateImportResult>(importReplay, cancellation)).Rows));
+
+        var hidden = BuildVacancy(hr.Context.OrganizationId!.Value, "Unassigned posting", DateTimeOffset.UtcNow, published: true);
+        await using var scope = factory.Services.CreateAsyncScope();
+        var database = scope.ServiceProvider.GetRequiredService<SmartHireDbContext>();
+        database.Add(hidden);
+        await database.SaveChangesAsync(cancellation);
+        Authorize(client, target);
+        using var hiddenApplication = await SubmitApplicationAsync(client, new ApplyForVacancyRequest(hidden.Id), Guid.NewGuid(), cancellation);
+        Assert.Equal(HttpStatusCode.Created, hiddenApplication.StatusCode);
+        Authorize(client, hr);
+        using var inaccessibleHistory = await client.PostAsJsonAsync(route, request with { SourceId = sameVacancy, TargetVersion = 3 }, Json, cancellation);
+        Assert.Equal(HttpStatusCode.NotFound, inaccessibleHistory.StatusCode);
+        Assert.Equal(2, await database.SecurityEvents.CountAsync(row => row.Code == "candidates_merged" && row.UserId == hr.User.Id, cancellation));
+    }
+
+    private static async Task<Guid> AddManualCandidateAsync(HttpClient client, Guid vacancyId, string displayName, string email,
+        CancellationToken cancellation)
+    {
+        using var result = await client.PostAsJsonAsync("/api/v1/candidates", new CreateRecruitingCandidateRequest(vacancyId, displayName, email),
+            Json, cancellation);
+        return (await ReadAsync<RecruitingCandidateReceipt>(result, cancellation)).Id;
+    }
+
     private static async Task<StaffVacancyDetail> CreatePublishedVacancyAsync(HttpClient client, AuthResponse hr, AuthResponse manager,
         CancellationToken cancellation)
     {

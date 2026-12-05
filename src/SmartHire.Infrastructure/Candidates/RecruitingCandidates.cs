@@ -128,7 +128,7 @@ internal sealed class RecruitingCandidates(SmartHireDbContext database) : IRecru
             database.Set<CandidateReserveEntry>().Any(entry => entry.OrganizationId == row.Candidate.OrganizationId
                 && entry.CandidateId == row.Candidate.Id && entry.ExitedAt == null),
             database.Set<CandidateTag>().Where(tag => tag.OrganizationId == row.Candidate.OrganizationId && tag.CandidateId == row.Candidate.Id)
-                .OrderBy(tag => tag.NormalizedName).Select(tag => new RecruitingCandidateTag(tag.Id, tag.Name)).ToArray()));
+                .OrderBy(tag => tag.NormalizedName).Select(tag => new RecruitingCandidateTag(tag.Id, tag.Name)).ToArray(), row.Candidate.Version));
 
     private sealed class CandidateName
     {

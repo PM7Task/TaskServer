@@ -257,3 +257,13 @@ Compose smoke для тегов и резерва прошёл реальные 
 Прошли `dotnet build SmartHire.slnx -c Release --no-restore`, `dotnet test SmartHire.slnx -c Release --no-build` (47 тестов, из них 32 интеграционных на PostgreSQL), `dotnet format SmartHire.slnx --no-restore --verify-no-changes`, `dotnet ef migrations has-pending-model-changes` и `bash -n scripts/smoke-compose.sh`. OpenAPI содержит все 86 доступных операций из плана.
 
 Следующий срез BE-010 — объединение кандидатов с явной политикой конфликтов и сохранением истории.
+
+## 5 декабря 2026 года — BE-010, объединение кандидатов
+
+Добавлен `POST /api/v1/candidates/merge`. HR указывает обе карточки, их текущие версии и основание. В одной транзакции сохраняются новые ссылки откликов, их версии, события истории, теги, состояние резерва и аудит. UUID и этапы откликов сохраняются. Исходная карточка архивируется. У ручной записи можно выбрать целью подтверждённый аккаунт с совпадающим email. Наличие двух активных откликов на одну вакансию даёт конфликт без частичного объединения.
+
+Миграция `CandidateMerge` добавляет версии и журнал объединения. Ключи повторной подачи сохраняют исходный UUID кандидата отдельно от текущего владельца отклика. Сценарий `CandidateMergePreservesApplicationHistoryAndOriginalReplay` охватывает доступ кандидата после объединения, историю, перенос тегов и резерва, конфликты и сохранение результатов ручной подачи и импорта. Compose smoke объединяет две ручные карточки и проверяет прежний ключ подачи.
+
+Прошли `dotnet build SmartHire.slnx -c Release --no-restore`, `dotnet test SmartHire.slnx -c Release --no-build` (48 тестов, из них 33 интеграционных на PostgreSQL), `dotnet format SmartHire.slnx --no-restore --verify-no-changes`, `dotnet ef migrations has-pending-model-changes` и `bash -n scripts/smoke-compose.sh`. OpenAPI содержит все 87 доступных операций из плана.
+
+Следующий срез BE-010 — перенос откликов между вакансиями с сохранением истории и проверкой конфликтов.

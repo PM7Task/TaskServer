@@ -47,6 +47,7 @@ public static class IdentityConfiguration
         services.AddScoped<ICandidateClassification, CandidateClassification>();
         services.AddScoped<ICandidateSegments, CandidateSegments>();
         services.AddScoped<ICandidateDuplicates, CandidateDuplicates>();
+        services.AddScoped<ICandidateMerge, CandidateMerge>();
         return services;
     }
 }

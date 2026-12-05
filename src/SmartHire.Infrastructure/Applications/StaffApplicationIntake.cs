@@ -28,6 +28,11 @@ internal sealed class StaffApplicationIntake(SmartHireDbContext database, TimePr
         var existing = await FindCandidateAsync(vacancy, email, cancellationToken);
         if (existing is not null)
         {
+            if (existing.MergedIntoCandidateId.HasValue)
+            {
+                return new Result<RecruitingCandidateReceipt>.Failure("candidate_merged");
+            }
+
             return string.Equals(existing.DisplayName, name, StringComparison.Ordinal)
                 ? CandidateResult(existing, vacancy.Id)
                 : new Result<RecruitingCandidateReceipt>.Failure("candidate_exists");
@@ -63,8 +68,13 @@ internal sealed class StaffApplicationIntake(SmartHireDbContext database, TimePr
             var original = await database.FindSubmissionAsync(vacancy.OrganizationId, actor.UserId, key, now, cancellationToken);
             if (original is not null)
             {
-                return original.MatchesSubmission(request, candidateId) ? Submitted(original, candidate.DisplayName)
+                return original.MatchesSubmission(request, candidateId) ? Submitted(original.Application, candidateId, candidate.DisplayName)
                     : new Result<StaffApplicationDetail>.Failure("idempotency_conflict");
+            }
+
+            if (candidate.MergedIntoCandidateId.HasValue)
+            {
+                return new Result<StaffApplicationDetail>.Failure("candidate_merged");
             }
 
             if (!IsOpen(vacancy))
@@ -84,7 +94,7 @@ internal sealed class StaffApplicationIntake(SmartHireDbContext database, TimePr
 
             var created = database.AddSubmission(vacancy, candidateId, actor.UserId, request.PublicationId, key, now);
             audit.AddEvent("application_created_by_hr", true, actor.UserId, actor.SessionId, vacancy.OrganizationId);
-            return Submitted(created, candidate.DisplayName);
+            return Submitted(created, candidateId, candidate.DisplayName);
         }, cancellationToken);
     }
 
@@ -138,24 +148,24 @@ internal sealed class StaffApplicationIntake(SmartHireDbContext database, TimePr
                 publication = parsed;
             }
 
-            var imported = await WriteAsync<CandidateApplication>(actor, request.VacancyId,
+            var imported = await WriteAsync<ImportReceipt>(actor, request.VacancyId,
                 vacancy => ImportRowAsync(actor, vacancy, input.DisplayName.Trim(), input.Email.Trim().ToLowerInvariant(),
                     key, publication, cancellationToken), cancellationToken);
-            if (imported is Result<CandidateApplication>.Success success)
+            if (imported is Result<ImportReceipt>.Success success)
             {
-                report[index] = new(rowNumber, success.Value.CandidateId, success.Value.Id, null);
+                report[index] = new(rowNumber, success.Value.CandidateId, success.Value.ApplicationId, null);
                 succeeded++;
             }
             else
             {
-                report[index] = new(rowNumber, null, null, ((Result<CandidateApplication>.Failure)imported).Code);
+                report[index] = new(rowNumber, null, null, ((Result<ImportReceipt>.Failure)imported).Code);
             }
         }
 
         return new Result<RecruitingCandidateImportResult>.Success(new(succeeded, report.Length - succeeded, report));
     }
 
-    private async Task<Result<CandidateApplication>> ImportRowAsync(SessionActor actor, Vacancy vacancy, string name, string email,
+    private async Task<Result<ImportReceipt>> ImportRowAsync(SessionActor actor, Vacancy vacancy, string name, string email,
         Guid key, Guid? publication, CancellationToken cancellationToken)
     {
         var now = clock.SubmissionTime();
@@ -164,39 +174,44 @@ internal sealed class StaffApplicationIntake(SmartHireDbContext database, TimePr
             ApplicationSubmissionRoute.CandidateImport);
         if (original is not null)
         {
-            return candidate is not null && candidate.Id == original.CandidateId && vacancy.Id == original.VacancyId
-                && publication == original.PublicationId && string.Equals(name, candidate.DisplayName, StringComparison.Ordinal)
-                ? new Result<CandidateApplication>.Success(original)
-                : new Result<CandidateApplication>.Failure("idempotency_conflict");
+            return candidate is not null && candidate.Id == original.CandidateId && vacancy.Id == original.Application.VacancyId
+                && publication == original.Application.PublicationId && string.Equals(name, candidate.DisplayName, StringComparison.Ordinal)
+                ? new Result<ImportReceipt>.Success(new(original.CandidateId, original.ApplicationId))
+                : new Result<ImportReceipt>.Failure("idempotency_conflict");
         }
 
         if (!IsOpen(vacancy))
         {
-            return new Result<CandidateApplication>.Failure("invalid_transition");
+            return new Result<ImportReceipt>.Failure("invalid_transition");
         }
 
         if (!await database.IsValidPublicationAsync(vacancy, publication, cancellationToken))
         {
-            return new Result<CandidateApplication>.Failure("invalid_publication");
+            return new Result<ImportReceipt>.Failure("invalid_publication");
         }
 
         if (candidate is not null)
         {
+            if (candidate.MergedIntoCandidateId.HasValue)
+            {
+                return new Result<ImportReceipt>.Failure("candidate_merged");
+            }
+
             if (!string.Equals(name, candidate.DisplayName, StringComparison.Ordinal))
             {
-                return new Result<CandidateApplication>.Failure("candidate_exists");
+                return new Result<ImportReceipt>.Failure("candidate_exists");
             }
 
             if (await database.HasActiveApplicationAsync(vacancy.OrganizationId, candidate.Id, vacancy.Id, cancellationToken))
             {
-                return new Result<CandidateApplication>.Failure("application_exists");
+                return new Result<ImportReceipt>.Failure("application_exists");
             }
         }
 
         candidate ??= AddCandidate(actor, vacancy, name, email, now);
         var created = database.AddSubmission(vacancy, candidate.Id, actor.UserId, publication, key, now, ApplicationSubmissionRoute.CandidateImport);
         audit.AddEvent("application_imported_by_hr", true, actor.UserId, actor.SessionId, vacancy.OrganizationId);
-        return new Result<CandidateApplication>.Success(created);
+        return new Result<ImportReceipt>.Success(new(candidate.Id, created.Id));
     }
 
     private Task<RecruitingCandidate?> FindCandidateAsync(Vacancy vacancy, string email, CancellationToken cancellationToken) =>
@@ -250,7 +265,9 @@ internal sealed class StaffApplicationIntake(SmartHireDbContext database, TimePr
     private static Task<Result<StaffApplicationDetail>> Failure(string code) =>
         Task.FromResult<Result<StaffApplicationDetail>>(new Result<StaffApplicationDetail>.Failure(code));
 
-    private static Result<StaffApplicationDetail> Submitted(CandidateApplication row, string name) =>
-        new Result<StaffApplicationDetail>.Success(new(row.Id, row.VacancyId, row.VacancyTitle, row.CandidateId, name, row.PublicationId,
+    private static Result<StaffApplicationDetail> Submitted(CandidateApplication row, Guid candidateId, string name) =>
+        new Result<StaffApplicationDetail>.Success(new(row.Id, row.VacancyId, row.VacancyTitle, candidateId, name, row.PublicationId,
             CandidateApplication.InitialStageId, ApplicationStage.New, null, 1, row.CreatedAt, row.CreatedAt, []));
+
+    private readonly record struct ImportReceipt(Guid CandidateId, Guid ApplicationId);
 }

@@ -21,7 +21,7 @@ namespace SmartHire.Api.Candidates;
 [ProducesResponseType<ProblemDetails>(StatusCodes.Status403Forbidden)]
 [ProducesResponseType<ProblemDetails>(StatusCodes.Status404NotFound)]
 public sealed class RecruitingCandidatesController(IRecruitingCandidates candidates, ICandidateClassification classification,
-    ICandidateDuplicates duplicates) : ControllerBase
+    ICandidateDuplicates duplicates, ICandidateMerge merge) : ControllerBase
 {
     [HttpGet]
     [ProducesResponseType<PagedResult<RecruitingCandidateCard>>(StatusCodes.Status200OK)]
@@ -64,6 +64,22 @@ public sealed class RecruitingCandidatesController(IRecruitingCandidates candida
         [FromQuery, Range(1, int.MaxValue)] int page = PageRequest.DefaultPage,
         [FromQuery, Range(1, PageRequest.MaxPageSize)] int pageSize = PageRequest.DefaultPageSize) =>
         ForActorAsync(actor => duplicates.FindAsync(actor, candidateId!.Value, new PageRequest { Page = page, PageSize = pageSize }, cancellationToken));
+
+    [HttpPost("merge")]
+    [ProducesResponseType<CandidateMergeReceipt>(StatusCodes.Status200OK)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status409Conflict)]
+    public async Task<IActionResult> Merge(MergeCandidatesRequest request, CancellationToken cancellationToken)
+    {
+        var actor = JwtAccessTokens.GetActor(User);
+        if (actor is null)
+        {
+            return Unauthorized();
+        }
+
+        var result = await merge.MergeAsync(actor, request, cancellationToken);
+        return result is Result<CandidateMergeReceipt>.Failure { Code: "merge_identity_conflict" or "merge_application_conflict" } conflict
+            ? ApiProblemDetails.ForCode(this, StatusCodes.Status409Conflict, conflict.Code) : this.ToHttpResult(result);
+    }
 
     [HttpGet("{id:guid}/timeline")]
     [ProducesResponseType<PagedResult<RecruitingCandidateTimelineEntry>>(StatusCodes.Status200OK)]

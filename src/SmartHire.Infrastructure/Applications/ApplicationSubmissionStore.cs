@@ -14,12 +14,12 @@ internal static class ApplicationSubmissionStore
         return new DateTimeOffset(ticks - ticks % TimeSpan.TicksPerMicrosecond, TimeSpan.Zero);
     }
 
-    public static async Task<CandidateApplication?> FindSubmissionAsync(this SmartHireDbContext database, Guid organizationId, Guid actorId,
+    public static async Task<StoredApplicationSubmission?> FindSubmissionAsync(this SmartHireDbContext database, Guid organizationId, Guid actorId,
         Guid key, DateTimeOffset now, CancellationToken cancellationToken, ApplicationSubmissionRoute route = ApplicationSubmissionRoute.Apply)
     {
         var entries = database.Set<StoredApplicationSubmission>().Where(row => row.OrganizationId == organizationId);
         await entries.Where(row => row.ExpiresAt <= now).ExecuteDeleteAsync(cancellationToken);
-        return await entries.AsNoTracking().Where(row => row.ActorId == actorId && row.Route == route && row.Key == key).Select(row => row.Application)
+        return await entries.AsNoTracking().Include(row => row.Application).Where(row => row.ActorId == actorId && row.Route == route && row.Key == key)
             .SingleOrDefaultAsync(cancellationToken);
     }
 
@@ -33,8 +33,9 @@ internal static class ApplicationSubmissionStore
             .AnyAsync(row => row.Id == publicationId && row.OrganizationId == vacancy.OrganizationId && row.VacancyId == vacancy.Id
                 && row.EndedAt == null, cancellationToken);
 
-    public static bool MatchesSubmission(this CandidateApplication existing, ApplyForVacancyRequest request, Guid candidateId) =>
-        existing.VacancyId == request.VacancyId && existing.PublicationId == request.PublicationId && existing.CandidateId == candidateId;
+    public static bool MatchesSubmission(this StoredApplicationSubmission existing, ApplyForVacancyRequest request, Guid candidateId) =>
+        existing.Application.VacancyId == request.VacancyId && existing.Application.PublicationId == request.PublicationId
+        && existing.CandidateId == candidateId;
 
     public static CandidateApplication AddSubmission(this SmartHireDbContext database, Vacancy vacancy, Guid candidateId, Guid actorId,
         Guid? publicationId, Guid key, DateTimeOffset now, ApplicationSubmissionRoute route = ApplicationSubmissionRoute.Apply)

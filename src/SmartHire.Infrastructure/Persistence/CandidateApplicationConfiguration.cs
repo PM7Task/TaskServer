@@ -73,8 +73,10 @@ internal static class CandidateApplicationConfiguration
         submission.Property(row => row.ApplicationId).HasColumnName("application_id");
         submission.Property(row => row.ExpiresAt).HasColumnName("expires_at");
         submission.HasIndex(row => new { row.OrganizationId, row.ExpiresAt });
-        submission.HasOne(row => row.Application).WithMany().HasForeignKey(row => new { row.OrganizationId, row.CandidateId, row.ApplicationId })
-            .HasPrincipalKey(row => new { row.OrganizationId, row.CandidateId, row.Id }).OnDelete(DeleteBehavior.Restrict);
+        submission.HasOne(row => row.Application).WithMany().HasForeignKey(row => new { row.OrganizationId, row.ApplicationId })
+            .HasPrincipalKey(row => new { row.OrganizationId, row.Id }).OnDelete(DeleteBehavior.Restrict);
+        submission.HasOne<RecruitingCandidate>().WithMany().HasForeignKey(row => new { row.OrganizationId, Id = row.CandidateId })
+            .OnDelete(DeleteBehavior.Restrict);
         submission.HasOne<SmartHireUser>().WithMany().HasForeignKey(row => row.ActorId).OnDelete(DeleteBehavior.Restrict);
     }
 }

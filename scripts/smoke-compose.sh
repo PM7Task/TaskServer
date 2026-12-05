@@ -239,3 +239,13 @@ curl --fail --silent --show-error -H "Authorization: Bearer $replacement_token" 
 code="$(curl --silent --show-error -H "Authorization: Bearer $hr_token" --output /dev/null --write-out '%{http_code}' \
   "$directory/duplicates?candidateId=$manual_candidate")"
 test "$code" = 404
+
+jq -nc --arg source "$manual_candidate" --arg target "$duplicate_id" \
+  '{sourceId:$source,targetId:$target,sourceVersion:1,targetVersion:1,reason:"Reviewed synthetic profiles"}' |
+  curl --fail --silent --show-error -H "Authorization: Bearer $replacement_token" -H 'Content-Type: application/json' \
+    --data-binary @- "$directory/merge" | jq -e '.applicationsMoved == 1 and .targetVersion == 2' >/dev/null
+curl --fail --silent --show-error -H "Authorization: Bearer $replacement_token" "$base/api/v1/applications/$manual_id" |
+  jq -e --arg id "$duplicate_id" '.candidateId == $id and .version == 2 and .canonicalStage == "new"' >/dev/null
+submit_manual_application | jq -e --arg id "$manual_candidate" '.candidateId == $id and .version == 1' >/dev/null
+curl --fail --silent --show-error -H "Authorization: Bearer $replacement_token" "$directory/$duplicate_id" |
+  jq -e '.applicationCount == 1 and .inReserve == true' >/dev/null
