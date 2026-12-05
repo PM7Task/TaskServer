@@ -44,6 +44,7 @@ public static class IdentityConfiguration
         services.AddScoped<IStaffApplications, StaffApplications>();
         services.AddScoped<IStaffApplicationIntake, StaffApplicationIntake>();
         services.AddScoped<IRecruitingCandidates, RecruitingCandidates>();
+        services.AddScoped<ICandidateClassification, CandidateClassification>();
         return services;
     }
 }

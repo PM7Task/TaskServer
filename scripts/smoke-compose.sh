@@ -205,3 +205,14 @@ curl --fail --silent --show-error -H "Authorization: Bearer $replacement_token" 
   jq -e --arg id "$manual_id" '.total == 1 and .items[0].applicationId == $id' >/dev/null
 code="$(curl --silent --show-error -H "Authorization: Bearer $hr_token" --output /dev/null --write-out '%{http_code}' "$directory/$manual_candidate")"
 test "$code" = 404
+
+classification="$directory/$manual_candidate"
+tag_id="$(curl --fail --silent --show-error -H "Authorization: Bearer $replacement_token" -H 'Content-Type: application/json' \
+  --data-binary '{"name":"Available"}' "$classification/tags" | jq -er '.id')"
+curl --fail --silent --show-error -H "Authorization: Bearer $replacement_token" -X POST "$classification/reserve" >/dev/null
+curl --fail --silent --show-error -H "Authorization: Bearer $replacement_token" "$directory?tag=available&inReserve=true" |
+  jq -e --arg id "$manual_candidate" --arg tag "$tag_id" '.total == 1 and .items[0].id == $id and .items[0].tags[0].id == $tag' >/dev/null
+curl --fail --silent --show-error -H "Authorization: Bearer $replacement_token" -X DELETE "$classification/reserve" >/dev/null
+curl --fail --silent --show-error -H "Authorization: Bearer $replacement_token" -X DELETE "$classification/tags/$tag_id" >/dev/null
+curl --fail --silent --show-error -H "Authorization: Bearer $replacement_token" "$classification" |
+  jq -e '.inReserve == false and (.tags | length == 0)' >/dev/null

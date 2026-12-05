@@ -20,7 +20,7 @@ namespace SmartHire.Api.Candidates;
 [ProducesResponseType<ProblemDetails>(StatusCodes.Status401Unauthorized)]
 [ProducesResponseType<ProblemDetails>(StatusCodes.Status403Forbidden)]
 [ProducesResponseType<ProblemDetails>(StatusCodes.Status404NotFound)]
-public sealed class RecruitingCandidatesController(IRecruitingCandidates candidates) : ControllerBase
+public sealed class RecruitingCandidatesController(IRecruitingCandidates candidates, ICandidateClassification classification) : ControllerBase
 {
     [HttpGet]
     [ProducesResponseType<PagedResult<RecruitingCandidateCard>>(StatusCodes.Status200OK)]
@@ -29,7 +29,8 @@ public sealed class RecruitingCandidatesController(IRecruitingCandidates candida
         [FromQuery, Range(1, PageRequest.MaxPageSize)] int pageSize = PageRequest.DefaultPageSize,
         [FromQuery, StringLength(128), RegularExpression(@"[^\x00]*")] string? search = null,
         [FromQuery] Guid? vacancyId = null, [FromQuery] string? stage = null, [FromQuery] string? origin = null,
-        [FromQuery] string? sort = null)
+        [FromQuery] string? sort = null, [FromQuery, StringLength(64), RegularExpression(@"[^\x00-\x1F\x7F]*")] string? tag = null,
+        [FromQuery] bool? inReserve = null)
     {
         if (!VacancyQueryParameters.TryParse<ApplicationStage>(stage, out var canonicalStage))
         {
@@ -55,7 +56,7 @@ public sealed class RecruitingCandidatesController(IRecruitingCandidates candida
         }
 
         var query = new RecruitingCandidateQuery(new PageRequest { Page = page, PageSize = pageSize }, search?.Trim(), vacancyId,
-            canonicalStage, candidateOrigin, order.Value);
+            canonicalStage, candidateOrigin, order.Value, tag?.Trim(), inReserve);
         return ForActorAsync(actor => candidates.ListAsync(actor, query, cancellationToken));
     }
 
@@ -71,9 +72,35 @@ public sealed class RecruitingCandidatesController(IRecruitingCandidates candida
         [FromQuery, Range(1, PageRequest.MaxPageSize)] int pageSize = PageRequest.DefaultPageSize) =>
         ForActorAsync(actor => candidates.TimelineAsync(actor, id, new PageRequest { Page = page, PageSize = pageSize }, cancellationToken));
 
-    private async Task<IActionResult> ForActorAsync<T>(Func<SessionActor, Task<Result<T>>> run)
+    [HttpPost("{id:guid}/tags")]
+    [ProducesResponseType<RecruitingCandidateTag>(StatusCodes.Status200OK)]
+    public Task<IActionResult> AddTag(Guid id, AddRecruitingCandidateTagRequest request, CancellationToken cancellationToken) =>
+        ForActorAsync(actor => classification.AddTagAsync(actor, id, request, cancellationToken));
+
+    [HttpDelete("{id:guid}/tags/{tagId:guid}")]
+    [ProducesResponseType(StatusCodes.Status204NoContent)]
+    public Task<IActionResult> RemoveTag(Guid id, Guid tagId, CancellationToken cancellationToken) =>
+        ForActorAsync(actor => classification.RemoveTagAsync(actor, id, tagId, cancellationToken), noContent: true);
+
+    [HttpPost("{id:guid}/reserve")]
+    [ProducesResponseType(StatusCodes.Status204NoContent)]
+    public Task<IActionResult> EnterReserve(Guid id, CancellationToken cancellationToken) =>
+        ForActorAsync(actor => classification.SetReserveAsync(actor, id, true, cancellationToken), noContent: true);
+
+    [HttpDelete("{id:guid}/reserve")]
+    [ProducesResponseType(StatusCodes.Status204NoContent)]
+    public Task<IActionResult> ExitReserve(Guid id, CancellationToken cancellationToken) =>
+        ForActorAsync(actor => classification.SetReserveAsync(actor, id, false, cancellationToken), noContent: true);
+
+    private async Task<IActionResult> ForActorAsync<T>(Func<SessionActor, Task<Result<T>>> run, bool noContent = false)
     {
         var actor = JwtAccessTokens.GetActor(User);
-        return actor is null ? Unauthorized() : this.ToHttpResult(await run(actor));
+        if (actor is null)
+        {
+            return Unauthorized();
+        }
+
+        var result = await run(actor);
+        return noContent && result is Result<T>.Success ? NoContent() : this.ToHttpResult(result);
     }
 }

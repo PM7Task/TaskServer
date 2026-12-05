@@ -4,8 +4,6 @@ using SmartHire.Application.Common;
 using SmartHire.Application.Identity;
 using SmartHire.Domain.Applications;
 using SmartHire.Domain.Candidates;
-using SmartHire.Domain.Identity;
-using SmartHire.Domain.Vacancies;
 using SmartHire.Infrastructure.Applications;
 using SmartHire.Infrastructure.Persistence;
 using SmartHire.Infrastructure.Vacancies;
@@ -17,7 +15,7 @@ internal sealed class RecruitingCandidates(SmartHireDbContext database) : IRecru
     public async Task<Result<PagedResult<RecruitingCandidateCard>>> ListAsync(SessionActor actor, RecruitingCandidateQuery query,
         CancellationToken cancellationToken)
     {
-        if (!CanRead(actor))
+        if (!actor.CanReadCandidates())
         {
             return new Result<PagedResult<RecruitingCandidateCard>>.Failure("forbidden");
         }
@@ -40,11 +38,24 @@ internal sealed class RecruitingCandidates(SmartHireDbContext database) : IRecru
             matchingApplications = matchingApplications.Where(row => row.CanonicalStage == stage);
         }
 
-        var candidates = CandidatesInScope(actor, filteredVacancies, matchingApplications, includeIntake: query.Stage is null);
+        var candidates = database.CandidatesInScope(actor, filteredVacancies, matchingApplications, includeIntake: query.Stage is null);
         if (query.Origin is CandidateOrigin origin)
         {
             var linked = origin == CandidateOrigin.SelfApplied;
             candidates = candidates.Where(row => (row.UserId != null) == linked);
+        }
+
+        if (query.Tag is { Length: > 0 } tag)
+        {
+            var normalized = tag.ToUpperInvariant();
+            candidates = candidates.Where(row => database.Set<CandidateTag>().Any(item => item.OrganizationId == row.OrganizationId
+                && item.CandidateId == row.Id && item.NormalizedName == normalized));
+        }
+
+        if (query.InReserve is bool inReserve)
+        {
+            candidates = candidates.Where(row => database.Set<CandidateReserveEntry>().Any(item => item.OrganizationId == row.OrganizationId
+                && item.CandidateId == row.Id && item.ExitedAt == null) == inReserve);
         }
 
         var entries = Names(candidates);
@@ -67,14 +78,14 @@ internal sealed class RecruitingCandidates(SmartHireDbContext database) : IRecru
 
     public async Task<Result<RecruitingCandidateCard>> GetAsync(SessionActor actor, Guid id, CancellationToken cancellationToken)
     {
-        if (!CanRead(actor))
+        if (!actor.CanReadCandidates())
         {
             return new Result<RecruitingCandidateCard>.Failure("forbidden");
         }
 
         var vacancies = database.VacanciesVisibleTo(actor);
         var applications = database.ApplicationsForVacancies(vacancies);
-        var candidates = CandidatesInScope(actor, vacancies, applications).Where(row => row.Id == id);
+        var candidates = database.CandidatesInScope(actor, vacancies, applications).Where(row => row.Id == id);
         var result = await Cards(Names(candidates), applications).SingleOrDefaultAsync(cancellationToken);
         return result is null ? new Result<RecruitingCandidateCard>.Failure("not_found") : new Result<RecruitingCandidateCard>.Success(result);
     }
@@ -82,14 +93,14 @@ internal sealed class RecruitingCandidates(SmartHireDbContext database) : IRecru
     public async Task<Result<PagedResult<RecruitingCandidateTimelineEntry>>> TimelineAsync(SessionActor actor, Guid id, PageRequest page,
         CancellationToken cancellationToken)
     {
-        if (!CanRead(actor))
+        if (!actor.CanReadCandidates())
         {
             return new Result<PagedResult<RecruitingCandidateTimelineEntry>>.Failure("forbidden");
         }
 
         var vacancies = database.VacanciesVisibleTo(actor);
         var applications = database.ApplicationsForVacancies(vacancies).Where(row => row.CandidateId == id);
-        if (!await CandidatesInScope(actor, vacancies, applications).AnyAsync(row => row.Id == id, cancellationToken))
+        if (!await database.CandidatesInScope(actor, vacancies, applications).AnyAsync(row => row.Id == id, cancellationToken))
         {
             return new Result<PagedResult<RecruitingCandidateTimelineEntry>>.Failure("not_found");
         }
@@ -102,25 +113,22 @@ internal sealed class RecruitingCandidates(SmartHireDbContext database) : IRecru
         return new Result<PagedResult<RecruitingCandidateTimelineEntry>>.Success(await DatabasePaging.ReadAsync(entries, page, cancellationToken));
     }
 
-    private IQueryable<RecruitingCandidate> CandidatesInScope(SessionActor actor, IQueryable<Vacancy> vacancies,
-        IQueryable<CandidateApplication> applications, bool includeIntake = true) => database.Set<RecruitingCandidate>().AsNoTracking()
-        .Where(row => row.OrganizationId == actor.OrganizationId && (applications.Any(application => application.CandidateId == row.Id
-            && application.OrganizationId == row.OrganizationId) || includeIntake && vacancies.Any(vacancy => vacancy.Id == row.IntakeVacancyId)));
-
     private IQueryable<CandidateName> Names(IQueryable<RecruitingCandidate> candidates) =>
         from candidate in candidates
         join user in database.Users.AsNoTracking() on candidate.UserId equals (Guid?)user.Id into accounts
         from account in accounts.DefaultIfEmpty()
         select new CandidateName { Candidate = candidate, DisplayName = account == null ? candidate.DisplayName : account.DisplayName };
 
-    private static IQueryable<RecruitingCandidateCard> Cards(IQueryable<CandidateName> names, IQueryable<CandidateApplication> applications) =>
+    private IQueryable<RecruitingCandidateCard> Cards(IQueryable<CandidateName> names, IQueryable<CandidateApplication> applications) =>
         names.Select(row => new RecruitingCandidateCard(row.Candidate.Id, row.DisplayName,
             row.Candidate.UserId.HasValue ? CandidateOrigin.SelfApplied : CandidateOrigin.StaffIntake, row.Candidate.CreatedAt,
             applications.LongCount(application => application.CandidateId == row.Candidate.Id && application.OrganizationId == row.Candidate.OrganizationId),
             applications.Where(application => application.CandidateId == row.Candidate.Id && application.OrganizationId == row.Candidate.OrganizationId)
-                .Max(application => (DateTimeOffset?)application.UpdatedAt)));
-
-    private static bool CanRead(SessionActor actor) => actor.Role == UserRole.Hr && actor.CanReadVacancies();
+                .Max(application => (DateTimeOffset?)application.UpdatedAt),
+            database.Set<CandidateReserveEntry>().Any(entry => entry.OrganizationId == row.Candidate.OrganizationId
+                && entry.CandidateId == row.Candidate.Id && entry.ExitedAt == null),
+            database.Set<CandidateTag>().Where(tag => tag.OrganizationId == row.Candidate.OrganizationId && tag.CandidateId == row.Candidate.Id)
+                .OrderBy(tag => tag.NormalizedName).Select(tag => new RecruitingCandidateTag(tag.Id, tag.Name)).ToArray()));
 
     private sealed class CandidateName
     {

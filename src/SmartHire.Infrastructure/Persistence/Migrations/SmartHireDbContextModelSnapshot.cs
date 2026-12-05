@@ -297,6 +297,74 @@ namespace SmartHire.Infrastructure.Persistence.Migrations
                     b.ToTable("candidate_profiles", (string)null);
                 });
 
+            modelBuilder.Entity("SmartHire.Domain.Candidates.CandidateReserveEntry", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uuid")
+                        .HasColumnName("id");
+
+                    b.Property<Guid>("CandidateId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("candidate_id");
+
+                    b.Property<DateTimeOffset>("EnteredAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("entered_at");
+
+                    b.Property<DateTimeOffset?>("ExitedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("exited_at");
+
+                    b.Property<Guid>("OrganizationId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("organization_id");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("OrganizationId", "CandidateId")
+                        .IsUnique()
+                        .HasFilter("exited_at IS NULL");
+
+                    b.ToTable("reserve_entries", null, t =>
+                        {
+                            t.HasCheckConstraint("ck_reserve_entries_dates", "exited_at IS NULL OR exited_at >= entered_at");
+                        });
+                });
+
+            modelBuilder.Entity("SmartHire.Domain.Candidates.CandidateTag", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uuid")
+                        .HasColumnName("id");
+
+                    b.Property<Guid>("CandidateId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("candidate_id");
+
+                    b.Property<string>("Name")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)")
+                        .HasColumnName("name");
+
+                    b.Property<string>("NormalizedName")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)")
+                        .HasColumnName("normalized_name");
+
+                    b.Property<Guid>("OrganizationId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("organization_id");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("OrganizationId", "CandidateId", "NormalizedName")
+                        .IsUnique();
+
+                    b.ToTable("candidate_tags", (string)null);
+                });
+
             modelBuilder.Entity("SmartHire.Domain.Candidates.RecruitingCandidate", b =>
                 {
                     b.Property<Guid>("OrganizationId")
@@ -1437,6 +1505,24 @@ namespace SmartHire.Infrastructure.Persistence.Migrations
                         .WithOne()
                         .HasForeignKey("SmartHire.Domain.Candidates.CandidateProfile", "UserId")
                         .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("SmartHire.Domain.Candidates.CandidateReserveEntry", b =>
+                {
+                    b.HasOne("SmartHire.Domain.Candidates.RecruitingCandidate", null)
+                        .WithMany()
+                        .HasForeignKey("OrganizationId", "CandidateId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("SmartHire.Domain.Candidates.CandidateTag", b =>
+                {
+                    b.HasOne("SmartHire.Domain.Candidates.RecruitingCandidate", null)
+                        .WithMany()
+                        .HasForeignKey("OrganizationId", "CandidateId")
+                        .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();
                 });
 
