@@ -279,3 +279,15 @@ Compose smoke проверил объединение и повтор ручно
 Прошли `dotnet build SmartHire.slnx -c Release --no-restore`, `dotnet test SmartHire.slnx -c Release --no-build` (49 тестов, из них 34 интеграционных на PostgreSQL), `dotnet format SmartHire.slnx --no-restore --verify-no-changes`, `dotnet ef migrations has-pending-model-changes` и `bash -n scripts/smoke-compose.sh`. OpenAPI содержит все 88 доступных операций из плана.
 
 Следующий этап BE-011 — конфигурация шаблонов, этапов и допустимых переходов воронки.
+
+Compose smoke проверил перенос через HTTP после объединения кандидатов. [GitHub Actions](https://github.com/PM7Task/TaskServer/actions/runs/47528192831).
+
+## 5 декабря 2026 года — BE-011, шаблоны воронки
+
+Реализованы пять операций `/api/v1/templates/pipeline` для списка, чтения редакции, создания, правки и архивирования. Шаблоны принадлежат активной организации. HR и администратор читают шаблоны, администратор управляет ими. Редакции сохраняют порядок этапов, канонические статусы, SLA в часах, роли ответственных и допустимые переходы. Изменения записываются вместе с аудитом.
+
+Миграция `PipelineTemplates` добавляет таблицы шаблонов, редакций, этапов и переходов с составными внешними ключами. Проверка `PipelineTemplatesKeepAnOrderedGraphAndIndependentTenantRevisions` охватывает валидацию графа, прежние редакции, конфликт версии, изоляцию организаций, роли и аудит. В Compose smoke добавлены создание, обновление, чтение прежней редакции и архивирование через HTTP.
+
+Прошли `dotnet build SmartHire.slnx -c Release --no-restore`, `dotnet test SmartHire.slnx -c Release --no-build` (50 тестов, из них 35 интеграционных на PostgreSQL), `dotnet format SmartHire.slnx --no-restore --verify-no-changes`, `dotnet ef migrations has-pending-model-changes` и `bash -n scripts/smoke-compose.sh`. OpenAPI содержит все 93 доступные операции из плана.
+
+Следующий срез BE-011 — назначение версии воронки вакансии и использование её этапов при кандидатской подаче, ручной подаче, импорте и переносе. Ответ на повторную подачу должен сохранять исходный UUID этапа после изменения воронки.

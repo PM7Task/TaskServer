@@ -1807,6 +1807,79 @@ public sealed class AccountWorkflowTests
         Assert.Equal(1, await database.SecurityEvents.CountAsync(row => row.Code == "application_transferred" && row.UserId == hr.User.Id, cancellation));
     }
 
+    [Fact(SkipUnless = nameof(DatabaseAvailable), Skip = "Requires Docker or a disposable PostgreSQL instance.")]
+    public async Task PipelineTemplatesKeepAnOrderedGraphAndIndependentTenantRevisions()
+    {
+        var cancellation = TestContext.Current.CancellationToken;
+        await using var postgres = await PostgresTestDatabase.StartAsync(cancellation);
+        using var mailbox = new TestMailbox();
+        await using var application = new WebApplicationFactory<Program>();
+        await using var factory = Configure(application, postgres, mailbox);
+        var password = Password();
+        await PrepareAsync(factory, password, cancellation);
+        using var client = factory.CreateClient();
+        var admin = await LoginAsync(client, "admin@example.invalid", password, cancellation);
+        var hr = await LoginAsync(client, "hr@example.invalid", password, cancellation);
+        var outsider = await LoginAsync(client, "second-hr@example.invalid", password, cancellation);
+        var first = new PipelineStageDraft(Guid.NewGuid(), "Received", ApplicationStage.New, 24, UserRole.Hr);
+        var second = new PipelineStageDraft(Guid.NewGuid(), "Recruiter review", ApplicationStage.Screening, 48, UserRole.Hr);
+        var third = new PipelineStageDraft(Guid.NewGuid(), "Manager review", ApplicationStage.Screening, 24, UserRole.HiringManager);
+        var last = new PipelineStageDraft(Guid.NewGuid(), "Rejected", ApplicationStage.Rejected, null, null);
+        var draft = new PipelineTemplateDraft("Standard hiring", [first, second, third, last],
+            [new(first.Id, second.Id), new(second.Id, third.Id), new(third.Id, last.Id)]);
+        const string route = "/api/v1/templates/pipeline";
+
+        Authorize(client, hr);
+        using var denied = await client.PostAsJsonAsync(route, draft, Json, cancellation);
+        Assert.Equal(HttpStatusCode.Forbidden, denied.StatusCode);
+        Authorize(client, admin);
+        using var unreachable = await client.PostAsJsonAsync(route, draft with { Transitions = [new(first.Id, second.Id)] }, Json, cancellation);
+        Assert.Equal(HttpStatusCode.BadRequest, unreachable.StatusCode);
+        Assert.Equal("invalid_pipeline", (await unreachable.Content.ReadFromJsonAsync<JsonElement>(cancellation)).GetProperty("code").GetString());
+        using var missingCanonical = await client.PostAsJsonAsync(route, draft with { Stages = [first with { CanonicalStage = null }, second, third, last] },
+            Json, cancellation);
+        Assert.Equal(HttpStatusCode.BadRequest, missingCanonical.StatusCode);
+        using var created = await client.PostAsJsonAsync(route, draft, Json, cancellation);
+        Assert.Equal(HttpStatusCode.Created, created.StatusCode);
+        var versionOne = await ReadAsync<PipelineTemplateDetail>(created, cancellation);
+        var detailPath = $"{route}/{versionOne.Id}";
+        Assert.Equal(detailPath, created.Headers.Location!.AbsolutePath);
+        Assert.Equal(1, versionOne.Version);
+
+        var update = new UpdatePipelineTemplateRequest(1, draft with { Name = "Updated hiring", Stages = [first, second, third with { SlaHours = 72 }, last] });
+        using var revised = await client.PatchAsJsonAsync(detailPath, update, Json, cancellation);
+        Assert.Equal(2, (await ReadAsync<PipelineTemplateDetail>(revised, cancellation)).Version);
+        using var stale = await client.PatchAsJsonAsync(detailPath, update, Json, cancellation);
+        Assert.Equal(HttpStatusCode.Conflict, stale.StatusCode);
+
+        Authorize(client, hr);
+        using var previous = await client.GetAsync($"{detailPath}?version=1", cancellation);
+        var old = await ReadAsync<PipelineTemplateDetail>(previous, cancellation);
+        Assert.Equal(draft.Stages, old.Draft.Stages);
+        Assert.Equal(versionOne.Draft.Transitions, old.Draft.Transitions);
+        using var latest = await client.GetAsync(detailPath, cancellation);
+        var current = await ReadAsync<PipelineTemplateDetail>(latest, cancellation);
+        Assert.Equal(72, current.Draft.Stages[2].SlaHours);
+        Assert.Equal(UserRole.HiringManager, current.Draft.Stages[2].AssigneeRole);
+        using var list = await client.GetAsync(route, cancellation);
+        Assert.Equal(2, Assert.Single((await ReadAsync<PagedResult<PipelineTemplateSummary>>(list, cancellation)).Items).Version);
+
+        Authorize(client, outsider);
+        using var hidden = await client.GetAsync(detailPath, cancellation);
+        Assert.Equal(HttpStatusCode.NotFound, hidden.StatusCode);
+        using var foreignList = await client.GetAsync(route, cancellation);
+        Assert.Empty((await ReadAsync<PagedResult<PipelineTemplateSummary>>(foreignList, cancellation)).Items);
+        Authorize(client, admin);
+        using var archived = await client.DeleteAsync($"{detailPath}?version=2", cancellation);
+        Assert.Equal(HttpStatusCode.NoContent, archived.StatusCode);
+        using var archivedVersion = await client.GetAsync($"{detailPath}?version=1", cancellation);
+        Assert.Equal(HttpStatusCode.NotFound, archivedVersion.StatusCode);
+        await using var scope = factory.Services.CreateAsyncScope();
+        var database = scope.ServiceProvider.GetRequiredService<SmartHireDbContext>();
+        Assert.Equal(3, await database.SecurityEvents.CountAsync(row => row.Code.StartsWith("pipeline_template_") && row.UserId == admin.User.Id,
+            cancellation));
+    }
+
     private static async Task<Guid> AddManualCandidateAsync(HttpClient client, Guid vacancyId, string displayName, string email,
         CancellationToken cancellation)
     {

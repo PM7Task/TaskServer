@@ -268,3 +268,22 @@ curl --fail --silent --show-error -H "Authorization: Bearer $replacement_token" 
   jq -e '.total == 3 and .items[1].statusReason == "candidate_merged" and .items[2].statusReason == "application_transferred"' >/dev/null
 curl --fail --silent --show-error -H "Authorization: Bearer $replacement_token" "$base/api/v1/applications/$transferred_id" |
   jq -e --arg vacancy "$transfer_vacancy" --arg id "$duplicate_id" '.vacancyId == $vacancy and .candidateId == $id and .canonicalStage == "new"' >/dev/null
+
+pipelines="$base/api/v1/templates/pipeline"
+start_stage="$(cat /proc/sys/kernel/random/uuid)"
+review_stage="$(cat /proc/sys/kernel/random/uuid)"
+pipeline_draft="$(jq -nc --arg start "$start_stage" --arg review "$review_stage" '{name:"Smoke pipeline",stages:[
+  {id:$start,name:"Received",canonicalStage:"new",slaHours:24,assigneeRole:"hr"},
+  {id:$review,name:"Manager review",canonicalStage:"screening",slaHours:48,assigneeRole:"hiringManager"}],
+  transitions:[{fromStageId:$start,toStageId:$review}]}')"
+pipeline_id="$(curl --fail --silent --show-error -H "Authorization: Bearer $admin_token" -H 'Content-Type: application/json' \
+  --data-binary "$pipeline_draft" "$pipelines" | jq -er 'select(.version == 1) | .id')"
+jq -nc --argjson draft "$pipeline_draft" '{version:1,draft:($draft | .stages[1].slaHours = 72)}' |
+  curl --fail --silent --show-error -H "Authorization: Bearer $admin_token" -H 'Content-Type: application/json' \
+    --request PATCH --data-binary @- "$pipelines/$pipeline_id" | jq -e '.version == 2 and .draft.stages[1].slaHours == 72' >/dev/null
+curl --fail --silent --show-error -H "Authorization: Bearer $replacement_token" "$pipelines/$pipeline_id?version=1" |
+  jq -e --arg start "$start_stage" --arg review "$review_stage" '.version == 1 and .draft.stages[1].slaHours == 48
+    and .draft.transitions == [{fromStageId:$start,toStageId:$review}]' >/dev/null
+code="$(curl --fail --silent --show-error -H "Authorization: Bearer $admin_token" --request DELETE \
+  --output /dev/null --write-out '%{http_code}' "$pipelines/$pipeline_id?version=2")"
+test "$code" = 204

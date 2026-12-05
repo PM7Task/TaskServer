@@ -35,6 +35,7 @@ public sealed class SmartHireDbContext(DbContextOptions<SmartHireDbContext> opti
         builder.ApplyConfiguration(new VacancyActivityConfiguration());
         VacancyPublicationConfiguration.Apply(builder);
         VacancyTemplateConfiguration.Apply(builder);
+        PipelineTemplateConfiguration.Apply(builder);
         ConfigureOrganizations(builder);
         builder.ApplyConfiguration(new DepartmentConfiguration());
         builder.ApplyConfiguration(new OrganizationCatalogConfiguration());
