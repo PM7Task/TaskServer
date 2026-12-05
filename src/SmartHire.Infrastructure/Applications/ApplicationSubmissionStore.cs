@@ -15,11 +15,11 @@ internal static class ApplicationSubmissionStore
     }
 
     public static async Task<CandidateApplication?> FindSubmissionAsync(this SmartHireDbContext database, Guid organizationId, Guid actorId,
-        Guid key, DateTimeOffset now, CancellationToken cancellationToken)
+        Guid key, DateTimeOffset now, CancellationToken cancellationToken, ApplicationSubmissionRoute route = ApplicationSubmissionRoute.Apply)
     {
         var entries = database.Set<StoredApplicationSubmission>().Where(row => row.OrganizationId == organizationId);
         await entries.Where(row => row.ExpiresAt <= now).ExecuteDeleteAsync(cancellationToken);
-        return await entries.AsNoTracking().Where(row => row.ActorId == actorId && row.Key == key).Select(row => row.Application)
+        return await entries.AsNoTracking().Where(row => row.ActorId == actorId && row.Route == route && row.Key == key).Select(row => row.Application)
             .SingleOrDefaultAsync(cancellationToken);
     }
 
@@ -37,11 +37,11 @@ internal static class ApplicationSubmissionStore
         existing.VacancyId == request.VacancyId && existing.PublicationId == request.PublicationId && existing.CandidateId == candidateId;
 
     public static CandidateApplication AddSubmission(this SmartHireDbContext database, Vacancy vacancy, Guid candidateId, Guid actorId,
-        Guid? publicationId, Guid key, DateTimeOffset now)
+        Guid? publicationId, Guid key, DateTimeOffset now, ApplicationSubmissionRoute route = ApplicationSubmissionRoute.Apply)
     {
         var created = new CandidateApplication(Guid.NewGuid(), vacancy.Id, vacancy.OrganizationId, candidateId, vacancy.Title, publicationId, now);
         database.Add(created);
-        database.Add(new StoredApplicationSubmission(vacancy.OrganizationId, actorId, candidateId, key, created.Id, now.AddHours(24)));
+        database.Add(new StoredApplicationSubmission(vacancy.OrganizationId, actorId, route, candidateId, key, created.Id, now.AddHours(24)));
         database.AddApplicationEvent(created);
         return created;
     }

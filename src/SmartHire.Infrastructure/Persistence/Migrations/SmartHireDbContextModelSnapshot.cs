@@ -334,11 +334,11 @@ namespace SmartHire.Infrastructure.Persistence.Migrations
 
                     b.HasIndex("UserId");
 
+                    b.HasIndex("OrganizationId", "IntakeVacancyId");
+
                     b.HasIndex("OrganizationId", "IntakeVacancyId", "Email")
                         .IsUnique()
                         .HasFilter("email IS NOT NULL");
-
-                    b.HasIndex("OrganizationId", "IntakeVacancyId");
 
                     b.ToTable("candidates", null, t =>
                         {
@@ -1227,6 +1227,11 @@ namespace SmartHire.Infrastructure.Persistence.Migrations
                         .HasColumnType("uuid")
                         .HasColumnName("actor_id");
 
+                    b.Property<string>("Route")
+                        .HasMaxLength(32)
+                        .HasColumnType("character varying(32)")
+                        .HasColumnName("route");
+
                     b.Property<Guid>("Key")
                         .HasColumnType("uuid")
                         .HasColumnName("key");
@@ -1243,7 +1248,7 @@ namespace SmartHire.Infrastructure.Persistence.Migrations
                         .HasColumnType("timestamp with time zone")
                         .HasColumnName("expires_at");
 
-                    b.HasKey("OrganizationId", "ActorId", "Key");
+                    b.HasKey("OrganizationId", "ActorId", "Route", "Key");
 
                     b.HasIndex("ActorId");
 

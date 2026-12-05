@@ -9,7 +9,9 @@ namespace SmartHire.Infrastructure.Persistence;
 internal sealed record StoredApplicationEvent(Guid ApplicationId, int Version, Guid StageId, ApplicationStage CanonicalStage,
     string? StatusReason, DateTimeOffset OccurredAt);
 
-internal sealed record StoredApplicationSubmission(Guid OrganizationId, Guid ActorId, Guid CandidateId, Guid Key, Guid ApplicationId,
+internal enum ApplicationSubmissionRoute { Apply, CandidateImport }
+
+internal sealed record StoredApplicationSubmission(Guid OrganizationId, Guid ActorId, ApplicationSubmissionRoute Route, Guid CandidateId, Guid Key, Guid ApplicationId,
     DateTimeOffset ExpiresAt)
 {
     public CandidateApplication Application { get; init; } = null!;
@@ -62,10 +64,11 @@ internal static class CandidateApplicationConfiguration
 
         var submission = model.Entity<StoredApplicationSubmission>();
         submission.ToTable("application_submissions");
-        submission.HasKey(row => new { row.OrganizationId, row.ActorId, row.Key });
+        submission.HasKey(row => new { row.OrganizationId, row.ActorId, row.Route, row.Key });
         submission.Property(row => row.OrganizationId).HasColumnName("organization_id");
         submission.Property(row => row.CandidateId).HasColumnName("candidate_id");
         submission.Property(row => row.ActorId).HasColumnName("actor_id");
+        submission.Property(row => row.Route).HasColumnName("route").HasConversion<string>().HasMaxLength(32);
         submission.Property(row => row.Key).HasColumnName("key");
         submission.Property(row => row.ApplicationId).HasColumnName("application_id");
         submission.Property(row => row.ExpiresAt).HasColumnName("expires_at");

@@ -47,6 +47,14 @@ public sealed class CandidateApplicationsController(ICandidateApplications appli
     public Task<IActionResult> CreateCandidate(CreateRecruitingCandidateRequest request, CancellationToken cancellationToken) =>
         ForActorAsync(actor => intake.CreateCandidateAsync(actor, request, cancellationToken), created: true);
 
+    [HttpPost("candidates/import")]
+    [RequestSizeLimit(512 * 1024)]
+    [ProducesResponseType<RecruitingCandidateImportResult>(StatusCodes.Status200OK)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status404NotFound)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status413PayloadTooLarge)]
+    public Task<IActionResult> ImportCandidates(ImportRecruitingCandidatesRequest request, CancellationToken cancellationToken) =>
+        ForActorAsync(actor => intake.ImportAsync(actor, request, cancellationToken));
+
     [HttpGet("me/applications")]
     [ProducesResponseType<PagedResult<CandidateApplicationDetail>>(StatusCodes.Status200OK)]
     public Task<IActionResult> List(CancellationToken cancellationToken,

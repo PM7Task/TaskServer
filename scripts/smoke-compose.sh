@@ -180,3 +180,17 @@ manual_id="$(jq -er --arg id "$manual_candidate" 'select(.candidateId == $id and
 submit_manual_application | jq -e --arg id "$manual_id" '.id == $id and .version == 1' >/dev/null
 curl --fail --silent --show-error -H "Authorization: Bearer $manager_token" "$base/api/v1/applications/$manual_id" |
   jq -e '.candidateDisplayName == "Manual smoke candidate" and (has("email") | not)' >/dev/null
+
+import_key="$(cat /proc/sys/kernel/random/uuid)"
+import_payload="$(jq -nc --arg vacancy "$vacancy_id" --arg key "$import_key" '{vacancyId:$vacancy,rows:[
+  {displayName:"Imported smoke candidate",email:"import-smoke@example.invalid",idempotencyKey:$key},
+  {displayName:"Invalid row",email:"bad email",idempotencyKey:$key}]}')"
+import_candidates() {
+  curl --fail --silent --show-error -H "Authorization: Bearer $replacement_token" -H 'Content-Type: application/json' \
+    --data-binary "$import_payload" "$base/api/v1/candidates/import"
+}
+import_result="$(import_candidates)"
+imported_id="$(jq -er 'select(.succeeded == 1 and .failed == 1 and .rows[1].errorCode == "invalid_input") | .rows[0].applicationId' <<<"$import_result")"
+import_candidates | jq -e --arg id "$imported_id" '.rows[0].applicationId == $id and .rows[0].row == 1' >/dev/null
+curl --fail --silent --show-error -H "Authorization: Bearer $manager_token" "$base/api/v1/applications/$imported_id" |
+  jq -e '.candidateDisplayName == "Imported smoke candidate" and .canonicalStage == "new"' >/dev/null

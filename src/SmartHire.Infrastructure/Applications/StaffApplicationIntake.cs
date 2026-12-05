@@ -1,3 +1,4 @@
+using System.ComponentModel.DataAnnotations;
 using Microsoft.EntityFrameworkCore;
 using SmartHire.Application.Applications;
 using SmartHire.Application.Common;
@@ -24,8 +25,7 @@ internal sealed class StaffApplicationIntake(SmartHireDbContext database, TimePr
 
         var email = request.Email.Trim().ToLowerInvariant();
         var name = request.DisplayName.Trim();
-        var existing = await database.Set<RecruitingCandidate>().AsNoTracking().SingleOrDefaultAsync(row =>
-            row.OrganizationId == vacancy.OrganizationId && row.IntakeVacancyId == vacancy.Id && row.Email == email, cancellationToken);
+        var existing = await FindCandidateAsync(vacancy, email, cancellationToken);
         if (existing is not null)
         {
             return string.Equals(existing.DisplayName, name, StringComparison.Ordinal)
@@ -33,10 +33,7 @@ internal sealed class StaffApplicationIntake(SmartHireDbContext database, TimePr
                 : new Result<RecruitingCandidateReceipt>.Failure("candidate_exists");
         }
 
-        var row = new RecruitingCandidate(vacancy.OrganizationId, Guid.NewGuid(), null, vacancy.Id, name, email,
-            clock.SubmissionTime());
-        database.Add(row);
-        audit.AddEvent("candidate_created_by_hr", true, actor.UserId, actor.SessionId, vacancy.OrganizationId);
+        var row = AddCandidate(actor, vacancy, name, email, clock.SubmissionTime());
         return CandidateResult(row, vacancy.Id);
     }, cancellationToken);
 
@@ -89,6 +86,129 @@ internal sealed class StaffApplicationIntake(SmartHireDbContext database, TimePr
             audit.AddEvent("application_created_by_hr", true, actor.UserId, actor.SessionId, vacancy.OrganizationId);
             return Submitted(created, candidate.DisplayName);
         }, cancellationToken);
+    }
+
+    public async Task<Result<RecruitingCandidateImportResult>> ImportAsync(SessionActor actor, ImportRecruitingCandidatesRequest request,
+        CancellationToken cancellationToken)
+    {
+        if (!actor.CanReadVacancies() || actor.Role != UserRole.Hr)
+        {
+            return new Result<RecruitingCandidateImportResult>.Failure("forbidden");
+        }
+
+        if (request.VacancyId == Guid.Empty)
+        {
+            return new Result<RecruitingCandidateImportResult>.Failure("invalid_input");
+        }
+
+        if (!await database.VacanciesVisibleTo(actor).AnyAsync(row => row.Id == request.VacancyId, cancellationToken))
+        {
+            return new Result<RecruitingCandidateImportResult>.Failure("not_found");
+        }
+
+        var report = new RecruitingCandidateImportRowResult[request.Rows.Length];
+        var succeeded = 0;
+        for (var index = 0; index < report.Length; index++)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            var rowNumber = index + 1;
+            var row = request.Rows[index];
+            var input = new CreateRecruitingCandidateRequest(request.VacancyId, row?.DisplayName ?? "", row?.Email ?? "");
+            if (!Validator.TryValidateObject(input, new ValidationContext(input), null, validateAllProperties: true))
+            {
+                report[index] = new(rowNumber, null, null, "invalid_input");
+                continue;
+            }
+
+            if (!Guid.TryParseExact(row?.IdempotencyKey, "D", out var key) || key == Guid.Empty)
+            {
+                report[index] = new(rowNumber, null, null, "invalid_idempotency_key");
+                continue;
+            }
+
+            Guid? publication = null;
+            if (row?.PublicationId is string publicationId)
+            {
+                if (!Guid.TryParseExact(publicationId, "D", out var parsed) || parsed == Guid.Empty)
+                {
+                    report[index] = new(rowNumber, null, null, "invalid_publication");
+                    continue;
+                }
+
+                publication = parsed;
+            }
+
+            var imported = await WriteAsync<CandidateApplication>(actor, request.VacancyId,
+                vacancy => ImportRowAsync(actor, vacancy, input.DisplayName.Trim(), input.Email.Trim().ToLowerInvariant(),
+                    key, publication, cancellationToken), cancellationToken);
+            if (imported is Result<CandidateApplication>.Success success)
+            {
+                report[index] = new(rowNumber, success.Value.CandidateId, success.Value.Id, null);
+                succeeded++;
+            }
+            else
+            {
+                report[index] = new(rowNumber, null, null, ((Result<CandidateApplication>.Failure)imported).Code);
+            }
+        }
+
+        return new Result<RecruitingCandidateImportResult>.Success(new(succeeded, report.Length - succeeded, report));
+    }
+
+    private async Task<Result<CandidateApplication>> ImportRowAsync(SessionActor actor, Vacancy vacancy, string name, string email,
+        Guid key, Guid? publication, CancellationToken cancellationToken)
+    {
+        var now = clock.SubmissionTime();
+        var candidate = await FindCandidateAsync(vacancy, email, cancellationToken);
+        var original = await database.FindSubmissionAsync(vacancy.OrganizationId, actor.UserId, key, now, cancellationToken,
+            ApplicationSubmissionRoute.CandidateImport);
+        if (original is not null)
+        {
+            return candidate is not null && candidate.Id == original.CandidateId && vacancy.Id == original.VacancyId
+                && publication == original.PublicationId && string.Equals(name, candidate.DisplayName, StringComparison.Ordinal)
+                ? new Result<CandidateApplication>.Success(original)
+                : new Result<CandidateApplication>.Failure("idempotency_conflict");
+        }
+
+        if (!IsOpen(vacancy))
+        {
+            return new Result<CandidateApplication>.Failure("invalid_transition");
+        }
+
+        if (!await database.IsValidPublicationAsync(vacancy, publication, cancellationToken))
+        {
+            return new Result<CandidateApplication>.Failure("invalid_publication");
+        }
+
+        if (candidate is not null)
+        {
+            if (!string.Equals(name, candidate.DisplayName, StringComparison.Ordinal))
+            {
+                return new Result<CandidateApplication>.Failure("candidate_exists");
+            }
+
+            if (await database.HasActiveApplicationAsync(vacancy.OrganizationId, candidate.Id, vacancy.Id, cancellationToken))
+            {
+                return new Result<CandidateApplication>.Failure("application_exists");
+            }
+        }
+
+        candidate ??= AddCandidate(actor, vacancy, name, email, now);
+        var created = database.AddSubmission(vacancy, candidate.Id, actor.UserId, publication, key, now, ApplicationSubmissionRoute.CandidateImport);
+        audit.AddEvent("application_imported_by_hr", true, actor.UserId, actor.SessionId, vacancy.OrganizationId);
+        return new Result<CandidateApplication>.Success(created);
+    }
+
+    private Task<RecruitingCandidate?> FindCandidateAsync(Vacancy vacancy, string email, CancellationToken cancellationToken) =>
+        database.Set<RecruitingCandidate>().AsNoTracking().SingleOrDefaultAsync(row => row.OrganizationId == vacancy.OrganizationId
+            && row.IntakeVacancyId == vacancy.Id && row.Email == email, cancellationToken);
+
+    private RecruitingCandidate AddCandidate(SessionActor actor, Vacancy vacancy, string name, string email, DateTimeOffset now)
+    {
+        var candidate = new RecruitingCandidate(vacancy.OrganizationId, Guid.NewGuid(), null, vacancy.Id, name, email, now);
+        database.Add(candidate);
+        audit.AddEvent("candidate_created_by_hr", true, actor.UserId, actor.SessionId, vacancy.OrganizationId);
+        return candidate;
     }
 
     private async Task<Result<T>> WriteAsync<T>(SessionActor actor, Guid vacancyId, Func<Vacancy, Task<Result<T>>> operation,

@@ -15,6 +15,7 @@ using SmartHire.Application.Identity;
 using SmartHire.Application.Organizations;
 using SmartHire.Application.Vacancies;
 using SmartHire.Domain.Applications;
+using SmartHire.Domain.Candidates;
 using SmartHire.Domain.Identity;
 using SmartHire.Domain.Organizations;
 using SmartHire.Domain.Vacancies;
@@ -1288,6 +1289,79 @@ public sealed class AccountWorkflowTests
         Authorize(client, hr);
         using var staff = await client.GetAsync($"/api/v1/applications/{applicationId}", cancellation);
         Assert.Equal(candidate.User.Id, (await ReadAsync<StaffApplicationDetail>(staff, cancellation)).CandidateId);
+    }
+
+    [Fact(SkipUnless = nameof(DatabaseAvailable), Skip = "Requires Docker or a disposable PostgreSQL instance.")]
+    public async Task CandidateImportCommitsValidRowsAndReplaysThemWithoutDuplicates()
+    {
+        var cancellation = TestContext.Current.CancellationToken;
+        await using var postgres = await PostgresTestDatabase.StartAsync(cancellation);
+        using var mailbox = new TestMailbox();
+        await using var application = new WebApplicationFactory<Program>();
+        await using var factory = Configure(application, postgres, mailbox);
+        var password = Password();
+        await PrepareAsync(factory, password, cancellation);
+        using var client = factory.CreateClient();
+        var hr = await LoginAsync(client, "hr@example.invalid", password, cancellation);
+        var manager = await LoginAsync(client, "manager@example.invalid", password, cancellation);
+        var outsider = await LoginAsync(client, "second-hr@example.invalid", password, cancellation);
+        var vacancy = await CreatePublishedVacancyAsync(client, hr, manager, cancellation);
+
+        const string route = "/api/v1/candidates/import";
+        var key = Guid.NewGuid();
+        var valid = new ImportRecruitingCandidateRow("Imported applicant", "IMPORTED@EXAMPLE.INVALID", key.ToString());
+        var unknownSource = new ImportRecruitingCandidateRow("Invalid source", "missing-source@example.invalid", Guid.NewGuid().ToString(),
+            Guid.NewGuid().ToString());
+        var another = new ImportRecruitingCandidateRow("Another applicant", "another-import@example.invalid", Guid.NewGuid().ToString());
+        var request = new ImportRecruitingCandidatesRequest(vacancy.Id,
+            [valid, null, unknownSource, valid with { IdempotencyKey = "bad" }, another, valid with { IdempotencyKey = Guid.NewGuid().ToString() }]);
+
+        Authorize(client, manager);
+        using var managerDenied = await client.PostAsJsonAsync(route, request, Json, cancellation);
+        Assert.Equal(HttpStatusCode.Forbidden, managerDenied.StatusCode);
+        Authorize(client, outsider);
+        using var hiddenVacancy = await client.PostAsJsonAsync(route, request, Json, cancellation);
+        Assert.Equal(HttpStatusCode.NotFound, hiddenVacancy.StatusCode);
+
+        Authorize(client, hr);
+        using var empty = await client.PostAsJsonAsync(route, request with { Rows = [] }, Json, cancellation);
+        Assert.Equal(HttpStatusCode.BadRequest, empty.StatusCode);
+        using var oversized = await client.PostAsJsonAsync(route,
+            request with { Rows = Enumerable.Repeat<ImportRecruitingCandidateRow?>(valid, 101).ToArray() }, Json, cancellation);
+        Assert.Equal(HttpStatusCode.BadRequest, oversized.StatusCode);
+
+        using var manualCandidateResponse = await client.PostAsJsonAsync("/api/v1/candidates",
+            new CreateRecruitingCandidateRequest(vacancy.Id, "Manual record", "manual-before-import@example.invalid"), Json, cancellation);
+        var manual = await ReadAsync<RecruitingCandidateReceipt>(manualCandidateResponse, cancellation);
+        using var manualApplication = await SubmitApplicationAsync(client, new ApplyForVacancyRequest(vacancy.Id, CandidateId: manual.Id),
+            key, cancellation);
+        Assert.Equal(HttpStatusCode.Created, manualApplication.StatusCode);
+
+        using var imported = await client.PostAsJsonAsync(route, request, Json, cancellation);
+        var result = await ReadAsync<RecruitingCandidateImportResult>(imported, cancellation);
+        Assert.Equal(2, result.Succeeded);
+        Assert.Equal(4, result.Failed);
+        Assert.Equal(Enumerable.Range(1, 6), result.Rows.Select(row => row.Row));
+        Assert.NotNull(result.Rows[0].ApplicationId);
+        Assert.Equal(["invalid_input", "invalid_publication", "invalid_idempotency_key", "application_exists"],
+            result.Rows.Where(row => row.ErrorCode is not null).Select(row => row.ErrorCode));
+
+        using var replayed = await client.PostAsJsonAsync(route, request, Json, cancellation);
+        Assert.Equal(result.Rows, (await ReadAsync<RecruitingCandidateImportResult>(replayed, cancellation)).Rows);
+        using var changed = await client.PostAsJsonAsync(route, request with { Rows = [valid with { DisplayName = "Changed" }] }, Json, cancellation);
+        Assert.Equal("idempotency_conflict", Assert.Single((await ReadAsync<RecruitingCandidateImportResult>(changed, cancellation)).Rows).ErrorCode);
+
+        await VacancyActionAsync(client, hr, $"/api/v1/vacancies/{vacancy.Id}", "pause", vacancy.Version, cancellation);
+        using var paused = await client.PostAsJsonAsync(route, request with { Rows = [valid, unknownSource] }, Json, cancellation);
+        var afterPause = await ReadAsync<RecruitingCandidateImportResult>(paused, cancellation);
+        Assert.Equal(result.Rows[0], afterPause.Rows[0]);
+        Assert.Equal("invalid_transition", afterPause.Rows[1].ErrorCode);
+
+        await using var scope = factory.Services.CreateAsyncScope();
+        var database = scope.ServiceProvider.GetRequiredService<SmartHireDbContext>();
+        Assert.Equal(3, await database.Set<RecruitingCandidate>().CountAsync(row => row.IntakeVacancyId == vacancy.Id, cancellation));
+        Assert.Equal(3, await database.Set<CandidateApplication>().CountAsync(row => row.VacancyId == vacancy.Id, cancellation));
+        Assert.Equal(2, await database.SecurityEvents.CountAsync(row => row.Code == "application_imported_by_hr" && row.UserId == hr.User.Id, cancellation));
     }
 
     private static async Task<StaffVacancyDetail> CreatePublishedVacancyAsync(HttpClient client, AuthResponse hr, AuthResponse manager,
