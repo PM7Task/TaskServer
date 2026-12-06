@@ -365,3 +365,15 @@ Compose smoke подтвердил пакетный переход, частич
 Прошли `dotnet build SmartHire.slnx -c Release --no-restore`, `dotnet test SmartHire.slnx -c Release --no-build` (56 тестов, из них 41 интеграционный на PostgreSQL), `dotnet format SmartHire.slnx --no-restore --verify-no-changes`, `dotnet ef migrations has-pending-model-changes` и `bash -n scripts/smoke-compose.sh`. Сборка подтвердила прежний OpenAPI.
 
 Следующий срез BE-012 — лента задач с учётом роли и назначений.
+
+Compose smoke подтвердил создание уведомлений после HTTP-запросов и обработку очереди. [GitHub Actions](https://github.com/PM7Task/TaskServer/actions/runs/47619887146).
+
+## 6 декабря 2026 года — BE-012, лента задач
+
+Добавлен `GET /api/v1/me/tasks` с пагинацией и фильтром по просрочке. Лента рассчитывается для активного контекста по профилю кандидата, состоянию организации, назначенным вакансиям и откликам. Интервьюер получает краткую задачу по собственному назначению. Назначение не расширяет доступ к карточке отклика.
+
+Сценарий `MyTasksReevaluateAllRolesWithoutWideningObjectAccess` проверяет пять ролей, вторую организацию, просрочку, пагинацию и исчезновение выполненных задач. Compose smoke включает проверку HTTP-ленты на пяти аккаунтах и появление и исчезновение согласования вакансии.
+
+Прошли `dotnet build SmartHire.slnx -c Release --no-restore`, `dotnet test SmartHire.slnx -c Release --no-build` (57 тестов, из них 42 интеграционных на PostgreSQL), `dotnet format SmartHire.slnx --no-restore --verify-no-changes`, `dotnet ef migrations has-pending-model-changes` и `bash -n scripts/smoke-compose.sh`. OpenAPI содержит все 101 доступную операцию из плана. Лента не требует миграции.
+
+Следующий этап BE-013 — интервью, участники и расписание.

@@ -31,6 +31,7 @@ public static class IdentityConfiguration
         services.AddScoped<IAuthSessions>(provider => provider.GetRequiredService<AuthSessions>());
         services.AddScoped<IAccountWorkflows, AccountWorkflows>();
         services.AddScoped<IAccountQueries, AccountQueries>();
+        services.AddScoped<IMyTasks, MyTasks>();
         services.AddScoped<IAccountProfile, AccountProfile>();
         services.AddScoped<IAccountConsents, AccountConsents>();
         services.AddScoped<IOrganizationStructure, OrganizationStructure>();

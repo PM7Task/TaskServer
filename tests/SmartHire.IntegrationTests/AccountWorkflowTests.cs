@@ -2433,6 +2433,107 @@ public sealed class AccountWorkflowTests
         }
     }
 
+    [Fact(SkipUnless = nameof(DatabaseAvailable), Skip = "Requires Docker or a disposable PostgreSQL instance.")]
+    public async Task MyTasksReevaluateAllRolesWithoutWideningObjectAccess()
+    {
+        var cancellation = TestContext.Current.CancellationToken;
+        await using var postgres = await PostgresTestDatabase.StartAsync(cancellation);
+        using var mailbox = new TestMailbox();
+        await using var application = new WebApplicationFactory<Program>();
+        await using var factory = Configure(application, postgres, mailbox);
+        var password = Password();
+        await PrepareAsync(factory, password, cancellation);
+        using var client = factory.CreateClient();
+        var hr = await LoginAsync(client, "hr@example.invalid", password, cancellation);
+        var manager = await LoginAsync(client, "manager@example.invalid", password, cancellation);
+        var interviewer = await LoginAsync(client, "interviewer@example.invalid", password, cancellation);
+        var admin = await LoginAsync(client, "admin@example.invalid", password, cancellation);
+        var candidate = await LoginAsync(client, "candidate@example.invalid", password, cancellation);
+        var outsider = await LoginAsync(client, "second-hr@example.invalid", password, cancellation);
+        const string feed = "/api/v1/me/tasks";
+
+        Authorize(client, null);
+        using var anonymous = await client.GetAsync(feed, cancellation);
+        Assert.Equal(HttpStatusCode.Unauthorized, anonymous.StatusCode);
+        Assert.Equal(MyTaskKind.CompleteResume, Assert.Single((await TasksAsync(candidate)).Items).Kind);
+        using var complete = await client.PatchAsJsonAsync("/api/v1/me",
+            new UpdateMyProfileRequest(null, new CandidateProfileUpdate(null, "Reviewed resume")), Json, cancellation);
+        Assert.Equal(HttpStatusCode.OK, complete.StatusCode);
+        Assert.Empty((await TasksAsync(candidate)).Items);
+        var setup = Assert.Single((await TasksAsync(admin)).Items);
+        Assert.Equal(MyTaskKind.CreateDepartment, setup.Kind);
+        using var department = await client.PostAsJsonAsync($"/api/v1/organizations/{setup.EntityId}/departments",
+            new CreateDepartmentRequest("HR operations", null), Json, cancellation);
+        Assert.Equal(HttpStatusCode.Created, department.StatusCode);
+        Assert.Empty((await TasksAsync(admin)).Items);
+
+        Authorize(client, hr);
+        var vacancyRequest = new CreateVacancyRequest(manager.Context.MembershipId!.Value, "Task feed vacancy", "Almaty", EmploymentType.FullTime,
+            new VacancyContentRequest("Task feed", [], [], []));
+        using var created = await client.PostAsJsonAsync("/api/v1/vacancies", vacancyRequest, Json, cancellation);
+        var vacancy = await ReadAsync<StaffVacancyDetail>(created, cancellation);
+        var vacancyPath = $"/api/v1/vacancies/{vacancy.Id}";
+        var submit = Assert.Single((await TasksAsync(hr, "?page=1&pageSize=1")).Items);
+        Assert.Equal((MyTaskKind.SubmitVacancy, vacancy.Id), (submit.Kind, submit.EntityId));
+        Assert.Empty((await TasksAsync(hr, "?page=2&pageSize=1")).Items);
+        var pending = await VacancyActionAsync(client, hr, vacancyPath, "submit", vacancy.Version, cancellation);
+        var approval = Assert.Single((await TasksAsync(manager)).Items);
+        Assert.Equal((MyTaskKind.ApproveVacancy, vacancy.Id), (approval.Kind, approval.EntityId));
+        Assert.Empty((await TasksAsync(outsider)).Items);
+        var approved = await VacancyActionAsync(client, manager, vacancyPath, "approve", pending.Version, cancellation);
+        Assert.Equal(MyTaskKind.PublishVacancy, Assert.Single((await TasksAsync(hr)).Items).Kind);
+        await VacancyActionAsync(client, hr, vacancyPath, "publish", approved.Version, cancellation);
+        Assert.Empty((await TasksAsync(manager)).Items);
+
+        var entry = new PipelineStageDraft(Guid.NewGuid(), "New", ApplicationStage.New, null, UserRole.Hr);
+        var interview = new PipelineStageDraft(Guid.NewGuid(), "Interview review", ApplicationStage.Interview, 24, UserRole.Interviewer);
+        Authorize(client, admin);
+        using var templateResponse = await client.PostAsJsonAsync("/api/v1/templates/pipeline",
+            new PipelineTemplateDraft("Tasks pipeline", [entry, interview], [new(entry.Id, interview.Id)]), Json, cancellation);
+        var template = await ReadAsync<PipelineTemplateDetail>(templateResponse, cancellation);
+        Authorize(client, hr);
+        using var attached = await client.PatchAsJsonAsync($"{vacancyPath}/pipeline", new AssignVacancyPipelineRequest(0, template.Id, 1), Json, cancellation);
+        Assert.Equal(HttpStatusCode.OK, attached.StatusCode);
+        Authorize(client, candidate);
+        using var applicationResponse = await SubmitApplicationAsync(client, new ApplyForVacancyRequest(vacancy.Id), Guid.NewGuid(), cancellation);
+        var item = await ReadAsync<CandidateApplicationDetail>(applicationResponse, cancellation);
+        var review = Assert.Single((await TasksAsync(hr)).Items);
+        Assert.Equal((MyTaskKind.ReviewApplication, item.Id), (review.Kind, review.EntityId));
+        using var transitioned = await client.PostAsJsonAsync($"/api/v1/applications/{item.Id}/transition",
+            new TransitionApplicationRequest(interview.Id, 1), Json, cancellation);
+        Assert.Equal(HttpStatusCode.OK, transitioned.StatusCode);
+        Assert.Empty((await TasksAsync(interviewer)).Items);
+        Authorize(client, hr);
+        using var assigned = await client.PatchAsJsonAsync($"/api/v1/applications/{item.Id}/stage-assignee",
+            new AssignApplicationStageRequest(2, interviewer.Context.MembershipId, "Prepare panel"), Json, cancellation);
+        Assert.Equal(HttpStatusCode.OK, assigned.StatusCode);
+        await using var scope = factory.Services.CreateAsyncScope();
+        var database = scope.ServiceProvider.GetRequiredService<SmartHireDbContext>();
+        var yesterday = DateTimeOffset.UtcNow.AddDays(-1);
+        await database.Database.ExecuteSqlInterpolatedAsync($"UPDATE applications SET stage_due_at = {yesterday} WHERE id = {item.Id}", cancellation);
+        var interviewerTask = Assert.Single((await TasksAsync(interviewer, "?overdueOnly=true")).Items);
+        Assert.Equal(MyTaskKind.PrepareInterview, interviewerTask.Kind);
+        Assert.True(interviewerTask.Overdue);
+        Assert.Null(interviewerTask.EntityId);
+        using var forbidden = await client.GetAsync($"/api/v1/applications/{item.Id}", cancellation);
+        Assert.Equal(HttpStatusCode.Forbidden, forbidden.StatusCode);
+        Assert.Equal(MyTaskKind.DecideApplication, Assert.Single((await TasksAsync(manager, "?overdueOnly=true")).Items).Kind);
+        Assert.Empty((await TasksAsync(candidate)).Items);
+        Assert.Empty((await TasksAsync(outsider, "?overdueOnly=true")).Items);
+        Authorize(client, candidate);
+        using var withdrawn = await client.PostAsJsonAsync($"/api/v1/applications/{item.Id}/withdraw", new WithdrawApplicationRequest(3), Json, cancellation);
+        Assert.Equal(HttpStatusCode.OK, withdrawn.StatusCode);
+        Assert.Empty((await TasksAsync(interviewer)).Items);
+        Assert.Empty((await TasksAsync(manager)).Items);
+
+        async Task<PagedResult<MyTask>> TasksAsync(AuthResponse actor, string query = "")
+        {
+            Authorize(client, actor);
+            using var response = await client.GetAsync(feed + query, cancellation);
+            return await ReadAsync<PagedResult<MyTask>>(response, cancellation);
+        }
+    }
+
     private static async Task<Guid> AddManualCandidateAsync(HttpClient client, Guid vacancyId, string displayName, string email,
         CancellationToken cancellation)
     {

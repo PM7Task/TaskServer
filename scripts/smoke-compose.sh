@@ -51,6 +51,11 @@ for pair in candidate:candidate hr:hr manager:hiringManager interviewer:intervie
   token="$(jq -er --arg role "$role" 'select(.context.role == $role) | .accessToken' <<<"$session")"
   curl --fail --silent --show-error -H "Authorization: Bearer $token" "$base/api/v1/me" |
     jq -e --arg role "$role" '.context.role == $role and (.allowedActions | length > 0)' >/dev/null
+  curl --fail --silent --show-error -H "Authorization: Bearer $token" "$base/api/v1/me/tasks?pageSize=1" |
+    jq -e --arg role "$role" '.pageSize == 1 and (.items | type == "array") and
+      (if $role == "candidate" then .items[0].kind == "completeResume"
+       elif $role == "admin" then .items[0].kind == "createDepartment"
+       else .total == 0 end)' >/dev/null
   printf 'Verified real HTTP login and /me for %s\n' "$role"
   case "$role" in
     candidate) candidate_token="$token" ;;
@@ -81,11 +86,15 @@ change_vacancy() {
 }
 
 change_vacancy "$hr_token" submit 1 pendingApproval
+curl --fail --silent --show-error -H "Authorization: Bearer $manager_token" "$base/api/v1/me/tasks" |
+  jq -e --arg id "$vacancy_id" 'any(.items[]; .kind == "approveVacancy" and .entityId == $id)' >/dev/null
 change_vacancy "$manager_token" approve 2 approved
 public_card="$base/api/v1/public/vacancies/$vacancy_id"
 code="$(curl --silent --show-error --output /dev/null --write-out '%{http_code}' "$public_card")"
 test "$code" = 404
 change_vacancy "$hr_token" publish 3 published
+curl --fail --silent --show-error -H "Authorization: Bearer $manager_token" "$base/api/v1/me/tasks" |
+  jq -e --arg id "$vacancy_id" 'all(.items[]; .entityId != $id)' >/dev/null
 curl --fail --silent --show-error "$public_card" | jq -e '.status == "published" and .title == "Smoke vacancy"' >/dev/null
 
 channels="$vacancy_path/$vacancy_id/publications"
