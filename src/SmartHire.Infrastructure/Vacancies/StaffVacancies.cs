@@ -78,7 +78,7 @@ internal sealed class StaffVacancies(SmartHireDbContext database, TimeProvider c
             return new Result<StaffVacancyDetail>.Failure("invalid_department");
         }
 
-        if (!await AssignmentAppliesAsync(organizationId, departmentId, request.HiringManagerMembershipId, UserRole.HiringManager, cancellationToken))
+        if (!await database.AssignmentAppliesAsync(organizationId, departmentId, request.HiringManagerMembershipId, UserRole.HiringManager, cancellationToken))
         {
             return new Result<StaffVacancyDetail>.Failure("invalid_hiring_manager");
         }
@@ -125,7 +125,7 @@ internal sealed class StaffVacancies(SmartHireDbContext database, TimeProvider c
         }
 
         var managerId = request.HiringManagerMembershipId ?? vacancy.HiringManagerMembershipId;
-        if (managerId is not Guid manager || !await AssignmentAppliesAsync(vacancy.OrganizationId, vacancy.DepartmentId, manager,
+        if (managerId is not Guid manager || !await database.AssignmentAppliesAsync(vacancy.OrganizationId, vacancy.DepartmentId, manager,
             UserRole.HiringManager, cancellationToken))
         {
             return "invalid_hiring_manager";
@@ -171,7 +171,7 @@ internal sealed class StaffVacancies(SmartHireDbContext database, TimeProvider c
             return new Result<bool>.Failure("invalid_transition");
         }
 
-        if (!await AssignmentAppliesAsync(organizationId, vacancy.DepartmentId, recruiterMembershipId, UserRole.Hr, cancellationToken))
+        if (!await database.AssignmentAppliesAsync(organizationId, vacancy.DepartmentId, recruiterMembershipId, UserRole.Hr, cancellationToken))
         {
             return new Result<bool>.Failure("invalid_recruiter");
         }
@@ -203,7 +203,7 @@ internal sealed class StaffVacancies(SmartHireDbContext database, TimeProvider c
             if ((action == VacancyAction.Submit && vacancy.Status == VacancyStatus.Draft
                 || action == VacancyAction.Reopen && vacancy.Status == VacancyStatus.Closed)
                 && (vacancy.HiringManagerMembershipId is not Guid managerId
-                    || !await AssignmentAppliesAsync(vacancy.OrganizationId, vacancy.DepartmentId, managerId, UserRole.HiringManager, cancellationToken)))
+                    || !await database.AssignmentAppliesAsync(vacancy.OrganizationId, vacancy.DepartmentId, managerId, UserRole.HiringManager, cancellationToken)))
             {
                 return "invalid_hiring_manager";
             }
@@ -291,15 +291,6 @@ internal sealed class StaffVacancies(SmartHireDbContext database, TimeProvider c
         {
             return new Result<StaffVacancyDetail>.Failure("version_conflict");
         }
-    }
-
-    private async Task<bool> AssignmentAppliesAsync(Guid organizationId, Guid? departmentId, Guid membershipId, UserRole role,
-        CancellationToken cancellationToken)
-    {
-        var member = await database.Memberships.AsNoTracking().SingleOrDefaultAsync(row => row.Id == membershipId
-            && row.OrganizationId == organizationId && row.Role == role && row.IsActive, cancellationToken);
-        return member is not null && (member.DepartmentId is null || departmentId.HasValue
-            && await database.DepartmentsInScope(organizationId, member.DepartmentId).AnyAsync(row => row.Id == departmentId, cancellationToken));
     }
 
     private static Result<StaffVacancyDetail> Success(Vacancy row, string companyName) => new Result<StaffVacancyDetail>.Success(new(

@@ -223,6 +223,10 @@
     "/api/v1/applications/{id}/timeline": {
       "get": {"tags":["Applications"],"x-implementation-status":"available","parameters":[{"name":"id","in":"path","required":true,"schema":{"type":"string","format":"uuid"}}],"responses":{"default":{"$ref":"#/components/responses/SeeRuntimeContract"}}}
     },
+    "/api/v1/applications/{id}/stage-assignee": {
+      "get": {"tags":["Applications"],"x-implementation-status":"available","parameters":[{"name":"id","in":"path","required":true,"schema":{"type":"string","format":"uuid"}}],"responses":{"default":{"$ref":"#/components/responses/SeeRuntimeContract"}}},
+      "patch": {"tags":["Applications"],"x-implementation-status":"available","parameters":[{"name":"id","in":"path","required":true,"schema":{"type":"string","format":"uuid"}}],"responses":{"default":{"$ref":"#/components/responses/SeeRuntimeContract"}}}
+    },
     "/api/v1/applications/{id}/transition": {
       "post": {"tags":["Applications"],"x-implementation-status":"available","parameters":[{"name":"id","in":"path","required":true,"schema":{"type":"string","format":"uuid"}}],"responses":{"default":{"$ref":"#/components/responses/SeeRuntimeContract"}}}
     },

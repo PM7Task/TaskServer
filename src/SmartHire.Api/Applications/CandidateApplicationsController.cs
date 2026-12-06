@@ -20,7 +20,8 @@ namespace SmartHire.Api.Applications;
 [ProducesResponseType<ProblemDetails>(StatusCodes.Status401Unauthorized)]
 [ProducesResponseType<ProblemDetails>(StatusCodes.Status403Forbidden)]
 public sealed class CandidateApplicationsController(ICandidateApplications applications, IStaffApplications staffApplications,
-    IStaffApplicationIntake intake, IApplicationTransfers transfers, IApplicationTransitions transitions, IApplicationDecisions decisions) : ControllerBase
+    IStaffApplicationIntake intake, IApplicationTransfers transfers, IApplicationTransitions transitions, IApplicationDecisions decisions,
+    IStageAssignments stageAssignments) : ControllerBase
 {
     [HttpPost("applications")]
     [ProducesResponseType<CandidateApplicationDetail>(StatusCodes.Status201Created)]
@@ -148,6 +149,21 @@ public sealed class CandidateApplicationsController(ICandidateApplications appli
     [ProducesResponseType<ProblemDetails>(StatusCodes.Status409Conflict)]
     public Task<IActionResult> Decide(Guid id, ApplicationDecisionRequest request, CancellationToken cancellationToken) =>
         ForActorAsync(actor => decisions.DecideAsync(actor, id, request, cancellationToken));
+
+    [HttpPatch("applications/{id:guid}/stage-assignee")]
+    [ProducesResponseType<StageAssignmentReceipt>(StatusCodes.Status200OK)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status404NotFound)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status409Conflict)]
+    public Task<IActionResult> AssignStage(Guid id, AssignApplicationStageRequest request, CancellationToken cancellationToken) =>
+        ForActorAsync(actor => stageAssignments.AssignAsync(actor, id, request, cancellationToken));
+
+    [HttpGet("applications/{id:guid}/stage-assignee")]
+    [ProducesResponseType<PagedResult<StageAssignmentEvent>>(StatusCodes.Status200OK)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status404NotFound)]
+    public Task<IActionResult> StageAssignmentsHistory(Guid id, CancellationToken cancellationToken,
+        [FromQuery, Range(1, int.MaxValue)] int page = PageRequest.DefaultPage,
+        [FromQuery, Range(1, PageRequest.MaxPageSize)] int pageSize = PageRequest.DefaultPageSize) =>
+        ForActorAsync(actor => stageAssignments.HistoryAsync(actor, id, new PageRequest { Page = page, PageSize = pageSize }, cancellationToken));
 
     private async Task<IActionResult> ForActorAsync<T>(Func<SessionActor, Task<Result<T>>> run, bool created = false)
     {

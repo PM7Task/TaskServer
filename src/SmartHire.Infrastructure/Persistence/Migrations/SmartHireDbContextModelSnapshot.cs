@@ -197,6 +197,10 @@ namespace SmartHire.Infrastructure.Persistence.Migrations
                         .HasColumnType("character varying(1000)")
                         .HasColumnName("rejection_reason");
 
+                    b.Property<Guid?>("StageAssigneeMembershipId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("stage_assignee_membership_id");
+
                     b.Property<string>("StageAssigneeRole")
                         .HasMaxLength(32)
                         .HasColumnType("character varying(32)")
@@ -242,6 +246,8 @@ namespace SmartHire.Infrastructure.Persistence.Migrations
 
                     b.HasIndex("OrganizationId", "CandidateId");
 
+                    b.HasIndex("OrganizationId", "StageAssigneeMembershipId");
+
                     b.HasIndex("CandidateId", "UpdatedAt", "Id");
 
                     b.HasIndex("OrganizationId", "CanonicalStage", "UpdatedAt");
@@ -255,6 +261,8 @@ namespace SmartHire.Infrastructure.Persistence.Migrations
                             t.HasCheckConstraint("ck_applications_dates", "updated_at >= created_at");
 
                             t.HasCheckConstraint("ck_applications_pipeline_entry", "num_nonnulls(pipeline_template_id, pipeline_template_version, pipeline_entry_stage_id) IN (0, 3)");
+
+                            t.HasCheckConstraint("ck_applications_stage_assignee", "stage_assignee_membership_id IS NULL OR stage_assignee_role IS NOT NULL");
 
                             t.HasCheckConstraint("ck_applications_version", "version >= 1");
                         });
@@ -1790,6 +1798,62 @@ namespace SmartHire.Infrastructure.Persistence.Migrations
                         });
                 });
 
+            modelBuilder.Entity("SmartHire.Infrastructure.Persistence.StoredStageAssignment", b =>
+                {
+                    b.Property<Guid>("OrganizationId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("organization_id");
+
+                    b.Property<Guid>("ApplicationId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("application_id");
+
+                    b.Property<int>("Version")
+                        .HasColumnType("integer")
+                        .HasColumnName("version");
+
+                    b.Property<Guid>("ChangedByMembershipId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("changed_by_membership_id");
+
+                    b.Property<Guid?>("MembershipId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("membership_id");
+
+                    b.Property<DateTimeOffset>("OccurredAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("occurred_at");
+
+                    b.Property<Guid?>("PreviousMembershipId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("previous_membership_id");
+
+                    b.Property<string>("Reason")
+                        .IsRequired()
+                        .HasMaxLength(1000)
+                        .HasColumnType("character varying(1000)")
+                        .HasColumnName("reason");
+
+                    b.Property<Guid>("StageId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("stage_id");
+
+                    b.HasKey("OrganizationId", "ApplicationId", "Version");
+
+                    b.HasIndex("OrganizationId", "ChangedByMembershipId");
+
+                    b.HasIndex("OrganizationId", "MembershipId");
+
+                    b.HasIndex("OrganizationId", "PreviousMembershipId");
+
+                    b.ToTable("application_stage_assignments", null, t =>
+                        {
+                            t.HasCheckConstraint("ck_application_stage_assignment_change", "previous_membership_id IS DISTINCT FROM membership_id");
+
+                            t.HasCheckConstraint("ck_application_stage_assignment_version", "version >= 2");
+                        });
+                });
+
             modelBuilder.Entity("SmartHire.Infrastructure.Persistence.VacancyActivity", b =>
                 {
                     b.Property<Guid>("VacancyId")
@@ -1938,6 +2002,12 @@ namespace SmartHire.Infrastructure.Persistence.Migrations
                         .HasForeignKey("OrganizationId", "CandidateId")
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();
+
+                    b.HasOne("SmartHire.Domain.Organizations.Membership", null)
+                        .WithMany()
+                        .HasForeignKey("OrganizationId", "StageAssigneeMembershipId")
+                        .HasPrincipalKey("OrganizationId", "Id")
+                        .OnDelete(DeleteBehavior.Restrict);
 
                     b.HasOne("SmartHire.Domain.Vacancies.Vacancy", null)
                         .WithMany()
@@ -2381,6 +2451,35 @@ namespace SmartHire.Infrastructure.Persistence.Migrations
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired()
                         .HasConstraintName("FK_pipeline_template_transitions_pipeline_template_stages_org~1");
+                });
+
+            modelBuilder.Entity("SmartHire.Infrastructure.Persistence.StoredStageAssignment", b =>
+                {
+                    b.HasOne("SmartHire.Domain.Applications.CandidateApplication", null)
+                        .WithMany()
+                        .HasForeignKey("OrganizationId", "ApplicationId")
+                        .HasPrincipalKey("OrganizationId", "Id")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("SmartHire.Domain.Organizations.Membership", null)
+                        .WithMany()
+                        .HasForeignKey("OrganizationId", "ChangedByMembershipId")
+                        .HasPrincipalKey("OrganizationId", "Id")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("SmartHire.Domain.Organizations.Membership", null)
+                        .WithMany()
+                        .HasForeignKey("OrganizationId", "MembershipId")
+                        .HasPrincipalKey("OrganizationId", "Id")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.HasOne("SmartHire.Domain.Organizations.Membership", null)
+                        .WithMany()
+                        .HasForeignKey("OrganizationId", "PreviousMembershipId")
+                        .HasPrincipalKey("OrganizationId", "Id")
+                        .OnDelete(DeleteBehavior.Restrict);
                 });
 
             modelBuilder.Entity("SmartHire.Infrastructure.Persistence.VacancyActivity", b =>

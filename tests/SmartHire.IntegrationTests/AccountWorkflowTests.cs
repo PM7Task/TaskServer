@@ -2169,6 +2169,94 @@ public sealed class AccountWorkflowTests
             && (row.Code == "application_shortlisted" || row.Code == "application_rejected_by_manager"), cancellation));
     }
 
+    [Fact(SkipUnless = nameof(DatabaseAvailable), Skip = "Requires Docker or a disposable PostgreSQL instance.")]
+    public async Task StageAssigneeFollowsMembershipScopeAndClearsOnStageChange()
+    {
+        var cancellation = TestContext.Current.CancellationToken;
+        await using var postgres = await PostgresTestDatabase.StartAsync(cancellation);
+        using var mailbox = new TestMailbox();
+        await using var application = new WebApplicationFactory<Program>();
+        await using var factory = Configure(application, postgres, mailbox);
+        var password = Password();
+        await PrepareAsync(factory, password, cancellation);
+        using var client = factory.CreateClient();
+        var hr = await LoginAsync(client, "hr@example.invalid", password, cancellation);
+        var manager = await LoginAsync(client, "manager@example.invalid", password, cancellation);
+        var interviewer = await LoginAsync(client, "interviewer@example.invalid", password, cancellation);
+        var outsider = await LoginAsync(client, "second-hr@example.invalid", password, cancellation);
+        var candidate = await LoginAsync(client, "candidate@example.invalid", password, cancellation);
+        var organization = hr.Context.OrganizationId!.Value;
+        await using var scope = factory.Services.CreateAsyncScope();
+        var database = scope.ServiceProvider.GetRequiredService<SmartHireDbContext>();
+        var department = new Department(Guid.NewGuid(), organization, "Other unit", null, DateTimeOffset.UtcNow);
+        var colleague = new Membership(Guid.NewGuid(), organization, interviewer.User.Id, UserRole.Hr);
+        var scopedHr = new Membership(Guid.NewGuid(), organization, manager.User.Id, UserRole.Hr, department.Id);
+        database.AddRange(department, colleague, scopedHr);
+        await database.SaveChangesAsync(cancellation);
+        var vacancy = await CreatePublishedVacancyAsync(client, hr, manager, cancellation);
+        Authorize(client, candidate);
+        using var submitted = await SubmitApplicationAsync(client, new ApplyForVacancyRequest(vacancy.Id), Guid.NewGuid(), cancellation);
+        var entry = await ReadAsync<CandidateApplicationDetail>(submitted, cancellation);
+        var detail = $"/api/v1/applications/{entry.Id}";
+        var route = $"{detail}/stage-assignee";
+        var change = new AssignApplicationStageRequest(2, colleague.Id, "Coordinate candidate review");
+
+        Authorize(client, hr);
+        using var starter = await client.GetAsync(detail, cancellation);
+        var screening = (await ReadAsync<StaffApplicationDetail>(starter, cancellation)).TransitionTargets!
+            .Single(stage => stage.CanonicalStage == ApplicationStage.Screening);
+        using var entered = await client.PostAsJsonAsync($"{detail}/transition", new TransitionApplicationRequest(screening.Id, 1), Json, cancellation);
+        Assert.Equal(HttpStatusCode.OK, entered.StatusCode);
+        using var wrongRole = await client.PatchAsJsonAsync(route, change with { MembershipId = manager.Context.MembershipId }, Json, cancellation);
+        Assert.Equal("invalid_assignee", (await wrongRole.Content.ReadFromJsonAsync<JsonElement>(cancellation)).GetProperty("code").GetString());
+        using var wrongScope = await client.PatchAsJsonAsync(route, change with { MembershipId = scopedHr.Id }, Json, cancellation);
+        Assert.Equal(HttpStatusCode.BadRequest, wrongScope.StatusCode);
+        using var wrongTenant = await client.PatchAsJsonAsync(route, change with { MembershipId = outsider.Context.MembershipId }, Json, cancellation);
+        Assert.Equal(HttpStatusCode.BadRequest, wrongTenant.StatusCode);
+        using var assigned = await client.PatchAsJsonAsync(route, change, Json, cancellation);
+        var receipt = await ReadAsync<StageAssignmentReceipt>(assigned, cancellation);
+        Assert.Equal((3, screening.Id, colleague.Id), (receipt.Version, receipt.StageId, receipt.MembershipId));
+        using var stale = await client.PatchAsJsonAsync(route, change, Json, cancellation);
+        Assert.Equal(HttpStatusCode.Conflict, stale.StatusCode);
+        using var unchanged = await client.PatchAsJsonAsync(route, change with { Version = 3 }, Json, cancellation);
+        Assert.Equal(3, (await ReadAsync<StageAssignmentReceipt>(unchanged, cancellation)).Version);
+
+        Authorize(client, manager);
+        using var visible = await client.GetAsync(detail, cancellation);
+        Assert.Equal(colleague.Id, (await ReadAsync<StaffApplicationDetail>(visible, cancellation)).StageAssigneeMembershipId);
+        using var denied = await client.PatchAsJsonAsync(route, change with { Version = 3 }, Json, cancellation);
+        Assert.Equal(HttpStatusCode.Forbidden, denied.StatusCode);
+        Authorize(client, outsider);
+        using var hiddenHistory = await client.GetAsync(route, cancellation);
+        Assert.Equal(HttpStatusCode.NotFound, hiddenHistory.StatusCode);
+        Authorize(client, candidate);
+        using var candidateHistory = await client.GetAsync(route, cancellation);
+        Assert.Equal(HttpStatusCode.Forbidden, candidateHistory.StatusCode);
+        using var candidateCard = await client.GetAsync(detail, cancellation);
+        Assert.DoesNotContain("stageAssigneeMembershipId", await candidateCard.Content.ReadAsStringAsync(cancellation), StringComparison.Ordinal);
+
+        colleague.Revoke(DateTimeOffset.UtcNow);
+        await database.SaveChangesAsync(cancellation);
+        Authorize(client, hr);
+        using var inactive = await client.GetAsync(detail, cancellation);
+        var current = await ReadAsync<StaffApplicationDetail>(inactive, cancellation);
+        Assert.Null(current.StageAssigneeMembershipId);
+        using var cleared = await client.PatchAsJsonAsync(route, change with { Version = 3, MembershipId = null }, Json, cancellation);
+        Assert.Null((await ReadAsync<StageAssignmentReceipt>(cleared, cancellation)).MembershipId);
+        using var reassigned = await client.PatchAsJsonAsync(route, change with { Version = 4, MembershipId = hr.Context.MembershipId }, Json, cancellation);
+        Assert.Equal(5, (await ReadAsync<StageAssignmentReceipt>(reassigned, cancellation)).Version);
+        var next = current.TransitionTargets!.Single(stage => stage.CanonicalStage == ApplicationStage.Interview);
+        using var advanced = await client.PostAsJsonAsync($"{detail}/transition", new TransitionApplicationRequest(next.Id, 5), Json, cancellation);
+        Assert.Equal(HttpStatusCode.OK, advanced.StatusCode);
+        using var nextDetail = await client.GetAsync(detail, cancellation);
+        Assert.Null((await ReadAsync<StaffApplicationDetail>(nextDetail, cancellation)).StageAssigneeMembershipId);
+        using var history = await client.GetAsync(route, cancellation);
+        var events = (await ReadAsync<PagedResult<StageAssignmentEvent>>(history, cancellation)).Items;
+        Assert.Equal([3, 4, 5], events.Select(row => row.Version));
+        Assert.Equal(colleague.Id, events[1].PreviousMembershipId);
+        Assert.All(events, row => Assert.Equal(screening.Id, row.StageId));
+    }
+
     private static async Task<Guid> AddManualCandidateAsync(HttpClient client, Guid vacancyId, string displayName, string email,
         CancellationToken cancellation)
     {

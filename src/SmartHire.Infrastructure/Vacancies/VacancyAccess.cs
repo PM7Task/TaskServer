@@ -28,4 +28,13 @@ internal static class VacancyAccess
 
     public static bool CanReadVacancies(this SessionActor actor) => actor.OrganizationId.HasValue && actor.MembershipId.HasValue
         && actor.Role is UserRole.Hr or UserRole.HiringManager;
+
+    public static async Task<bool> AssignmentAppliesAsync(this SmartHireDbContext database, Guid organizationId, Guid? departmentId,
+        Guid membershipId, UserRole role, CancellationToken cancellationToken)
+    {
+        var member = await database.Memberships.AsNoTracking().SingleOrDefaultAsync(row => row.Id == membershipId
+            && row.OrganizationId == organizationId && row.Role == role && row.IsActive, cancellationToken);
+        return member is not null && (member.DepartmentId is null || departmentId.HasValue
+            && await database.DepartmentsInScope(organizationId, member.DepartmentId).AnyAsync(row => row.Id == departmentId, cancellationToken));
+    }
 }

@@ -205,7 +205,7 @@ HR может передать в `POST /api/v1/vacancies` объект `templat
 
 Назначенный HR читает допустимые цели в `transitionTargets` служебной карточки отклика, затем отправляет `POST /api/v1/applications/{id}/transition` с `{stageId,version,reason?}`. Для перехода в `rejected` требуется непустое основание до 1000 символов. HTTP 200 возвращает `id`, `stageId`, `canonicalStage`, `statusReason`, новую `version`, `updatedAt`, `stageDueAt` и `stageAssigneeRole`. Срок считается в UTC от входа на этап. Завершённый отклик не имеет активного срока или роли.
 
-Неподдерживаемый переход даёт 409 `invalid_transition`. Устаревшая версия даёт 409 `version_conflict`. Отказ без основания даёт 400 `rejection_reason_required`. В кандидатской карточке и истории при отказе доступен только код `application_rejected`. Служебная карточка содержит `rejectionReason`. Роль ответственного берётся из этапа воронки. Привязка конкретного сотрудника будет реализована отдельным срезом.
+Неподдерживаемый переход даёт 409 `invalid_transition`. Устаревшая версия даёт 409 `version_conflict`. Отказ без основания даёт 400 `rejection_reason_required`. В кандидатской карточке и истории при отказе доступен только код `application_rejected`. Служебная карточка содержит `rejectionReason`. Роль ответственного берётся из этапа воронки.
 
 Для отклика без закреплённой редакции встроенная воронка разрешает из `new` перейти в `screening`, `interview` или `rejected`, из `screening` — в `interview` или `rejected`, из `interview` — в `rejected`.
 
@@ -216,6 +216,14 @@ HR может передать в `POST /api/v1/vacancies` объект `templat
 HTTP 200 возвращает `applicationId`, `decision`, новую `version`, `stageId`, `canonicalStage` и `occurredAt`. `allowedActions` в карточке руководителя содержит доступные `shortlist` и `reject`. Повторное добавление в шорт-лист с текущей версией даёт 409 `already_shortlisted`. При 409 `version_conflict` перечитайте карточку.
 
 `GET /api/v1/applications?vacancyId={id}&shortlisted=true` возвращает активные отклики из шорт-листа в области назначения HR или руководителя. Служебная карточка показывает `shortlisted` и `shortlistReason`. Кандидатская карточка и история показывают этап и общий код отказа. В истории кандидата версии могут идти с пропусками после внутренних решений.
+
+### Ответственный за этап
+
+Когда служебная карточка отклика возвращает действие `assignStage`, назначенный HR отправляет `PATCH /api/v1/applications/{id}/stage-assignee` с `{version,membershipId,reason}`. `membershipId` — UUID активного членства сотрудника нужной роли и подразделения. Передайте явный `null` для снятия назначения. HTTP 200 возвращает `applicationId`, `stageId`, `version`, `role`, `membershipId` и `updatedAt`. Повтор с актуальной версией и тем же членством сохраняет версию и срок SLA.
+
+Служебная карточка возвращает действующее `stageAssigneeMembershipId`. При отзыве членства, несовпадении области или смене этапа поле возвращает `null`. Список откликов по-прежнему полагается на назначение к вакансии. Ошибка `invalid_assignee` возвращается с 400, `invalid_transition` и `version_conflict` — с 409.
+
+`GET /api/v1/applications/{id}/stage-assignee?page=1&pageSize=20` возвращает назначенным HR и руководителю историю ручных изменений. Запись содержит `version`, `stageId`, `changedByMembershipId`, `previousMembershipId`, `membershipId`, `reason` и `occurredAt`. Автоматическое снятие связано со сменой этапа, отзывом или переносом, эти операции отражены в основной истории отклика.
 
 Исходная запись должна быть заведена HR без аккаунта. Если у цели есть аккаунт, его подтверждённый email должен совпадать с исходной записью. Два активных отклика на одну вакансию дают `merge_application_conflict` и 409. При конфликте идентичности сервер возвращает `merge_identity_conflict` и 409, при устаревшей версии — `version_conflict`. Недоступная вакансия, карточка или связанный отклик дают 404. Повторы прежней подачи по сохранённому ключу по-прежнему возвращают исходный ответ.
 

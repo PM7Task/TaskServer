@@ -9,7 +9,8 @@ public sealed record StaffApplicationDetail(Guid Id, Guid VacancyId, string Vaca
     Guid? PublicationId, Guid StageId, ApplicationStage CanonicalStage, string? StatusReason, int Version,
     DateTimeOffset CreatedAt, DateTimeOffset UpdatedAt, string[] AllowedActions, DateTimeOffset? StageDueAt = null,
     UserRole? StageAssigneeRole = null, string? RejectionReason = null, IReadOnlyList<PipelineStageDefinition>? TransitionTargets = null,
-    bool Shortlisted = false, IReadOnlyList<PipelineStageDefinition>? DecisionTargets = null, string? ShortlistReason = null);
+    bool Shortlisted = false, IReadOnlyList<PipelineStageDefinition>? DecisionTargets = null, string? ShortlistReason = null,
+    Guid? StageAssigneeMembershipId = null);
 
 public sealed record StaffApplicationQuery(PageRequest Page, Guid? VacancyId, ApplicationStage? Stage, string? Search, bool OldestFirst,
     bool Shortlisted = false);

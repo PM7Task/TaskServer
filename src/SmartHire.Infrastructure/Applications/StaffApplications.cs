@@ -72,7 +72,18 @@ internal sealed class StaffApplications(SmartHireDbContext database) : IStaffApp
         if (actor.Role == UserRole.Hr)
         {
             var targets = await ApplicationTransitions.ReadTargetsAsync(database, result.Application, cancellationToken);
-            detail = detail with { AllowedActions = targets.Count > 0 ? ["transition"] : [], TransitionTargets = targets };
+            var actions = new List<string>(2);
+            if (targets.Count > 0)
+            {
+                actions.Add("transition");
+            }
+
+            if (result.Application.CanAssignStage)
+            {
+                actions.Add("assignStage");
+            }
+
+            detail = detail with { AllowedActions = actions.ToArray(), TransitionTargets = targets };
         }
         else if (result.Application.CanReview)
         {
@@ -98,6 +109,17 @@ internal sealed class StaffApplications(SmartHireDbContext database) : IStaffApp
                 .Where(row => row.OrganizationId == result.Application.OrganizationId && row.ApplicationId == id)
                 .Select(row => row.Reason).SingleAsync(cancellationToken);
             detail = detail with { ShortlistReason = shortlistReason };
+        }
+
+        if (result.Application.StageAssigneeMembershipId is Guid assignee && result.Application.StageAssigneeRole is UserRole role)
+        {
+            var department = await database.VacanciesVisibleTo(actor).Where(row => row.Id == detail.VacancyId)
+                .Select(row => new { row.DepartmentId }).SingleOrDefaultAsync(cancellationToken);
+            if (department is not null && await database.AssignmentAppliesAsync(result.Application.OrganizationId, department.DepartmentId,
+                assignee, role, cancellationToken))
+            {
+                detail = detail with { StageAssigneeMembershipId = assignee };
+            }
         }
 
         return new Result<StaffApplicationDetail>.Success(detail);

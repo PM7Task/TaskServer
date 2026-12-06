@@ -7,7 +7,7 @@
 | FR01 | BE-001, BE-005, BE-006, BE-012 | E2E01 | `821393b`, `AuthSessionTests` | IN_PROGRESS |
 | FR02 | BE-007, BE-008 | E2E01 | `PublicVacanciesController`, `StaffVacanciesController`, `VacancyPublicationsController`, `VacancyTemplatesController`, `PublicVacancyTests`, `AccountWorkflowTests` | IN_PROGRESS |
 | FR03 | BE-007, BE-009, BE-010, BE-017 | E2E01, E2E02, E2E05 | `AccountProfile`, `CandidateApplicationsController`, `StaffApplicationIntake`, `RecruitingCandidatesController`, `CandidateSegmentsController`, `CandidateDuplicates`, `CandidateMerge`, `ApplicationTransfers`, `AccountWorkflowTests` | IN_PROGRESS |
-| FR04 | BE-009, BE-011 | E2E01, E2E03, E2E06 | `CandidateApplicationsController`, `PipelineTemplatesController`, `VacancyPipelinesController`, `ApplicationTransitions`, `AccountWorkflowTests.PipelineTemplatesKeepAnOrderedGraphAndIndependentTenantRevisions`, `AccountWorkflowTests.VacancyPipelineKeepsTheEntryStageAcrossReassignmentAndReplays`, `AccountWorkflowTests.ApplicationTransitionUsesThePinnedGraphAndKeepsStaffReasonsPrivate` | IN_PROGRESS |
+| FR04 | BE-009, BE-011 | E2E01, E2E03, E2E06 | `CandidateApplicationsController`, `PipelineTemplatesController`, `VacancyPipelinesController`, `ApplicationTransitions`, `StageAssignments`, `AccountWorkflowTests.PipelineTemplatesKeepAnOrderedGraphAndIndependentTenantRevisions`, `AccountWorkflowTests.VacancyPipelineKeepsTheEntryStageAcrossReassignmentAndReplays`, `AccountWorkflowTests.ApplicationTransitionUsesThePinnedGraphAndKeepsStaffReasonsPrivate`, `AccountWorkflowTests.StageAssigneeFollowsMembershipScopeAndClearsOnStageChange` | IN_PROGRESS |
 | FR05 | BE-013, BE-014 | E2E01, E2E03 | — | TODO |
 | FR06 | BE-014, BE-015 | E2E01, E2E02 | — | TODO |
 | FR07 | BE-018 | E2E01, E2E06 | — | TODO |

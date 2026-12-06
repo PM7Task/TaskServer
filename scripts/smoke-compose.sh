@@ -317,7 +317,7 @@ curl --fail --silent --show-error -H "Authorization: Bearer $manager_token" "$va
 
 pipeline_application_path="$base/api/v1/applications/$pipeline_application_id"
 curl --fail --silent --show-error -H "Authorization: Bearer $replacement_token" "$pipeline_application_path" |
-  jq -e --arg review "$review_stage" '.allowedActions == ["transition"] and .transitionTargets[0].id == $review and .stageDueAt != null' >/dev/null
+  jq -e --arg review "$review_stage" '.allowedActions == ["transition","assignStage"] and .transitionTargets[0].id == $review and .stageDueAt != null' >/dev/null
 jq -nc --arg stage "$review_stage" '{stageId:$stage,version:1}' |
   curl --fail --silent --show-error -H "Authorization: Bearer $replacement_token" -H 'Content-Type: application/json' \
     --data-binary @- "$pipeline_application_path/transition" |
@@ -326,15 +326,25 @@ jq -nc --arg stage "$review_stage" '{stageId:$stage,version:1}' |
 curl --fail --silent --show-error -H "Authorization: Bearer $candidate_token" "$pipeline_application_path/timeline" |
   jq -e '(.items | map(.canonicalStage)) == ["new","screening"]' >/dev/null
 
+assignment_path="$pipeline_application_path/stage-assignee"
+jq -nc --arg member "$manager_membership" '{version:2,membershipId:$member,reason:"Synthetic review assignment"}' |
+  curl --fail --silent --show-error -H "Authorization: Bearer $replacement_token" -H 'Content-Type: application/json' \
+    --request PATCH --data-binary @- "$assignment_path" |
+  jq -e --arg member "$manager_membership" '.membershipId == $member and .version == 3 and .role == "hiringManager"' >/dev/null
+curl --fail --silent --show-error -H "Authorization: Bearer $manager_token" "$assignment_path" |
+  jq -e --arg member "$manager_membership" '.total == 1 and .items[0].membershipId == $member' >/dev/null
+
 decision_path="$pipeline_application_path/decision"
 curl --fail --silent --show-error -H "Authorization: Bearer $manager_token" -H 'Content-Type: application/json' \
-  --data-binary '{"decision":"shortlist","version":2,"reason":"Synthetic shortlist review"}' "$decision_path" |
-  jq -e '.decision == "shortlist" and .version == 3 and .canonicalStage == "screening"' >/dev/null
+  --data-binary '{"decision":"shortlist","version":3,"reason":"Synthetic shortlist review"}' "$decision_path" |
+  jq -e '.decision == "shortlist" and .version == 4 and .canonicalStage == "screening"' >/dev/null
 shortlist_url="$base/api/v1/applications?vacancyId=$transfer_vacancy&shortlisted=true"
 curl --fail --silent --show-error -H "Authorization: Bearer $manager_token" "$shortlist_url" |
   jq -e --arg id "$pipeline_application_id" '.total == 1 and .items[0].id == $id and .items[0].shortlisted' >/dev/null
-jq -nc --arg stage "$reject_stage" '{decision:"reject",version:3,reason:"Synthetic rejection review",stageId:$stage}' |
+jq -nc --arg stage "$reject_stage" '{decision:"reject",version:4,reason:"Synthetic rejection review",stageId:$stage}' |
   curl --fail --silent --show-error -H "Authorization: Bearer $manager_token" -H 'Content-Type: application/json' \
-    --data-binary @- "$decision_path" | jq -e '.decision == "reject" and .canonicalStage == "rejected" and .version == 4' >/dev/null
+    --data-binary @- "$decision_path" | jq -e '.decision == "reject" and .canonicalStage == "rejected" and .version == 5' >/dev/null
+curl --fail --silent --show-error -H "Authorization: Bearer $manager_token" "$pipeline_application_path" |
+  jq -e '.stageAssigneeMembershipId == null and .canonicalStage == "rejected"' >/dev/null
 curl --fail --silent --show-error -H "Authorization: Bearer $candidate_token" "$pipeline_application_path" |
   jq -e '.statusReason == "application_rejected" and (has("rejectionReason") | not) and (has("shortlistReason") | not)' >/dev/null

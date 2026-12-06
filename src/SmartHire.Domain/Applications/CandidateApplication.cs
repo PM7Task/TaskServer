@@ -44,6 +44,7 @@ public sealed class CandidateApplication
     public ApplicationStage CanonicalStage { get; private set; }
     public DateTimeOffset? StageDueAt { get; private set; }
     public UserRole? StageAssigneeRole { get; private set; }
+    public Guid? StageAssigneeMembershipId { get; private set; }
     public string? RejectionReason { get; private set; }
     public string? StatusReason { get; private set; }
     public int Version { get; private set; }
@@ -55,6 +56,20 @@ public sealed class CandidateApplication
 
     public bool CanReview => CanWithdraw && CanonicalStage is ApplicationStage.Screening or ApplicationStage.Interview
         or ApplicationStage.Assessment or ApplicationStage.FinalDecision;
+
+    public bool CanAssignStage => CanWithdraw && StageAssigneeRole.HasValue;
+
+    public void AssignStage(Guid? membershipId, DateTimeOffset now)
+    {
+        if (!CanAssignStage)
+        {
+            throw new InvalidOperationException("The application stage cannot be assigned.");
+        }
+
+        StageAssigneeMembershipId = membershipId;
+        Version = checked(Version + 1);
+        UpdatedAt = now >= UpdatedAt ? now : UpdatedAt;
+    }
 
     public void Shortlist(DateTimeOffset now)
     {
@@ -87,6 +102,7 @@ public sealed class CandidateApplication
         RejectionReason = CanonicalStage == ApplicationStage.Rejected ? reason : null;
         StageDueAt = CanWithdraw && target.SlaHours is int hours ? UpdatedAt.AddHours(hours) : null;
         StageAssigneeRole = CanWithdraw ? target.AssigneeRole : null;
+        StageAssigneeMembershipId = null;
     }
 
     public CandidateApplication TransferTo(Guid vacancyId, string vacancyTitle, DateTimeOffset now, PipelineEntry? entry = null)
@@ -100,6 +116,7 @@ public sealed class CandidateApplication
         StatusReason = TransferredReason;
         StageDueAt = null;
         StageAssigneeRole = null;
+        StageAssigneeMembershipId = null;
         UpdatedAt = now >= UpdatedAt ? now : UpdatedAt;
         return new CandidateApplication(Guid.NewGuid(), vacancyId, OrganizationId, CandidateId, vacancyTitle, null, UpdatedAt, entry)
         {
@@ -128,6 +145,7 @@ public sealed class CandidateApplication
         StatusReason = "candidate_withdrew";
         StageDueAt = null;
         StageAssigneeRole = null;
+        StageAssigneeMembershipId = null;
         UpdatedAt = now >= UpdatedAt ? now : UpdatedAt;
     }
 }

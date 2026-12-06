@@ -1,6 +1,7 @@
 using Microsoft.EntityFrameworkCore;
 using SmartHire.Domain.Applications;
 using SmartHire.Domain.Candidates;
+using SmartHire.Domain.Organizations;
 using SmartHire.Domain.Vacancies;
 using SmartHire.Infrastructure.Identity;
 
@@ -28,6 +29,7 @@ internal static class CandidateApplicationConfiguration
             table.HasCheckConstraint("ck_applications_dates", "updated_at >= created_at");
             table.HasCheckConstraint("ck_applications_pipeline_entry",
                 "num_nonnulls(pipeline_template_id, pipeline_template_version, pipeline_entry_stage_id) IN (0, 3)");
+            table.HasCheckConstraint("ck_applications_stage_assignee", "stage_assignee_membership_id IS NULL OR stage_assignee_role IS NOT NULL");
         });
         application.HasKey(row => row.Id);
         application.Property(row => row.Id).HasColumnName("id").ValueGeneratedNever();
@@ -43,6 +45,7 @@ internal static class CandidateApplicationConfiguration
         application.Property(row => row.CanonicalStage).HasColumnName("canonical_stage").HasConversion<string>().HasMaxLength(32);
         application.Property(row => row.StageDueAt).HasColumnName("stage_due_at");
         application.Property(row => row.StageAssigneeRole).HasColumnName("stage_assignee_role").HasConversion<string>().HasMaxLength(32);
+        application.Property(row => row.StageAssigneeMembershipId).HasColumnName("stage_assignee_membership_id");
         application.Property(row => row.RejectionReason).HasColumnName("rejection_reason").HasMaxLength(1000);
         application.Property(row => row.StatusReason).HasColumnName("status_reason").HasMaxLength(64);
         application.Property(row => row.Version).HasColumnName("version").IsConcurrencyToken();
@@ -57,6 +60,8 @@ internal static class CandidateApplicationConfiguration
         application.HasOne<StoredPipelineStage>().WithMany()
             .HasForeignKey(row => new { row.OrganizationId, row.PipelineTemplateId, row.PipelineTemplateVersion, row.PipelineEntryStageId })
             .OnDelete(DeleteBehavior.Restrict);
+        application.HasOne<Membership>().WithMany().HasForeignKey(row => new { row.OrganizationId, row.StageAssigneeMembershipId })
+            .HasPrincipalKey(row => new { row.OrganizationId, row.Id }).OnDelete(DeleteBehavior.Restrict);
         application.HasIndex(row => new { row.CandidateId, row.VacancyId }).IsUnique()
             .HasFilter($"canonical_stage NOT IN ('Hired', 'Rejected', 'Withdrawn') AND status_reason IS DISTINCT FROM '{CandidateApplication.TransferredReason}'");
         application.HasIndex(row => new { row.CandidateId, row.UpdatedAt, row.Id });
