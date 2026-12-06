@@ -5,6 +5,7 @@ using SmartHire.Api.Applications;
 using SmartHire.Api.Errors;
 using SmartHire.Api.Health;
 using SmartHire.Api.Identity;
+using SmartHire.Api.Interviews;
 using SmartHire.Application.Identity;
 using SmartHire.Infrastructure.Applications;
 using SmartHire.Infrastructure.Identity;
@@ -33,6 +34,7 @@ builder.Services.ConfigureHttpJsonOptions(options => ConfigureJson(options.Seria
 builder.Services.AddOpenApi(options => options.AddDocumentTransformer<AuthOpenApiTransformer>()
     .AddOperationTransformer(AuthOpenApiTransformer.ApplyRequirement)
     .AddOperationTransformer(ApplicationOpenApi.DescribeDetailAsync)
+    .AddOperationTransformer(InterviewOpenApi.DescribeDetailAsync)
     .AddSchemaTransformer(AuthOpenApiTransformer.DescribeProblemDetails));
 
 await using var app = builder.Build();

@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
@@ -13,11 +14,13 @@ using SmartHire.Application.Applications;
 using SmartHire.Application.Candidates;
 using SmartHire.Application.Common;
 using SmartHire.Application.Identity;
+using SmartHire.Application.Interviews;
 using SmartHire.Application.Organizations;
 using SmartHire.Application.Vacancies;
 using SmartHire.Domain.Applications;
 using SmartHire.Domain.Candidates;
 using SmartHire.Domain.Identity;
+using SmartHire.Domain.Interviews;
 using SmartHire.Domain.Organizations;
 using SmartHire.Domain.Vacancies;
 using SmartHire.Infrastructure.Identity;
@@ -2532,6 +2535,111 @@ public sealed class AccountWorkflowTests
             using var response = await client.GetAsync(feed + query, cancellation);
             return await ReadAsync<PagedResult<MyTask>>(response, cancellation);
         }
+    }
+
+    [Fact(SkipUnless = nameof(DatabaseAvailable), Skip = "Requires Docker or a disposable PostgreSQL instance.")]
+    public async Task InterviewScheduleRejectsOverlapsAndScopesPanelAndCandidateViews()
+    {
+        var cancellation = TestContext.Current.CancellationToken;
+        await using var postgres = await PostgresTestDatabase.StartAsync(cancellation);
+        using var mailbox = new TestMailbox();
+        await using var application = new WebApplicationFactory<Program>();
+        await using var factory = Configure(application, postgres, mailbox);
+        var password = Password();
+        await PrepareAsync(factory, password, cancellation);
+        using var client = factory.CreateClient();
+        var hr = await LoginAsync(client, "hr@example.invalid", password, cancellation);
+        var manager = await LoginAsync(client, "manager@example.invalid", password, cancellation);
+        var interviewer = await LoginAsync(client, "interviewer@example.invalid", password, cancellation);
+        var admin = await LoginAsync(client, "admin@example.invalid", password, cancellation);
+        var outsider = await LoginAsync(client, "second-hr@example.invalid", password, cancellation);
+        var candidate = await LoginAsync(client, "candidate@example.invalid", password, cancellation);
+        await using var scope = factory.Services.CreateAsyncScope();
+        var database = scope.ServiceProvider.GetRequiredService<SmartHireDbContext>();
+        var organization = hr.Context.OrganizationId!.Value;
+        var coInterviewer = new Membership(Guid.NewGuid(), organization, manager.User.Id, UserRole.Interviewer);
+        var unassigned = new Membership(Guid.NewGuid(), organization, admin.User.Id, UserRole.Interviewer);
+        var foreign = new Membership(Guid.NewGuid(), outsider.Context.OrganizationId!.Value, interviewer.User.Id, UserRole.Interviewer);
+        database.AddRange(coInterviewer, unassigned, foreign);
+        await database.SaveChangesAsync(cancellation);
+        var unassignedAuth = await LoginAsync(client, "admin@example.invalid", password, cancellation, unassigned.Id);
+        var vacancy = await CreatePublishedVacancyAsync(client, hr, manager, cancellation);
+        Authorize(client, candidate);
+        using var submitted = await SubmitApplicationAsync(client, new ApplyForVacancyRequest(vacancy.Id), Guid.NewGuid(), cancellation);
+        var applied = await ReadAsync<CandidateApplicationDetail>(submitted, cancellation);
+        var start = DateTimeOffset.FromUnixTimeSeconds(DateTimeOffset.UtcNow.AddDays(1).ToUnixTimeSeconds());
+        const string interviews = "/api/v1/interviews";
+        var panel = new[] { interviewer.Context.MembershipId!.Value, coInterviewer.Id };
+        var schedule = new ScheduleInterviewRequest(applied.Id, start.ToOffset(TimeSpan.FromHours(5)), start.AddHours(1),
+            InterviewMode.Online, "https://meet.example.invalid/panel", panel);
+        Authorize(client, hr);
+        using var premature = await client.PostAsJsonAsync(interviews, schedule, Json, cancellation);
+        Assert.Equal(HttpStatusCode.Conflict, premature.StatusCode);
+        var interviewStage = DefaultApplicationPipeline.NextStages(ApplicationStage.New).Single(stage => stage.CanonicalStage == ApplicationStage.Interview);
+        using var changed = await client.PostAsJsonAsync($"/api/v1/applications/{applied.Id}/transition",
+            new TransitionApplicationRequest(interviewStage.Id, 1), Json, cancellation);
+        Assert.Equal(HttpStatusCode.OK, changed.StatusCode);
+        using var invalidPanel = await client.PostAsJsonAsync(interviews, schedule with { InterviewerMembershipIds = [foreign.Id] }, Json, cancellation);
+        Assert.Equal("invalid_participant", (await invalidPanel.Content.ReadFromJsonAsync<JsonElement>(cancellation)).GetProperty("code").GetString());
+        using var invalidUrl = await client.PostAsJsonAsync(interviews, schedule with { LocationOrJoinUrl = "http://meet.example.invalid" }, Json, cancellation);
+        Assert.Equal(HttpStatusCode.BadRequest, invalidUrl.StatusCode);
+
+        var attempts = await Task.WhenAll(client.PostAsJsonAsync(interviews, schedule, Json, cancellation),
+            client.PostAsJsonAsync(interviews, schedule, Json, cancellation));
+        using var success = Assert.Single(attempts, response => response.StatusCode == HttpStatusCode.Created);
+        using var collision = Assert.Single(attempts, response => response.StatusCode == HttpStatusCode.Conflict);
+        Assert.Equal("schedule_conflict", (await collision.Content.ReadFromJsonAsync<JsonElement>(cancellation)).GetProperty("code").GetString());
+        var detail = await ReadAsync<StaffInterviewDetail>(success, cancellation);
+        Assert.Equal(start, detail.StartAt);
+        Assert.Equal(TimeSpan.Zero, detail.StartAt.Offset);
+        Assert.Equal(panel.Order(), detail.InterviewerMembershipIds);
+        var path = $"/api/v1/interviews/{detail.Id}";
+        Assert.Equal(path, success.Headers.Location!.AbsolutePath);
+        using var candidateBusy = await client.PostAsJsonAsync(interviews, schedule with { InterviewerMembershipIds = [unassigned.Id] }, Json, cancellation);
+        Assert.Equal(HttpStatusCode.Conflict, candidateBusy.StatusCode);
+        var manualId = await AddManualCandidateAsync(client, vacancy.Id, "Another interview candidate", "another-panel@example.invalid", cancellation);
+        using var manualSubmission = await SubmitApplicationAsync(client, new ApplyForVacancyRequest(vacancy.Id, CandidateId: manualId),
+            Guid.NewGuid(), cancellation);
+        var manual = await ReadAsync<StaffApplicationDetail>(manualSubmission, cancellation);
+        using var manualChanged = await client.PostAsJsonAsync($"/api/v1/applications/{manual.Id}/transition",
+            new TransitionApplicationRequest(interviewStage.Id, 1), Json, cancellation);
+        Assert.Equal(HttpStatusCode.OK, manualChanged.StatusCode);
+        using var interviewerBusy = await client.PostAsJsonAsync(interviews, schedule with { ApplicationId = manual.Id }, Json, cancellation);
+        Assert.Equal(HttpStatusCode.Conflict, interviewerBusy.StatusCode);
+        using var adjacent = await client.PostAsJsonAsync(interviews, schedule with
+        {
+            StartAt = start.AddHours(1),
+            EndAt = start.AddHours(2),
+            InterviewerMembershipIds = [interviewer.Context.MembershipId!.Value]
+        }, Json, cancellation);
+        Assert.Equal(HttpStatusCode.Created, adjacent.StatusCode);
+
+        Authorize(client, manager);
+        using var managerDetail = await client.GetAsync(path, cancellation);
+        Assert.Equal(detail.InterviewerMembershipIds, (await ReadAsync<StaffInterviewDetail>(managerDetail, cancellation)).InterviewerMembershipIds);
+        using var managerWrite = await client.PostAsJsonAsync(interviews, schedule, Json, cancellation);
+        Assert.Equal(HttpStatusCode.Forbidden, managerWrite.StatusCode);
+        Authorize(client, outsider);
+        using var remote = await client.GetAsync(path, cancellation);
+        Assert.Equal(HttpStatusCode.NotFound, remote.StatusCode);
+        Authorize(client, unassignedAuth);
+        using var hidden = await client.GetAsync(path, cancellation);
+        Assert.Equal(HttpStatusCode.NotFound, hidden.StatusCode);
+        Authorize(client, interviewer);
+        using var panelDetail = await client.GetAsync(path, cancellation);
+        Assert.Equal(HttpStatusCode.OK, panelDetail.StatusCode);
+        Assert.DoesNotContain("interviewerMembershipIds", await panelDetail.Content.ReadAsStringAsync(cancellation), StringComparison.Ordinal);
+        using var calendar = await client.GetAsync(interviews, cancellation);
+        Assert.Equal(2, (await ReadAsync<PagedResult<InterviewDetail>>(calendar, cancellation)).Total);
+        Authorize(client, candidate);
+        using var own = await client.GetAsync($"/api/v1/me/interviews?to={Uri.EscapeDataString(start.AddHours(1).ToString("O", CultureInfo.InvariantCulture))}", cancellation);
+        Assert.Equal(detail.Id, Assert.Single((await ReadAsync<PagedResult<InterviewDetail>>(own, cancellation)).Items).Id);
+        using var candidateDetail = await client.GetAsync(path, cancellation);
+        Assert.Equal(HttpStatusCode.OK, candidateDetail.StatusCode);
+        Assert.DoesNotContain("interviewerMembershipIds", await candidateDetail.Content.ReadAsStringAsync(cancellation), StringComparison.Ordinal);
+        using var staffOnly = await client.GetAsync(interviews, cancellation);
+        Assert.Equal(HttpStatusCode.Forbidden, staffOnly.StatusCode);
+        Assert.Equal(2, await database.SecurityEvents.CountAsync(row => row.UserId == hr.User.Id && row.Code == "interview_scheduled", cancellation));
     }
 
     private static async Task<Guid> AddManualCandidateAsync(HttpClient client, Guid vacancyId, string displayName, string email,

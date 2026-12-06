@@ -63,7 +63,10 @@ for pair in candidate:candidate hr:hr manager:hiringManager interviewer:intervie
     hiringManager)
       manager_token="$token"
       manager_membership="$(jq -er '.context.membershipId' <<<"$session")" ;;
-    interviewer) interviewer_user="$(jq -er '.user.id' <<<"$session")" ;;
+    interviewer)
+      interviewer_token="$token"
+      interviewer_user="$(jq -er '.user.id' <<<"$session")"
+      interviewer_membership="$(jq -er '.context.membershipId' <<<"$session")" ;;
     admin)
       admin_token="$token"
       organization="$(jq -er '.context.organizationId' <<<"$session")" ;;
@@ -391,3 +394,26 @@ SQL
   sleep 1
 done
 test "$outbox_ready" = true
+
+interview_application="$(jq -nc --arg vacancy "$vacancy_id" '{vacancyId:$vacancy}' |
+  curl --fail --silent --show-error -H "Authorization: Bearer $candidate_token" \
+    -H "Idempotency-Key: $(cat /proc/sys/kernel/random/uuid)" -H 'Content-Type: application/json' \
+    --data-binary @- "$base/api/v1/applications" | jq -er '.id')"
+jq -nc --arg stage "$default_interview" '{stageId:$stage,version:1}' |
+  curl --fail --silent --show-error -H "Authorization: Bearer $replacement_token" -H 'Content-Type: application/json' \
+    --data-binary @- "$base/api/v1/applications/$interview_application/transition" |
+  jq -e '.canonicalStage == "interview"' >/dev/null
+interview_start="$(date -u -d '+1 day' +%FT%TZ)"
+interview_end="$(date -u -d '+1 day +1 hour' +%FT%TZ)"
+schedule_payload="$(jq -nc --arg app "$interview_application" --arg start "$interview_start" --arg end "$interview_end" \
+  --arg member "$interviewer_membership" '{applicationId:$app,startAt:$start,endAt:$end,mode:"online",
+    locationOrJoinUrl:"https://meet.example.invalid/smoke",interviewerMembershipIds:[$member]}')"
+scheduled_id="$(curl --fail --silent --show-error -H "Authorization: Bearer $replacement_token" -H 'Content-Type: application/json' \
+  --data-binary "$schedule_payload" "$base/api/v1/interviews" | jq -er 'select(.status == "scheduled" and .version == 1) | .id')"
+code="$(curl --silent --show-error -H "Authorization: Bearer $replacement_token" -H 'Content-Type: application/json' \
+  --data-binary "$schedule_payload" --output /dev/null --write-out '%{http_code}' "$base/api/v1/interviews")"
+test "$code" = 409
+curl --fail --silent --show-error -H "Authorization: Bearer $candidate_token" "$base/api/v1/me/interviews" |
+  jq -e --arg id "$scheduled_id" 'any(.items[]; .id == $id and (has("interviewerMembershipIds") | not))' >/dev/null
+curl --fail --silent --show-error -H "Authorization: Bearer $interviewer_token" "$base/api/v1/interviews/$scheduled_id" |
+  jq -e --arg id "$scheduled_id" '.id == $id and .status == "scheduled"' >/dev/null

@@ -1,0 +1,97 @@
+using System.ComponentModel.DataAnnotations;
+using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Mvc;
+using SmartHire.Api.Errors;
+using SmartHire.Api.Identity;
+using SmartHire.Application.Common;
+using SmartHire.Application.Identity;
+using SmartHire.Application.Interviews;
+using SmartHire.Domain.Identity;
+
+namespace SmartHire.Api.Interviews;
+
+[ApiController]
+[Authorize]
+[Route("api/v1")]
+[ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
+[ProducesResponseType<ProblemDetails>(StatusCodes.Status400BadRequest)]
+[ProducesResponseType<ProblemDetails>(StatusCodes.Status401Unauthorized)]
+[ProducesResponseType<ProblemDetails>(StatusCodes.Status403Forbidden)]
+public sealed class InterviewsController(IInterviews interviews) : ControllerBase
+{
+    [HttpPost("interviews")]
+    [ProducesResponseType<StaffInterviewDetail>(StatusCodes.Status201Created)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status404NotFound)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status409Conflict)]
+    public async Task<IActionResult> Schedule(ScheduleInterviewRequest request, CancellationToken cancellationToken)
+    {
+        var actor = JwtAccessTokens.GetActor(User);
+        if (actor is null)
+        {
+            return Unauthorized();
+        }
+
+        var result = await interviews.ScheduleAsync(actor, request, cancellationToken);
+        return result is Result<StaffInterviewDetail>.Success success
+            ? CreatedAtAction(nameof(Detail), new { success.Value.Id }, success.Value)
+            : ToHttp(result);
+    }
+
+    [HttpGet("interviews/{id:guid}")]
+    [ProducesResponseType<InterviewDetail>(StatusCodes.Status200OK)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status404NotFound)]
+    public async Task<IActionResult> Detail(Guid id, CancellationToken cancellationToken)
+    {
+        var actor = JwtAccessTokens.GetActor(User);
+        if (actor is null)
+        {
+            return Unauthorized();
+        }
+
+        return actor.Role is UserRole.Hr or UserRole.HiringManager
+            ? ToHttp(await interviews.GetStaffDetailAsync(actor, id, cancellationToken))
+            : ToHttp(await interviews.GetAsync(actor, id, cancellationToken));
+    }
+
+    [HttpGet("interviews")]
+    [ProducesResponseType<PagedResult<InterviewDetail>>(StatusCodes.Status200OK)]
+    public Task<IActionResult> List(CancellationToken cancellationToken,
+        [FromQuery, Range(1, int.MaxValue)] int page = PageRequest.DefaultPage,
+        [FromQuery, Range(1, PageRequest.MaxPageSize)] int pageSize = PageRequest.DefaultPageSize,
+        [FromQuery] DateTimeOffset? from = null, [FromQuery] DateTimeOffset? to = null) =>
+        ListAsync(new PageRequest { Page = page, PageSize = pageSize }, from, to, candidateView: false, cancellationToken);
+
+    [HttpGet("me/interviews")]
+    [ProducesResponseType<PagedResult<InterviewDetail>>(StatusCodes.Status200OK)]
+    public Task<IActionResult> MyInterviews(CancellationToken cancellationToken,
+        [FromQuery, Range(1, int.MaxValue)] int page = PageRequest.DefaultPage,
+        [FromQuery, Range(1, PageRequest.MaxPageSize)] int pageSize = PageRequest.DefaultPageSize,
+        [FromQuery] DateTimeOffset? from = null, [FromQuery] DateTimeOffset? to = null) =>
+        ListAsync(new PageRequest { Page = page, PageSize = pageSize }, from, to, candidateView: true, cancellationToken);
+
+    private async Task<IActionResult> ListAsync(PageRequest page, DateTimeOffset? from, DateTimeOffset? to, bool candidateView,
+        CancellationToken cancellationToken)
+    {
+        var actor = JwtAccessTokens.GetActor(User);
+        return actor is null ? Unauthorized()
+            : ToHttp(await interviews.ListAsync(actor, new InterviewQuery(page, from, to), candidateView, cancellationToken));
+    }
+
+    private IActionResult ToHttp<T>(Result<T> result)
+    {
+        if (result is Result<T>.Success success)
+        {
+            return Ok(success.Value);
+        }
+
+        var code = ((Result<T>.Failure)result).Code;
+        var status = code switch
+        {
+            "forbidden" => StatusCodes.Status403Forbidden,
+            "not_found" => StatusCodes.Status404NotFound,
+            "schedule_conflict" or "invalid_transition" => StatusCodes.Status409Conflict,
+            _ => StatusCodes.Status400BadRequest
+        };
+        return ApiProblemDetails.ForCode(this, status, code);
+    }
+}

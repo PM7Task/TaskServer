@@ -377,3 +377,15 @@ Compose smoke подтвердил создание уведомлений по�
 Прошли `dotnet build SmartHire.slnx -c Release --no-restore`, `dotnet test SmartHire.slnx -c Release --no-build` (57 тестов, из них 42 интеграционных на PostgreSQL), `dotnet format SmartHire.slnx --no-restore --verify-no-changes`, `dotnet ef migrations has-pending-model-changes` и `bash -n scripts/smoke-compose.sh`. OpenAPI содержит все 101 доступную операцию из плана. Лента не требует миграции.
 
 Следующий этап BE-013 — интервью, участники и расписание.
+
+Compose smoke подтвердил ленту пяти ролей и изменение задач при согласовании вакансии. [GitHub Actions](https://github.com/PM7Task/TaskServer/actions/runs/47640344065).
+
+## 6 декабря 2026 года — BE-013, планирование интервью
+
+Добавлены `GET/POST /api/v1/interviews`, `GET /api/v1/interviews/{id}` и `GET /api/v1/me/interviews`. Назначенный HR создаёт индивидуальное или панельное интервью для отклика на этапе интервью. Участники проверяются по роли, активному членству, организации и подразделению. Расписание сохраняется в UTC. PostgreSQL отклоняет пересекающиеся брони для одного участника внутри организации.
+
+Тест `InterviewScheduleRejectsOverlapsAndScopesPanelAndCandidateViews` проверяет конкурентные запросы, конфликты кандидата и интервьюера, соседние интервалы, проверку состава панели и ссылки, доступ кандидата и изоляцию второй организации. Compose smoke проверяет запись интервью, 409 и чтение расписания через HTTP.
+
+Прошли `dotnet build SmartHire.slnx -c Release --no-restore`, `dotnet test SmartHire.slnx -c Release --no-build` (58 тестов, из них 43 интеграционных на PostgreSQL), `dotnet format SmartHire.slnx --no-restore --verify-no-changes`, `dotnet ef migrations has-pending-model-changes` и `bash -n scripts/smoke-compose.sh`. OpenAPI содержит все 105 доступных операций из плана.
+
+Следующий срез BE-013 — управление слотами и бронирование кандидатом.
