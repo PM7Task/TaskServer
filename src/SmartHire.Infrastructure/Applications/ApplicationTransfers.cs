@@ -69,8 +69,8 @@ internal sealed class ApplicationTransfers(SmartHireDbContext database, TimeProv
         var entry = await database.FindPipelineEntryAsync(vacancy, cancellationToken);
         var target = source.TransferTo(vacancy.Id, vacancy.Title, clock.SubmissionTime(), entry);
         database.Add(target);
-        database.AddApplicationEvent(source);
-        database.AddApplicationEvent(target);
+        database.AddApplicationEvent(source, ApplicationOutboxEvent.Transferred);
+        database.AddApplicationEvent(target, ApplicationOutboxEvent.ReceivedByTransfer);
         var transfer = new StoredApplicationTransfer(Guid.NewGuid(), organization, source.Id, target.Id, actor.MembershipId!.Value,
             request.Reason.Trim(), source.UpdatedAt);
         database.Add(transfer);

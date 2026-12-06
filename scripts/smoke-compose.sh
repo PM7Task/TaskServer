@@ -366,3 +366,19 @@ jq -e --arg one "$transferred_id" --arg two "$pipeline_application_id" '.items[0
 test "$(submit_bulk)" = "$bulk_result"
 curl --fail --silent --show-error -H "Authorization: Bearer $replacement_token" "$base/api/v1/applications/$transferred_id/timeline" |
   jq -e '.total == 2 and .items[1].version == 2' >/dev/null
+
+outbox_ready=false
+for ((attempt=0; attempt<30; attempt++)); do
+  outbox_ready="$(docker compose exec -T postgres psql -U smarthire -d smarthire -Atq <<'SQL'
+SELECT CASE WHEN
+    (SELECT count(DISTINCT type) FROM notifications WHERE type IN ('NewApplication', 'ApplicationStatusChanged')) = 2
+    AND NOT EXISTS (SELECT 1 FROM outbox_messages WHERE processed_at IS NULL OR dead_lettered_at IS NOT NULL)
+  THEN 'true' ELSE 'false' END;
+SQL
+)"
+  if [[ "$outbox_ready" == true ]]; then
+    break
+  fi
+  sleep 1
+done
+test "$outbox_ready" = true

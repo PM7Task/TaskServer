@@ -56,10 +56,15 @@ internal static class ApplicationSubmissionStore
         var created = new CandidateApplication(Guid.NewGuid(), vacancy.Id, vacancy.OrganizationId, candidateId, vacancy.Title, publicationId, now, entry);
         database.Add(created);
         database.Add(new StoredApplicationSubmission(vacancy.OrganizationId, actorId, route, candidateId, key, created.Id, now.AddHours(24)));
-        database.AddApplicationEvent(created);
+        database.AddApplicationEvent(created, ApplicationOutboxEvent.Submitted);
         return created;
     }
 
-    public static void AddApplicationEvent(this SmartHireDbContext database, CandidateApplication row, string? transitionReason = null) =>
+    public static void AddApplicationEvent(this SmartHireDbContext database, CandidateApplication row, ApplicationOutboxEvent @event,
+        string? transitionReason = null)
+    {
         database.Add(new StoredApplicationEvent(row.Id, row.Version, row.StageId, row.CanonicalStage, row.StatusReason, row.UpdatedAt, transitionReason));
+        database.Add(new ApplicationOutboxMessage(Guid.NewGuid(), row.OrganizationId, row.Id, row.Version, row.CandidateId, @event,
+            row.CanonicalStage, row.UpdatedAt));
+    }
 }

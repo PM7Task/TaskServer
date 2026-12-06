@@ -351,3 +351,17 @@ Compose smoke проверил назначение, историю и снят�
 Прошли `dotnet build SmartHire.slnx -c Release --no-restore`, `dotnet test SmartHire.slnx -c Release --no-build` (55 тестов, из них 40 интеграционных на PostgreSQL), `dotnet format SmartHire.slnx --no-restore --verify-no-changes`, `dotnet ef migrations has-pending-model-changes` и `bash -n scripts/smoke-compose.sh`. OpenAPI содержит все 100 доступных операций из плана. BE-011 закрыт по результатам проверок.
 
 Следующий этап BE-012 — начало работы над задачами, outbox и уведомлениями.
+
+Compose smoke подтвердил пакетный переход, частичный результат и повтор запроса. [GitHub Actions](https://github.com/PM7Task/TaskServer/actions/runs/47615663375).
+
+## 6 декабря 2026 года — BE-012, outbox и записи уведомлений
+
+Подача кандидатом, ручная подача, импорт, одиночный и пакетный переход, отказ руководителя, отзыв и перенос сохраняют событие вместе с изменением отклика и историей. Для кандидатской подачи и отзыва добавлен аудит в той же транзакции. Очередь содержит идентификаторы и канонические статусы. Внутренние причины остаются в соответствующих журналах.
+
+Фоновый обработчик записывает в PostgreSQL уведомление для назначенного HR или владельца отклика. Несколько экземпляров API могут разбирать очередь через блокировки строк. При ошибке сообщение повторяется с задержкой. Пятая неудача переводит его в dead-letter. Уведомление и отметка доставки атомарны.
+
+Тест `ApplicationOutboxPersistsAcrossRestartAndRetriesWithoutDuplicates` проверяет откат подачи при ошибке записи события, повтор подачи, восстановление сохранённой очереди двумя экземплярами обработчика, повтор доставки и dead-letter. Compose smoke проверяет записи уведомлений после реальных HTTP-запросов.
+
+Прошли `dotnet build SmartHire.slnx -c Release --no-restore`, `dotnet test SmartHire.slnx -c Release --no-build` (56 тестов, из них 41 интеграционный на PostgreSQL), `dotnet format SmartHire.slnx --no-restore --verify-no-changes`, `dotnet ef migrations has-pending-model-changes` и `bash -n scripts/smoke-compose.sh`. Сборка подтвердила прежний OpenAPI.
+
+Следующий срез BE-012 — лента задач с учётом роли и назначений.

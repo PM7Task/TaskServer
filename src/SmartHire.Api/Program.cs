@@ -6,6 +6,7 @@ using SmartHire.Api.Errors;
 using SmartHire.Api.Health;
 using SmartHire.Api.Identity;
 using SmartHire.Application.Identity;
+using SmartHire.Infrastructure.Applications;
 using SmartHire.Infrastructure.Identity;
 using SmartHire.Infrastructure.Persistence;
 
@@ -22,6 +23,7 @@ builder.AddSmartHireAuth();
 builder.Services.AddHealthChecks().AddCheck<PostgresReadinessCheck>("postgres", tags: [HealthEndpoints.ReadinessTag], timeout: TimeSpan.FromSeconds(5));
 builder.Services.AddProblemDetails(options => options.CustomizeProblemDetails = ApiProblemDetails.Customize);
 builder.Services.AddSingleton(TimeProvider.System);
+builder.Services.AddApplicationOutbox();
 builder.Services.AddControllers().AddJsonOptions(options =>
 {
     options.AllowInputFormatterExceptionMessages = false;

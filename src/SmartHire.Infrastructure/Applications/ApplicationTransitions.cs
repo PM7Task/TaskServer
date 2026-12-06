@@ -162,7 +162,7 @@ internal sealed class ApplicationTransitions(SmartHireDbContext database, TimePr
         }
 
         application.Advance(target, reason, clock.SubmissionTime());
-        database.AddApplicationEvent(application, reason);
+        database.AddApplicationEvent(application, ApplicationOutboxEvent.StageChanged, reason);
         audit.AddEvent("application_stage_changed", true, actor.UserId, actor.SessionId, application.OrganizationId);
 
         return new Result<ApplicationTransitionReceipt>.Success(new(application.Id, application.StageId, application.CanonicalStage,

@@ -73,7 +73,7 @@ internal sealed class ApplicationDecisions(SmartHireDbContext database, TimeProv
             }
 
             application.Advance(target, reason, now);
-            database.AddApplicationEvent(application, reason);
+            database.AddApplicationEvent(application, ApplicationOutboxEvent.StageChanged, reason);
         }
 
         var decision = request.Decision!.Value;

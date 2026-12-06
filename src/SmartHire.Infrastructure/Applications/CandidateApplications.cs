@@ -6,12 +6,13 @@ using SmartHire.Domain.Applications;
 using SmartHire.Domain.Candidates;
 using SmartHire.Domain.Identity;
 using SmartHire.Domain.Vacancies;
+using SmartHire.Infrastructure.Identity;
 using SmartHire.Infrastructure.Persistence;
 using SmartHire.Infrastructure.Vacancies;
 
 namespace SmartHire.Infrastructure.Applications;
 
-internal sealed class CandidateApplications(SmartHireDbContext database, TimeProvider clock) : ICandidateApplications
+internal sealed class CandidateApplications(SmartHireDbContext database, TimeProvider clock, AuthPersistence audit) : ICandidateApplications
 {
     public async Task<Result<CandidateApplicationDetail>> ApplyAsync(SessionActor actor, ApplyForVacancyRequest request, Guid key,
         CancellationToken cancellationToken)
@@ -83,6 +84,7 @@ internal sealed class CandidateApplications(SmartHireDbContext database, TimePro
         }
 
         var created = await database.AddSubmissionAsync(vacancy, actor.UserId, actor.UserId, request.PublicationId, key, now, cancellationToken);
+        audit.AddEvent("application_submitted", true, actor.UserId, actor.SessionId, organization);
         await database.SaveChangesAsync(cancellationToken);
         await transaction.CommitAsync(cancellationToken);
         return new Result<CandidateApplicationDetail>.Success(SubmittedResult(created));
@@ -163,7 +165,8 @@ internal sealed class CandidateApplications(SmartHireDbContext database, TimePro
         }
 
         application.Withdraw(clock.GetUtcNow());
-        database.AddApplicationEvent(application);
+        database.AddApplicationEvent(application, ApplicationOutboxEvent.Withdrawn);
+        audit.AddEvent("application_withdrawn", true, actor.UserId, actor.SessionId, organization);
         try
         {
             await database.SaveChangesAsync(cancellationToken);

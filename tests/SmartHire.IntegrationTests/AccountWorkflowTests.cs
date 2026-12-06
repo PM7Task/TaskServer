@@ -2355,6 +2355,84 @@ public sealed class AccountWorkflowTests
         }
     }
 
+    [Fact(SkipUnless = nameof(DatabaseAvailable), Skip = "Requires Docker or a disposable PostgreSQL instance.")]
+    public async Task ApplicationOutboxPersistsAcrossRestartAndRetriesWithoutDuplicates()
+    {
+        var cancellation = TestContext.Current.CancellationToken;
+        await using var postgres = await PostgresTestDatabase.StartAsync(cancellation);
+        using var mailbox = new TestMailbox();
+        await using var application = new WebApplicationFactory<Program>();
+        await using var factory = Configure(application, postgres, mailbox);
+        var password = Password();
+        await PrepareAsync(factory, password, cancellation);
+        using var client = factory.CreateClient();
+        var hr = await LoginAsync(client, "hr@example.invalid", password, cancellation);
+        var manager = await LoginAsync(client, "manager@example.invalid", password, cancellation);
+        var candidate = await LoginAsync(client, "candidate@example.invalid", password, cancellation);
+        var vacancy = await CreatePublishedVacancyAsync(client, hr, manager, cancellation);
+        await using var scope = factory.Services.CreateAsyncScope();
+        var database = scope.ServiceProvider.GetRequiredService<SmartHireDbContext>();
+
+        var request = new ApplyForVacancyRequest(vacancy.Id);
+        var key = Guid.NewGuid();
+        Authorize(client, candidate);
+        await database.Database.ExecuteSqlRawAsync(
+            "ALTER TABLE outbox_messages ADD CONSTRAINT test_block_submission CHECK (event <> 'Submitted') NOT VALID", cancellation);
+        using var failedSubmission = await SubmitApplicationAsync(client, request, key, cancellation);
+        Assert.Equal(HttpStatusCode.InternalServerError, failedSubmission.StatusCode);
+        Assert.False(await database.Set<CandidateApplication>().AnyAsync(row => row.VacancyId == vacancy.Id, cancellation));
+        Assert.False(await database.SecurityEvents.AnyAsync(row => row.UserId == candidate.User.Id && row.Code == "application_submitted", cancellation));
+        await database.Database.ExecuteSqlRawAsync("ALTER TABLE outbox_messages DROP CONSTRAINT test_block_submission", cancellation);
+        using var submitted = await SubmitApplicationAsync(client, request, key, cancellation);
+        var accepted = await ReadAsync<CandidateApplicationDetail>(submitted, cancellation);
+        using var replay = await SubmitApplicationAsync(client, request, key, cancellation);
+        Assert.Equal(accepted.Id, (await ReadAsync<CandidateApplicationDetail>(replay, cancellation)).Id);
+        Authorize(client, hr);
+        var screening = DefaultApplicationPipeline.NextStages(ApplicationStage.New).Single(stage => stage.CanonicalStage == ApplicationStage.Screening);
+        var route = $"/api/v1/applications/{accepted.Id}";
+        using var transitioned = await client.PostAsJsonAsync($"{route}/transition", new TransitionApplicationRequest(screening.Id, 1), Json, cancellation);
+        Assert.Equal(HttpStatusCode.OK, transitioned.StatusCode);
+        Authorize(client, candidate);
+        using var withdrawn = await client.PostAsJsonAsync($"{route}/withdraw", new WithdrawApplicationRequest(2), Json, cancellation);
+        Assert.Equal(HttpStatusCode.OK, withdrawn.StatusCode);
+        Assert.Equal(3, await CountAsync($"SELECT count(*)::int AS \"Value\" FROM outbox_messages WHERE application_id = {accepted.Id} AND processed_at IS NULL"));
+        Assert.Equal(0, await CountAsync($"SELECT count(*)::int AS \"Value\" FROM notifications WHERE application_id = {accepted.Id}"));
+        Assert.Equal(2, await database.SecurityEvents.CountAsync(row => row.UserId == candidate.User.Id
+            && (row.Code == "application_submitted" || row.Code == "application_withdrawn"), cancellation));
+
+        await database.Database.ExecuteSqlRawAsync(
+            "ALTER TABLE notifications ADD CONSTRAINT test_block_status CHECK (type <> 'ApplicationStatusChanged') NOT VALID", cancellation);
+        await database.Database.ExecuteSqlInterpolatedAsync(
+            $"UPDATE outbox_messages SET attempts = 4 WHERE application_id = {accepted.Id} AND version = 3", cancellation);
+        await using var firstWorker = Configure(application, postgres, mailbox, enableOutbox: true);
+        await using var secondWorker = Configure(application, postgres, mailbox, enableOutbox: true);
+        using var firstHost = firstWorker.CreateClient();
+        using var secondHost = secondWorker.CreateClient();
+        await WaitForAsync(async () =>
+            await CountAsync($"SELECT count(*)::int AS \"Value\" FROM outbox_messages WHERE application_id = {accepted.Id} AND dead_lettered_at IS NOT NULL") == 1
+            && await CountAsync($"SELECT count(*)::int AS \"Value\" FROM outbox_messages WHERE application_id = {accepted.Id} AND version = 2 AND attempts > 0") == 1
+            && await CountAsync($"SELECT count(*)::int AS \"Value\" FROM notifications WHERE application_id = {accepted.Id} AND user_id = {hr.User.Id} AND membership_id = {hr.Context.MembershipId} AND type = 'NewApplication'") == 1);
+        await database.Database.ExecuteSqlRawAsync("ALTER TABLE notifications DROP CONSTRAINT test_block_status", cancellation);
+        await database.Database.ExecuteSqlInterpolatedAsync(
+            $"UPDATE outbox_messages SET available_at = now() WHERE application_id = {accepted.Id} AND version = 2", cancellation);
+        await WaitForAsync(async () =>
+            await CountAsync($"SELECT count(*)::int AS \"Value\" FROM notifications WHERE application_id = {accepted.Id} AND user_id = {candidate.User.Id} AND membership_id IS NULL AND type = 'ApplicationStatusChanged' AND stage = 'Screening'") == 1);
+        Assert.Equal(2, await CountAsync($"SELECT count(*)::int AS \"Value\" FROM notifications WHERE application_id = {accepted.Id}"));
+        Assert.Equal(2, await CountAsync($"SELECT count(*)::int AS \"Value\" FROM outbox_messages WHERE application_id = {accepted.Id} AND processed_at IS NOT NULL"));
+
+        Task<int> CountAsync(FormattableString sql) => database.Database.SqlQuery<int>(sql).SingleAsync(cancellation);
+
+        async Task WaitForAsync(Func<Task<bool>> predicate)
+        {
+            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
+            timeout.CancelAfter(TimeSpan.FromSeconds(20));
+            while (!await predicate())
+            {
+                await Task.Delay(TimeSpan.FromMilliseconds(100), timeout.Token);
+            }
+        }
+    }
+
     private static async Task<Guid> AddManualCandidateAsync(HttpClient client, Guid vacancyId, string displayName, string email,
         CancellationToken cancellation)
     {
@@ -2399,13 +2477,14 @@ public sealed class AccountWorkflowTests
     }
 
     private static WebApplicationFactory<Program> Configure(WebApplicationFactory<Program> application, PostgresTestDatabase postgres,
-        TestMailbox mailbox)
+        TestMailbox mailbox, bool enableOutbox = false)
     {
         var values = new Dictionary<string, string?>
         {
             ["ConnectionStrings:Postgres"] = postgres.ConnectionString,
             ["Auth:SigningKey"] = Convert.ToBase64String(RandomNumberGenerator.GetBytes(32)),
-            ["AuthDelivery:Directory"] = mailbox.Path
+            ["AuthDelivery:Directory"] = mailbox.Path,
+            ["Outbox:Enabled"] = enableOutbox.ToString()
         };
         return application.WithWebHostBuilder(builder => builder.UseEnvironment("Testing")
             .ConfigureAppConfiguration((_, configuration) => configuration.AddInMemoryCollection(values)));
