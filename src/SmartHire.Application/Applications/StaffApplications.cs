@@ -8,9 +8,11 @@ namespace SmartHire.Application.Applications;
 public sealed record StaffApplicationDetail(Guid Id, Guid VacancyId, string VacancyTitle, Guid CandidateId, string CandidateDisplayName,
     Guid? PublicationId, Guid StageId, ApplicationStage CanonicalStage, string? StatusReason, int Version,
     DateTimeOffset CreatedAt, DateTimeOffset UpdatedAt, string[] AllowedActions, DateTimeOffset? StageDueAt = null,
-    UserRole? StageAssigneeRole = null, string? RejectionReason = null, IReadOnlyList<PipelineStageDefinition>? TransitionTargets = null);
+    UserRole? StageAssigneeRole = null, string? RejectionReason = null, IReadOnlyList<PipelineStageDefinition>? TransitionTargets = null,
+    bool Shortlisted = false, IReadOnlyList<PipelineStageDefinition>? DecisionTargets = null, string? ShortlistReason = null);
 
-public sealed record StaffApplicationQuery(PageRequest Page, Guid? VacancyId, ApplicationStage? Stage, string? Search, bool OldestFirst);
+public sealed record StaffApplicationQuery(PageRequest Page, Guid? VacancyId, ApplicationStage? Stage, string? Search, bool OldestFirst,
+    bool Shortlisted = false);
 
 public interface IStaffApplications
 {

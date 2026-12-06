@@ -30,7 +30,12 @@ internal sealed class StaffApplications(SmartHireDbContext database) : IStaffApp
             }
         }
 
-        var rows = StaffDetails(database.ApplicationsForVacancies(vacancies));
+        var applications = database.ApplicationsForVacancies(vacancies);
+        var rows = StaffDetails(query.Shortlisted ? applications.ActiveApplications() : applications);
+        if (query.Shortlisted)
+        {
+            rows = rows.Where(row => row.Shortlisted);
+        }
         if (query.Stage is ApplicationStage stage)
         {
             rows = rows.Where(row => row.Application.CanonicalStage == stage);
@@ -69,6 +74,31 @@ internal sealed class StaffApplications(SmartHireDbContext database) : IStaffApp
             var targets = await ApplicationTransitions.ReadTargetsAsync(database, result.Application, cancellationToken);
             detail = detail with { AllowedActions = targets.Count > 0 ? ["transition"] : [], TransitionTargets = targets };
         }
+        else if (result.Application.CanReview)
+        {
+            var targets = await ApplicationTransitions.ReadTargetsAsync(database, result.Application, cancellationToken);
+            var allowed = new List<string>(2);
+            if (!detail.Shortlisted)
+            {
+                allowed.Add("shortlist");
+            }
+
+            var rejectionTargets = targets.Where(stage => stage.CanonicalStage == ApplicationStage.Rejected).ToArray();
+            if (rejectionTargets.Length > 0)
+            {
+                allowed.Add("reject");
+            }
+
+            detail = detail with { AllowedActions = allowed.ToArray(), DecisionTargets = rejectionTargets };
+        }
+
+        if (detail.Shortlisted)
+        {
+            var shortlistReason = await ApplicationDecisions.Shortlists(database)
+                .Where(row => row.OrganizationId == result.Application.OrganizationId && row.ApplicationId == id)
+                .Select(row => row.Reason).SingleAsync(cancellationToken);
+            detail = detail with { ShortlistReason = shortlistReason };
+        }
 
         return new Result<StaffApplicationDetail>.Success(detail);
     }
@@ -78,25 +108,36 @@ internal sealed class StaffApplications(SmartHireDbContext database) : IStaffApp
             ? database.ReadApplicationTimelineAsync(database.ApplicationsForVacancies(database.VacanciesVisibleTo(actor)), id, page, cancellationToken)
             : Task.FromResult<Result<PagedResult<CandidateApplicationEvent>>>(new Result<PagedResult<CandidateApplicationEvent>>.Failure("forbidden"));
 
-    private IQueryable<StaffRow> StaffDetails(IQueryable<CandidateApplication> rows) =>
-        from application in rows
-        join candidate in database.Set<RecruitingCandidate>().AsNoTracking() on new { application.OrganizationId, Id = application.CandidateId }
-            equals new { candidate.OrganizationId, candidate.Id }
-        join account in database.Users.AsNoTracking() on candidate.UserId equals (Guid?)account.Id into accounts
-        from account in accounts.DefaultIfEmpty()
-        select new StaffRow { Application = application, DisplayName = account == null ? candidate.DisplayName : account.DisplayName };
+    private IQueryable<StaffRow> StaffDetails(IQueryable<CandidateApplication> rows)
+    {
+        var shortlists = ApplicationDecisions.Shortlists(database);
+        return from application in rows
+               join candidate in database.Set<RecruitingCandidate>().AsNoTracking() on new { application.OrganizationId, Id = application.CandidateId }
+                   equals new { candidate.OrganizationId, candidate.Id }
+               join account in database.Users.AsNoTracking() on candidate.UserId equals (Guid?)account.Id into accounts
+               from account in accounts.DefaultIfEmpty()
+               select new StaffRow
+               {
+                   Application = application,
+                   DisplayName = account == null ? candidate.DisplayName : account.DisplayName,
+                   Shortlisted = shortlists.Any(row => row.OrganizationId == application.OrganizationId
+                       && row.ApplicationId == application.Id)
+               };
+    }
 
     private static StaffApplicationDetail ToDetail(StaffRow row)
     {
         var application = row.Application;
         return new(application.Id, application.VacancyId, application.VacancyTitle, application.CandidateId, row.DisplayName,
             application.PublicationId, application.StageId, application.CanonicalStage, application.StatusReason, application.Version,
-            application.CreatedAt, application.UpdatedAt, [], application.StageDueAt, application.StageAssigneeRole, application.RejectionReason);
+            application.CreatedAt, application.UpdatedAt, [], application.StageDueAt, application.StageAssigneeRole, application.RejectionReason,
+            Shortlisted: row.Shortlisted);
     }
 
     private sealed class StaffRow
     {
         public required CandidateApplication Application { get; init; }
         public required string DisplayName { get; init; }
+        public bool Shortlisted { get; init; }
     }
 }

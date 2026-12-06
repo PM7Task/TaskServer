@@ -2083,6 +2083,92 @@ public sealed class AccountWorkflowTests
         Assert.Equal(3, await database.SecurityEvents.CountAsync(row => row.Code == "application_stage_changed" && row.UserId == hr.User.Id, cancellation));
     }
 
+    [Fact(SkipUnless = nameof(DatabaseAvailable), Skip = "Requires Docker or a disposable PostgreSQL instance.")]
+    public async Task AssignedManagerShortlistsAndRejectsWithoutExposingReasonsToCandidates()
+    {
+        var cancellation = TestContext.Current.CancellationToken;
+        await using var postgres = await PostgresTestDatabase.StartAsync(cancellation);
+        using var mailbox = new TestMailbox();
+        await using var application = new WebApplicationFactory<Program>();
+        await using var factory = Configure(application, postgres, mailbox);
+        var password = Password();
+        await PrepareAsync(factory, password, cancellation);
+        using var client = factory.CreateClient();
+        var hr = await LoginAsync(client, "hr@example.invalid", password, cancellation);
+        var manager = await LoginAsync(client, "manager@example.invalid", password, cancellation);
+        var interviewer = await LoginAsync(client, "interviewer@example.invalid", password, cancellation);
+        var outsider = await LoginAsync(client, "second-hr@example.invalid", password, cancellation);
+        var candidate = await LoginAsync(client, "candidate@example.invalid", password, cancellation);
+        await using var scope = factory.Services.CreateAsyncScope();
+        var database = scope.ServiceProvider.GetRequiredService<SmartHireDbContext>();
+        var unrelatedManager = new Membership(Guid.NewGuid(), hr.Context.OrganizationId!.Value, interviewer.User.Id, UserRole.HiringManager);
+        var foreignManager = new Membership(Guid.NewGuid(), outsider.Context.OrganizationId!.Value, manager.User.Id, UserRole.HiringManager);
+        database.AddRange(unrelatedManager, foreignManager);
+        await database.SaveChangesAsync(cancellation);
+        var unassigned = await LoginAsync(client, "interviewer@example.invalid", password, cancellation, unrelatedManager.Id);
+        var foreign = await LoginAsync(client, "manager@example.invalid", password, cancellation, foreignManager.Id);
+        var vacancy = await CreatePublishedVacancyAsync(client, hr, manager, cancellation);
+        Authorize(client, candidate);
+        using var submission = await SubmitApplicationAsync(client, new ApplyForVacancyRequest(vacancy.Id), Guid.NewGuid(), cancellation);
+        var entry = await ReadAsync<CandidateApplicationDetail>(submission, cancellation);
+        var detail = $"/api/v1/applications/{entry.Id}";
+        var action = $"{detail}/decision";
+        var list = $"/api/v1/applications?vacancyId={vacancy.Id}&shortlisted=true";
+        var shortlist = new ApplicationDecisionRequest(ApplicationDecision.Shortlist, 2, "Internal shortlist note");
+        Authorize(client, manager);
+        using var early = await client.PostAsJsonAsync(action, shortlist with { Version = 1 }, Json, cancellation);
+        Assert.Equal(HttpStatusCode.Conflict, early.StatusCode);
+        Authorize(client, hr);
+        using var options = await client.GetAsync(detail, cancellation);
+        var screening = (await ReadAsync<StaffApplicationDetail>(options, cancellation)).TransitionTargets!.Single(stage =>
+            stage.CanonicalStage == ApplicationStage.Screening);
+        using var advanced = await client.PostAsJsonAsync($"{detail}/transition", new TransitionApplicationRequest(screening.Id, 1), Json, cancellation);
+        Assert.Equal(HttpStatusCode.OK, advanced.StatusCode);
+        using var hrDenied = await client.PostAsJsonAsync(action, shortlist, Json, cancellation);
+        Assert.Equal(HttpStatusCode.Forbidden, hrDenied.StatusCode);
+        Authorize(client, unassigned);
+        using var unrelated = await client.PostAsJsonAsync(action, shortlist, Json, cancellation);
+        Assert.Equal(HttpStatusCode.NotFound, unrelated.StatusCode);
+        Authorize(client, foreign);
+        using var crossTenant = await client.PostAsJsonAsync(action, shortlist, Json, cancellation);
+        Assert.Equal(HttpStatusCode.NotFound, crossTenant.StatusCode);
+
+        Authorize(client, manager);
+        using var blank = await client.PostAsJsonAsync(action, shortlist with { Reason = " " }, Json, cancellation);
+        Assert.Equal(HttpStatusCode.BadRequest, blank.StatusCode);
+        using var shortlisted = await client.PostAsJsonAsync(action, shortlist, Json, cancellation);
+        var receipt = await ReadAsync<ApplicationDecisionReceipt>(shortlisted, cancellation);
+        Assert.Equal((3, screening.Id), (receipt.Version, receipt.StageId));
+        using var stale = await client.PostAsJsonAsync(action, shortlist, Json, cancellation);
+        Assert.Equal(HttpStatusCode.Conflict, stale.StatusCode);
+        using var duplicate = await client.PostAsJsonAsync(action, shortlist with { Version = 3 }, Json, cancellation);
+        Assert.Equal("already_shortlisted", (await duplicate.Content.ReadFromJsonAsync<JsonElement>(cancellation)).GetProperty("code").GetString());
+        using var shortlistList = await client.GetAsync(list, cancellation);
+        Assert.Equal(entry.Id, Assert.Single((await ReadAsync<PagedResult<StaffApplicationDetail>>(shortlistList, cancellation)).Items).Id);
+        using var staffDetail = await client.GetAsync(detail, cancellation);
+        var staff = await ReadAsync<StaffApplicationDetail>(staffDetail, cancellation);
+        Assert.Equal(shortlist.Reason, staff.ShortlistReason);
+        Assert.Equal(["reject"], staff.AllowedActions);
+        var rejection = Assert.Single(staff.DecisionTargets!);
+        var reject = new ApplicationDecisionRequest(ApplicationDecision.Reject, 3, "Internal rejection note", rejection.Id);
+        using var rejected = await client.PostAsJsonAsync(action, reject, Json, cancellation);
+        Assert.Equal(ApplicationStage.Rejected, (await ReadAsync<ApplicationDecisionReceipt>(rejected, cancellation)).CanonicalStage);
+        using var closedList = await client.GetAsync(list, cancellation);
+        Assert.Empty((await ReadAsync<PagedResult<StaffApplicationDetail>>(closedList, cancellation)).Items);
+
+        Authorize(client, candidate);
+        using var candidateDetail = await client.GetAsync(detail, cancellation);
+        var body = await candidateDetail.Content.ReadAsStringAsync(cancellation);
+        Assert.DoesNotContain("Internal", body, StringComparison.Ordinal);
+        Assert.DoesNotContain("shortlisted", body, StringComparison.OrdinalIgnoreCase);
+        using var candidateHistory = await client.GetAsync($"{detail}/timeline", cancellation);
+        var events = (await ReadAsync<PagedResult<CandidateApplicationEvent>>(candidateHistory, cancellation)).Items;
+        Assert.Equal([1, 2, 4], events.Select(row => row.Version));
+        Assert.Equal("application_rejected", events[^1].StatusReason);
+        Assert.Equal(2, await database.SecurityEvents.CountAsync(row => row.UserId == manager.User.Id
+            && (row.Code == "application_shortlisted" || row.Code == "application_rejected_by_manager"), cancellation));
+    }
+
     private static async Task<Guid> AddManualCandidateAsync(HttpClient client, Guid vacancyId, string displayName, string email,
         CancellationToken cancellation)
     {

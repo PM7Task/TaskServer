@@ -20,7 +20,7 @@ namespace SmartHire.Api.Applications;
 [ProducesResponseType<ProblemDetails>(StatusCodes.Status401Unauthorized)]
 [ProducesResponseType<ProblemDetails>(StatusCodes.Status403Forbidden)]
 public sealed class CandidateApplicationsController(ICandidateApplications applications, IStaffApplications staffApplications,
-    IStaffApplicationIntake intake, IApplicationTransfers transfers, IApplicationTransitions transitions) : ControllerBase
+    IStaffApplicationIntake intake, IApplicationTransfers transfers, IApplicationTransitions transitions, IApplicationDecisions decisions) : ControllerBase
 {
     [HttpPost("applications")]
     [ProducesResponseType<CandidateApplicationDetail>(StatusCodes.Status201Created)]
@@ -80,7 +80,7 @@ public sealed class CandidateApplicationsController(ICandidateApplications appli
         [FromQuery, Range(1, int.MaxValue)] int page = PageRequest.DefaultPage,
         [FromQuery, Range(1, PageRequest.MaxPageSize)] int pageSize = PageRequest.DefaultPageSize,
         [FromQuery, StringLength(128), RegularExpression(@"[^\x00]*")] string? search = null,
-        [FromQuery] Guid? vacancyId = null, [FromQuery] string? stage = null, [FromQuery] string? sort = null)
+        [FromQuery] Guid? vacancyId = null, [FromQuery] string? stage = null, [FromQuery] string? sort = null, [FromQuery] bool shortlisted = false)
     {
         if (ListFilterError(stage, sort, out var canonicalStage) is { } error)
         {
@@ -88,7 +88,7 @@ public sealed class CandidateApplicationsController(ICandidateApplications appli
         }
 
         var query = new StaffApplicationQuery(new PageRequest { Page = page, PageSize = pageSize }, vacancyId, canonicalStage, search?.Trim(),
-            sort == "updatedAt");
+            sort == "updatedAt", shortlisted);
         return ForActorAsync(actor => staffApplications.ListAsync(actor, query, cancellationToken));
     }
 
@@ -142,6 +142,13 @@ public sealed class CandidateApplicationsController(ICandidateApplications appli
     public Task<IActionResult> Transition(Guid id, TransitionApplicationRequest request, CancellationToken cancellationToken) =>
         ForActorAsync(actor => transitions.TransitionAsync(actor, id, request, cancellationToken));
 
+    [HttpPost("applications/{id:guid}/decision")]
+    [ProducesResponseType<ApplicationDecisionReceipt>(StatusCodes.Status200OK)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status404NotFound)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status409Conflict)]
+    public Task<IActionResult> Decide(Guid id, ApplicationDecisionRequest request, CancellationToken cancellationToken) =>
+        ForActorAsync(actor => decisions.DecideAsync(actor, id, request, cancellationToken));
+
     private async Task<IActionResult> ForActorAsync<T>(Func<SessionActor, Task<Result<T>>> run, bool created = false)
     {
         var actor = JwtAccessTokens.GetActor(User);
@@ -166,7 +173,7 @@ public sealed class CandidateApplicationsController(ICandidateApplications appli
             "forbidden" => StatusCodes.Status403Forbidden,
             "not_found" => StatusCodes.Status404NotFound,
             "idempotency_conflict" or "application_exists" or "candidate_exists" or "candidate_merged" or "version_conflict"
-                or "invalid_transition" or "vacancy_not_open" => StatusCodes.Status409Conflict,
+                or "invalid_transition" or "vacancy_not_open" or "already_shortlisted" => StatusCodes.Status409Conflict,
             _ => StatusCodes.Status400BadRequest
         };
         return ApiProblemDetails.ForCode(this, status, code);

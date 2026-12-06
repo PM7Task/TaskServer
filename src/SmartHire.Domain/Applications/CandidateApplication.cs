@@ -53,6 +53,20 @@ public sealed class CandidateApplication
     public bool CanWithdraw => StatusReason != TransferredReason
         && CanonicalStage is not (ApplicationStage.Hired or ApplicationStage.Rejected or ApplicationStage.Withdrawn);
 
+    public bool CanReview => CanWithdraw && CanonicalStage is ApplicationStage.Screening or ApplicationStage.Interview
+        or ApplicationStage.Assessment or ApplicationStage.FinalDecision;
+
+    public void Shortlist(DateTimeOffset now)
+    {
+        if (!CanReview)
+        {
+            throw new InvalidOperationException("The application is not in review.");
+        }
+
+        Version = checked(Version + 1);
+        UpdatedAt = now >= UpdatedAt ? now : UpdatedAt;
+    }
+
     public void Advance(PipelineStageDefinition target, string? reason, DateTimeOffset now)
     {
         if (!CanWithdraw || target.Id == StageId || target.CanonicalStage is ApplicationStage.New or ApplicationStage.Withdrawn)

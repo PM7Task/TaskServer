@@ -315,3 +315,15 @@ Compose smoke проверил назначение и замену редакц
 Прошли `dotnet build SmartHire.slnx -c Release --no-restore`, `dotnet test SmartHire.slnx -c Release --no-build` (52 теста, из них 37 интеграционных на PostgreSQL), `dotnet format SmartHire.slnx --no-restore --verify-no-changes`, `dotnet ef migrations has-pending-model-changes` и `bash -n scripts/smoke-compose.sh`. OpenAPI содержит все 96 доступных операций из плана.
 
 Следующий срез BE-011 — решение руководителя и назначение ответственных, затем пакетные переходы.
+
+Compose smoke проверил переход по закреплённой редакции после её замены и архивирования шаблона. [GitHub Actions](https://github.com/PM7Task/TaskServer/actions/runs/47565594778).
+
+## 6 декабря 2026 года — BE-011, решения руководителя
+
+Назначенному руководителю доступен `POST /api/v1/applications/{id}/decision`. Добавление в шорт-лист сохраняет этап, увеличивает версию и записывает внутреннее основание. Отказ требует допустимой цели `rejected` по прежним правилам графа. Решение, аудит и изменение состояния фиксируются в одной транзакции. Список откликов поддерживает фильтр `shortlisted=true` для активных кандидатов на назначенных вакансиях.
+
+Интеграционный сценарий `AssignedManagerShortlistsAndRejectsWithoutExposingReasonsToCandidates` проверяет назначение, две организации, роль, версию, повтор, список и приватность. В Compose smoke проверяются шорт-лист и отказ по настроенному переходу.
+
+Прошли `dotnet build SmartHire.slnx -c Release --no-restore`, `dotnet test SmartHire.slnx -c Release --no-build` (53 теста, из них 38 интеграционных на PostgreSQL), `dotnet format SmartHire.slnx --no-restore --verify-no-changes`, `dotnet ef migrations has-pending-model-changes` и `bash -n scripts/smoke-compose.sh`. OpenAPI содержит все 97 доступных операций из плана.
+
+Следующий срез BE-011 — назначение сотрудника на этап и отображение ответственности. Затем пакетные переходы.

@@ -272,10 +272,12 @@ curl --fail --silent --show-error -H "Authorization: Bearer $replacement_token" 
 pipelines="$base/api/v1/templates/pipeline"
 start_stage="$(cat /proc/sys/kernel/random/uuid)"
 review_stage="$(cat /proc/sys/kernel/random/uuid)"
-pipeline_draft="$(jq -nc --arg start "$start_stage" --arg review "$review_stage" '{name:"Smoke pipeline",stages:[
+reject_stage="$(cat /proc/sys/kernel/random/uuid)"
+pipeline_draft="$(jq -nc --arg start "$start_stage" --arg review "$review_stage" --arg reject "$reject_stage" '{name:"Smoke pipeline",stages:[
   {id:$start,name:"Received",canonicalStage:"new",slaHours:24,assigneeRole:"hr"},
-  {id:$review,name:"Manager review",canonicalStage:"screening",slaHours:48,assigneeRole:"hiringManager"}],
-  transitions:[{fromStageId:$start,toStageId:$review}]}')"
+  {id:$review,name:"Manager review",canonicalStage:"screening",slaHours:48,assigneeRole:"hiringManager"},
+  {id:$reject,name:"Rejected",canonicalStage:"rejected"}],
+  transitions:[{fromStageId:$start,toStageId:$review},{fromStageId:$review,toStageId:$reject}]}')"
 pipeline_id="$(curl --fail --silent --show-error -H "Authorization: Bearer $admin_token" -H 'Content-Type: application/json' \
   --data-binary "$pipeline_draft" "$pipelines" | jq -er 'select(.version == 1) | .id')"
 next_start_stage="$(cat /proc/sys/kernel/random/uuid)"
@@ -285,7 +287,7 @@ jq -nc --argjson draft "$pipeline_draft" --arg start "$next_start_stage" \
     --request PATCH --data-binary @- "$pipelines/$pipeline_id" | jq -e '.version == 2 and .draft.stages[1].slaHours == 72' >/dev/null
 curl --fail --silent --show-error -H "Authorization: Bearer $replacement_token" "$pipelines/$pipeline_id?version=1" |
   jq -e --arg start "$start_stage" --arg review "$review_stage" '.version == 1 and .draft.stages[1].slaHours == 48
-    and .draft.transitions == [{fromStageId:$start,toStageId:$review}]' >/dev/null
+    and any(.draft.transitions[]; .fromStageId == $start and .toStageId == $review)' >/dev/null
 
 vacancy_pipeline="$vacancy_path/$transfer_vacancy/pipeline"
 curl --fail --silent --show-error -H "Authorization: Bearer $manager_token" "$vacancy_pipeline" |
@@ -323,3 +325,16 @@ jq -nc --arg stage "$review_stage" '{stageId:$stage,version:1}' |
     and .stageDueAt != null and .stageAssigneeRole == "hiringManager"' >/dev/null
 curl --fail --silent --show-error -H "Authorization: Bearer $candidate_token" "$pipeline_application_path/timeline" |
   jq -e '(.items | map(.canonicalStage)) == ["new","screening"]' >/dev/null
+
+decision_path="$pipeline_application_path/decision"
+curl --fail --silent --show-error -H "Authorization: Bearer $manager_token" -H 'Content-Type: application/json' \
+  --data-binary '{"decision":"shortlist","version":2,"reason":"Synthetic shortlist review"}' "$decision_path" |
+  jq -e '.decision == "shortlist" and .version == 3 and .canonicalStage == "screening"' >/dev/null
+shortlist_url="$base/api/v1/applications?vacancyId=$transfer_vacancy&shortlisted=true"
+curl --fail --silent --show-error -H "Authorization: Bearer $manager_token" "$shortlist_url" |
+  jq -e --arg id "$pipeline_application_id" '.total == 1 and .items[0].id == $id and .items[0].shortlisted' >/dev/null
+jq -nc --arg stage "$reject_stage" '{decision:"reject",version:3,reason:"Synthetic rejection review",stageId:$stage}' |
+  curl --fail --silent --show-error -H "Authorization: Bearer $manager_token" -H 'Content-Type: application/json' \
+    --data-binary @- "$decision_path" | jq -e '.decision == "reject" and .canonicalStage == "rejected" and .version == 4' >/dev/null
+curl --fail --silent --show-error -H "Authorization: Bearer $candidate_token" "$pipeline_application_path" |
+  jq -e '.statusReason == "application_rejected" and (has("rejectionReason") | not) and (has("shortlistReason") | not)' >/dev/null
