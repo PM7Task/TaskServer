@@ -339,3 +339,15 @@ Compose smoke проверил шорт-лист, отказ по настрое
 Прошли `dotnet build SmartHire.slnx -c Release --no-restore`, `dotnet test SmartHire.slnx -c Release --no-build` (54 теста, из них 39 интеграционных на PostgreSQL), `dotnet format SmartHire.slnx --no-restore --verify-no-changes`, `dotnet ef migrations has-pending-model-changes` и `bash -n scripts/smoke-compose.sh`. OpenAPI содержит все 99 доступных операций из плана.
 
 Следующий срез BE-011 — пакетные переходы с поэлементным результатом и ключом идемпотентности.
+
+Compose smoke проверил назначение, историю и снятие при отказе. [GitHub Actions](https://github.com/PM7Task/TaskServer/actions/runs/47614864301).
+
+## 6 декабря 2026 года — BE-011, пакетные переходы
+
+Добавлен `POST /api/v1/applications/bulk-transition` с результатом по каждому отклику в порядке запроса. Используются те же правила доступа, версии и графа, что в одиночном переходе. Успешные изменения, история, аудит и ответ сохраняются одной транзакцией. Ключ действует 24 часа. Сохранённый результат доступен при повторе в исходном членстве и при сохранении доступа к успешно обработанным откликам.
+
+Сценарий `BulkTransitionKeepsPerItemResultsAndCommitsOnlyOnce` проверяет частичный успех, конкурентный повтор, смену данных при том же ключе, просрочку, потерю доступа и однократную запись истории. Compose smoke проверяет смешанный результат и повтор через HTTP.
+
+Прошли `dotnet build SmartHire.slnx -c Release --no-restore`, `dotnet test SmartHire.slnx -c Release --no-build` (55 тестов, из них 40 интеграционных на PostgreSQL), `dotnet format SmartHire.slnx --no-restore --verify-no-changes`, `dotnet ef migrations has-pending-model-changes` и `bash -n scripts/smoke-compose.sh`. OpenAPI содержит все 100 доступных операций из плана. BE-011 закрыт по результатам проверок.
+
+Следующий этап BE-012 — начало работы над задачами, outbox и уведомлениями.

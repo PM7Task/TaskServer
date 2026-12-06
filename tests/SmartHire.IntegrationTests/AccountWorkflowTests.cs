@@ -2257,6 +2257,104 @@ public sealed class AccountWorkflowTests
         Assert.All(events, row => Assert.Equal(screening.Id, row.StageId));
     }
 
+    [Fact(SkipUnless = nameof(DatabaseAvailable), Skip = "Requires Docker or a disposable PostgreSQL instance.")]
+    public async Task BulkTransitionKeepsPerItemResultsAndCommitsOnlyOnce()
+    {
+        var cancellation = TestContext.Current.CancellationToken;
+        await using var postgres = await PostgresTestDatabase.StartAsync(cancellation);
+        using var mailbox = new TestMailbox();
+        await using var application = new WebApplicationFactory<Program>();
+        await using var factory = Configure(application, postgres, mailbox);
+        var password = Password();
+        await PrepareAsync(factory, password, cancellation);
+        using var client = factory.CreateClient();
+        var hr = await LoginAsync(client, "hr@example.invalid", password, cancellation);
+        var manager = await LoginAsync(client, "manager@example.invalid", password, cancellation);
+        var outsider = await LoginAsync(client, "second-hr@example.invalid", password, cancellation);
+        var interviewer = await LoginAsync(client, "interviewer@example.invalid", password, cancellation);
+        var candidate = await LoginAsync(client, "candidate@example.invalid", password, cancellation);
+        var first = await CreatePublishedVacancyAsync(client, hr, manager, cancellation);
+        var second = await CreatePublishedVacancyAsync(client, hr, manager, cancellation);
+        var foreignVacancy = BuildVacancy(outsider.Context.OrganizationId!.Value, "Other tenant", DateTimeOffset.UtcNow, published: true);
+        await using var scope = factory.Services.CreateAsyncScope();
+        var database = scope.ServiceProvider.GetRequiredService<SmartHireDbContext>();
+        var organization = hr.Context.OrganizationId!.Value;
+        var replacement = new Membership(Guid.NewGuid(), organization, interviewer.User.Id, UserRole.Hr);
+        database.AddRange(foreignVacancy, replacement);
+        await database.SaveChangesAsync(cancellation);
+
+        Authorize(client, candidate);
+        using var submitted = await SubmitApplicationAsync(client, new ApplyForVacancyRequest(first.Id), Guid.NewGuid(), cancellation);
+        var success = await ReadAsync<CandidateApplicationDetail>(submitted, cancellation);
+        using var staleSubmission = await SubmitApplicationAsync(client, new ApplyForVacancyRequest(second.Id), Guid.NewGuid(), cancellation);
+        var stale = await ReadAsync<CandidateApplicationDetail>(staleSubmission, cancellation);
+        using var foreignSubmission = await SubmitApplicationAsync(client, new ApplyForVacancyRequest(foreignVacancy.Id), Guid.NewGuid(), cancellation);
+        var foreign = await ReadAsync<CandidateApplicationDetail>(foreignSubmission, cancellation);
+        Authorize(client, hr);
+        var manualId = await AddManualCandidateAsync(client, first.Id, "Bulk review", "bulk-review@example.invalid", cancellation);
+        using var manualSubmission = await SubmitApplicationAsync(client, new ApplyForVacancyRequest(first.Id, CandidateId: manualId),
+            Guid.NewGuid(), cancellation);
+        var manual = await ReadAsync<StaffApplicationDetail>(manualSubmission, cancellation);
+        var targets = DefaultApplicationPipeline.NextStages(ApplicationStage.New);
+        var interview = targets.Single(stage => stage.CanonicalStage == ApplicationStage.Interview).Id;
+        var reject = targets.Single(stage => stage.CanonicalStage == ApplicationStage.Rejected).Id;
+        var key = Guid.NewGuid();
+        var batch = new BulkApplicationTransitionRequest([
+            new(success.Id, interview, 1),
+            new(stale.Id, interview, 30),
+            new(foreign.Id, interview, 1),
+            new(manual.Id, reject, 1),
+            new(Guid.NewGuid(), Guid.Empty, 1)
+        ]);
+        Authorize(client, manager);
+        using var forbidden = await SendAsync(batch, key);
+        Assert.Equal(HttpStatusCode.Forbidden, forbidden.StatusCode);
+        Authorize(client, hr);
+        using var invalid = await SendAsync(new BulkApplicationTransitionRequest([batch.Items[0], batch.Items[0]]), key);
+        Assert.Equal(HttpStatusCode.BadRequest, invalid.StatusCode);
+        var concurrent = await Task.WhenAll(SendAsync(batch, key), SendAsync(batch, key));
+        using var firstResult = concurrent[0];
+        using var sameResult = concurrent[1];
+        Assert.Equal(HttpStatusCode.OK, firstResult.StatusCode);
+        Assert.Equal(HttpStatusCode.OK, sameResult.StatusCode);
+        var body = await firstResult.Content.ReadAsStringAsync(cancellation);
+        Assert.Equal(body, await sameResult.Content.ReadAsStringAsync(cancellation));
+        var result = Assert.IsType<BulkApplicationTransitionReceipt>(JsonSerializer.Deserialize<BulkApplicationTransitionReceipt>(body, Json));
+        Assert.Equal(batch.Items.Select(item => item.ApplicationId), result.Items.Select(item => item.ApplicationId));
+        Assert.Equal([null, "version_conflict", "not_found", "rejection_reason_required", "invalid_input"], result.Items.Select(item => item.Code));
+        Assert.Equal(ApplicationStage.Interview, result.Items[0].Transition!.CanonicalStage);
+        Assert.All(result.Items.Skip(1), item => Assert.Null(item.Transition));
+        using var conflicting = await SendAsync(new BulkApplicationTransitionRequest([batch.Items[0] with { Reason = "Changed payload" }]), key);
+        Assert.Equal(HttpStatusCode.Conflict, conflicting.StatusCode);
+        Assert.Equal("idempotency_conflict", (await conflicting.Content.ReadFromJsonAsync<JsonElement>(cancellation)).GetProperty("code").GetString());
+        using var timeline = await client.GetAsync($"/api/v1/applications/{success.Id}/timeline", cancellation);
+        Assert.Equal([1, 2], (await ReadAsync<PagedResult<CandidateApplicationEvent>>(timeline, cancellation)).Items.Select(row => row.Version));
+        Assert.Equal(1, await database.SecurityEvents.CountAsync(row => row.UserId == hr.User.Id && row.Code == "application_stage_changed", cancellation));
+
+        var vacancy = await database.Set<Vacancy>().SingleAsync(row => row.Id == first.Id, cancellation);
+        vacancy.ReassignRecruiter(replacement.Id, DateTimeOffset.UtcNow);
+        await database.SaveChangesAsync(cancellation);
+        using var revokedScope = await SendAsync(batch, key);
+        Assert.Equal(HttpStatusCode.NotFound, revokedScope.StatusCode);
+        var past = DateTimeOffset.UtcNow.AddMinutes(-1);
+        await database.Database.ExecuteSqlInterpolatedAsync(
+            $"UPDATE bulk_application_transitions SET expires_at = {past} WHERE organization_id = {organization} AND idempotency_key = {key}",
+            cancellation);
+        using var reused = await SendAsync(new BulkApplicationTransitionRequest([new(stale.Id, interview, 1)]), key);
+        var fresh = Assert.Single((await ReadAsync<BulkApplicationTransitionReceipt>(reused, cancellation)).Items);
+        Assert.Equal(2, fresh.Transition!.Version);
+
+        async Task<HttpResponseMessage> SendAsync(BulkApplicationTransitionRequest request, Guid idempotencyKey)
+        {
+            using var message = new HttpRequestMessage(HttpMethod.Post, "/api/v1/applications/bulk-transition")
+            {
+                Content = JsonContent.Create(request, options: Json)
+            };
+            message.Headers.Add("Idempotency-Key", idempotencyKey.ToString());
+            return await client.SendAsync(message, cancellation);
+        }
+    }
+
     private static async Task<Guid> AddManualCandidateAsync(HttpClient client, Guid vacancyId, string displayName, string email,
         CancellationToken cancellation)
     {

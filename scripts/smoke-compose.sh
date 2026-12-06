@@ -348,3 +348,21 @@ curl --fail --silent --show-error -H "Authorization: Bearer $manager_token" "$pi
   jq -e '.stageAssigneeMembershipId == null and .canonicalStage == "rejected"' >/dev/null
 curl --fail --silent --show-error -H "Authorization: Bearer $candidate_token" "$pipeline_application_path" |
   jq -e '.statusReason == "application_rejected" and (has("rejectionReason") | not) and (has("shortlistReason") | not)' >/dev/null
+
+bulk_path="$base/api/v1/applications/bulk-transition"
+bulk_key="$(cat /proc/sys/kernel/random/uuid)"
+default_interview="$(curl --fail --silent --show-error -H "Authorization: Bearer $replacement_token" "$base/api/v1/applications/$transferred_id" |
+  jq -er '.transitionTargets[] | select(.canonicalStage == "interview") | .id')"
+bulk_payload="$(jq -nc --arg one "$transferred_id" --arg two "$pipeline_application_id" --arg stage "$default_interview" \
+  '{items:[{applicationId:$one,stageId:$stage,version:1},{applicationId:$two,stageId:$stage,version:5}]}')"
+submit_bulk() {
+  curl --fail --silent --show-error -H "Authorization: Bearer $replacement_token" -H "Idempotency-Key: $bulk_key" \
+    -H 'Content-Type: application/json' --data-binary "$bulk_payload" "$bulk_path"
+}
+bulk_result="$(submit_bulk)"
+jq -e --arg one "$transferred_id" --arg two "$pipeline_application_id" '.items[0].applicationId == $one and
+  .items[0].transition.canonicalStage == "interview" and .items[0].transition.version == 2 and
+  .items[1].applicationId == $two and .items[1].code == "invalid_transition"' <<<"$bulk_result" >/dev/null
+test "$(submit_bulk)" = "$bulk_result"
+curl --fail --silent --show-error -H "Authorization: Bearer $replacement_token" "$base/api/v1/applications/$transferred_id/timeline" |
+  jq -e '.total == 2 and .items[1].version == 2' >/dev/null

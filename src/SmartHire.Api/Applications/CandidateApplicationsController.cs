@@ -143,6 +143,16 @@ public sealed class CandidateApplicationsController(ICandidateApplications appli
     public Task<IActionResult> Transition(Guid id, TransitionApplicationRequest request, CancellationToken cancellationToken) =>
         ForActorAsync(actor => transitions.TransitionAsync(actor, id, request, cancellationToken));
 
+    [HttpPost("applications/bulk-transition")]
+    [RequestSizeLimit(256 * 1024)]
+    [ProducesResponseType<BulkApplicationTransitionReceipt>(StatusCodes.Status200OK)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status404NotFound)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status409Conflict)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status413PayloadTooLarge)]
+    public Task<IActionResult> BulkTransition(BulkApplicationTransitionRequest request,
+        [FromHeader(Name = "Idempotency-Key"), Required] Guid? key, CancellationToken cancellationToken) =>
+        ForActorAsync(actor => transitions.BulkTransitionAsync(actor, request, key!.Value, cancellationToken));
+
     [HttpPost("applications/{id:guid}/decision")]
     [ProducesResponseType<ApplicationDecisionReceipt>(StatusCodes.Status200OK)]
     [ProducesResponseType<ProblemDetails>(StatusCodes.Status404NotFound)]
