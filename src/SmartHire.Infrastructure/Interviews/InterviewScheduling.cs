@@ -97,7 +97,7 @@ internal sealed class InterviewScheduling(SmartHireDbContext database, TimeProvi
             return Fail<StaffInterviewDetail>("schedule_conflict");
         }
 
-        return new Result<StaffInterviewDetail>.Success(ToStaffDetail(interview, panel.Order().ToArray()));
+        return new Result<StaffInterviewDetail>.Success(ToStaffDetail(interview, panel.Order().ToArray(), Actions(interview, actor.Role, now, true)));
     }
 
     public async Task<Result<PagedResult<InterviewDetail>>> ListAsync(SessionActor actor, InterviewQuery query, bool candidateView,
@@ -125,12 +125,14 @@ internal sealed class InterviewScheduling(SmartHireDbContext database, TimeProvi
         }
 
         var page = await DatabasePaging.ReadAsync(rows.OrderBy(row => row.StartAt).ThenBy(row => row.Id), query.Page, cancellationToken);
-        var pending = candidateView ? page.Items.Where(NeedsBooking).Select(row => row.ApplicationId).Distinct().ToArray() : [];
+        var pending = candidateView || actor.Role == UserRole.Hr
+            ? page.Items.Where(row => row.IsActive).Select(row => row.ApplicationId).Distinct().ToArray() : [];
         var bookable = pending.Length > 0
             ? await BookableApplications(database).Where(row => pending.Contains(row.Id)).Select(row => row.Id).ToArrayAsync(cancellationToken)
             : [];
+        var now = clock.SubmissionTime();
         return new Result<PagedResult<InterviewDetail>>.Success(new(page.Items.Select(row => ToDetail(row,
-            NeedsBooking(row) && bookable.Contains(row.ApplicationId))).ToArray(),
+            Actions(row, actor.Role, now, bookable.Contains(row.ApplicationId)))).ToArray(),
             page.Page, page.PageSize, page.Total));
     }
 
@@ -147,9 +149,9 @@ internal sealed class InterviewScheduling(SmartHireDbContext database, TimeProvi
             return Fail<InterviewDetail>("not_found");
         }
 
-        var canBook = IsCandidate(actor) && NeedsBooking(row)
+        var canBook = IsCandidate(actor) && row.IsActive
             && await BookableApplications(database).AnyAsync(application => application.Id == row.ApplicationId, cancellationToken);
-        return new Result<InterviewDetail>.Success(ToDetail(row, canBook));
+        return new Result<InterviewDetail>.Success(ToDetail(row, Actions(row, actor.Role, clock.SubmissionTime(), canBook)));
     }
 
     public async Task<Result<StaffInterviewDetail>> GetStaffDetailAsync(SessionActor actor, Guid id, CancellationToken cancellationToken)
@@ -168,7 +170,9 @@ internal sealed class InterviewScheduling(SmartHireDbContext database, TimeProvi
         var panel = await database.Set<InterviewReservation>().AsNoTracking()
             .Where(seat => seat.OrganizationId == row.OrganizationId && seat.InterviewId == row.Id && seat.MembershipId.HasValue)
             .Select(seat => seat.MembershipId!.Value).Order().ToArrayAsync(cancellationToken);
-        return new Result<StaffInterviewDetail>.Success(ToStaffDetail(row, panel));
+        var canReschedule = actor.Role == UserRole.Hr && row.IsActive
+            && await BookableApplications(database).AnyAsync(application => application.Id == row.ApplicationId, cancellationToken);
+        return new Result<StaffInterviewDetail>.Success(ToStaffDetail(row, panel, Actions(row, actor.Role, clock.SubmissionTime(), canReschedule)));
     }
 
     internal IQueryable<Interview> Visible(SessionActor actor)
@@ -216,13 +220,45 @@ internal sealed class InterviewScheduling(SmartHireDbContext database, TimeProvi
     internal static IQueryable<CandidateApplication> BookableApplications(SmartHireDbContext database) => database.Set<CandidateApplication>()
         .AsNoTracking().ActiveApplications().Where(row => row.CanonicalStage == ApplicationStage.Interview);
 
-    private static bool NeedsBooking(Interview row) => row.StartAt is null && row.Status == InterviewStatus.Scheduled;
+    private static string[] Actions(Interview row, UserRole role, DateTimeOffset now, bool applicationAtInterview)
+    {
+        var actions = new List<string>(2);
+        if (role == UserRole.Candidate)
+        {
+            if (row.Status == InterviewStatus.Scheduled && applicationAtInterview)
+            {
+                if (row.StartAt is null)
+                {
+                    actions.Add("book");
+                }
+                else if (row.CanConfirm(now))
+                {
+                    actions.Add("confirm");
+                }
+            }
 
-    private static InterviewDetail ToDetail(Interview row, bool canBook) => new(row.Id, row.ApplicationId, row.StartAt, row.EndAt, row.Status,
-        row.Mode, row.LocationOrJoinUrl, row.Version, canBook ? ["book"] : []);
+            if (row.StartAt.HasValue && row.CanCancel(now))
+            {
+                actions.Add("cancel");
+            }
+        }
+        else if (role == UserRole.Hr && row.CanCancel(now))
+        {
+            actions.Add("cancel");
+            if (applicationAtInterview && row.CanReschedule(now))
+            {
+                actions.Add("reschedule");
+            }
+        }
 
-    private static StaffInterviewDetail ToStaffDetail(Interview row, Guid[] panel) => new(row.Id, row.ApplicationId, row.StartAt, row.EndAt,
-        row.Status, row.Mode, row.LocationOrJoinUrl, row.Version, [], panel);
+        return actions.ToArray();
+    }
+
+    private static InterviewDetail ToDetail(Interview row, string[] actions) => new(row.Id, row.ApplicationId, row.StartAt, row.EndAt, row.Status,
+        row.Mode, row.LocationOrJoinUrl, row.Version, actions);
+
+    private static StaffInterviewDetail ToStaffDetail(Interview row, Guid[] panel, string[] actions) => new(row.Id, row.ApplicationId, row.StartAt,
+        row.EndAt, row.Status, row.Mode, row.LocationOrJoinUrl, row.Version, actions, panel);
 
     private static Result<T> Fail<T>(string code) => new Result<T>.Failure(code);
 }

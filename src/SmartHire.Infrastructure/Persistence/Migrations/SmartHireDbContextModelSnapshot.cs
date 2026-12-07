@@ -1951,6 +1951,57 @@ namespace SmartHire.Infrastructure.Persistence.Migrations
                         });
                 });
 
+            modelBuilder.Entity("SmartHire.Infrastructure.Persistence.StoredInterviewActivity", b =>
+                {
+                    b.Property<Guid>("OrganizationId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("organization_id");
+
+                    b.Property<Guid>("InterviewId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("interview_id");
+
+                    b.Property<int>("Version")
+                        .HasColumnType("integer")
+                        .HasColumnName("version");
+
+                    b.Property<string>("Action")
+                        .IsRequired()
+                        .HasMaxLength(16)
+                        .HasColumnType("character varying(16)")
+                        .HasColumnName("action");
+
+                    b.Property<DateTimeOffset>("OccurredAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("occurred_at");
+
+                    b.Property<DateTimeOffset?>("PreviousEndAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("previous_end_at");
+
+                    b.Property<DateTimeOffset?>("PreviousStartAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("previous_start_at");
+
+                    b.Property<string>("Reason")
+                        .HasMaxLength(1000)
+                        .HasColumnType("character varying(1000)")
+                        .HasColumnName("reason");
+
+                    b.Property<Guid>("UserId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("user_id");
+
+                    b.HasKey("OrganizationId", "InterviewId", "Version");
+
+                    b.HasIndex("UserId");
+
+                    b.ToTable("interview_activity", null, t =>
+                        {
+                            t.HasCheckConstraint("ck_interview_activity_version", "version >= 2");
+                        });
+                });
+
             modelBuilder.Entity("SmartHire.Infrastructure.Persistence.StoredInterviewBookingRequest", b =>
                 {
                     b.Property<Guid>("OrganizationId")
@@ -2883,6 +2934,22 @@ namespace SmartHire.Infrastructure.Persistence.Migrations
                     b.HasOne("SmartHire.Domain.Candidates.RecruitingCandidate", null)
                         .WithMany()
                         .HasForeignKey("OrganizationId", "TargetId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("SmartHire.Infrastructure.Persistence.StoredInterviewActivity", b =>
+                {
+                    b.HasOne("SmartHire.Infrastructure.Identity.SmartHireUser", null)
+                        .WithMany()
+                        .HasForeignKey("UserId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("SmartHire.Domain.Interviews.Interview", null)
+                        .WithMany()
+                        .HasForeignKey("OrganizationId", "InterviewId")
+                        .HasPrincipalKey("OrganizationId", "Id")
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();
                 });

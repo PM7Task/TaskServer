@@ -15,6 +15,46 @@ public sealed class Interview(Guid id, Guid organizationId, Guid applicationId, 
     public InterviewStatus Status { get; private set; } = InterviewStatus.Scheduled;
     public int Version { get; private set; } = 1;
     public DateTimeOffset CreatedAt { get; private set; } = createdAt.ToUniversalTime();
+    public bool IsActive => Status is InterviewStatus.Scheduled or InterviewStatus.Confirmed;
+
+    public bool CanConfirm(DateTimeOffset now) => Status == InterviewStatus.Scheduled && StartAt > now;
+    public bool CanCancel(DateTimeOffset now) => IsActive && (StartAt is null || StartAt > now);
+    public bool CanReschedule(DateTimeOffset now) => IsActive && StartAt > now;
+
+    public void Confirm(DateTimeOffset now)
+    {
+        if (!CanConfirm(now))
+        {
+            throw new InvalidOperationException("This interview cannot be confirmed.");
+        }
+
+        Status = InterviewStatus.Confirmed;
+        Version = checked(Version + 1);
+    }
+
+    public void Cancel(DateTimeOffset now)
+    {
+        if (!CanCancel(now))
+        {
+            throw new InvalidOperationException("This interview cannot be cancelled.");
+        }
+
+        Status = InterviewStatus.Cancelled;
+        Version = checked(Version + 1);
+    }
+
+    public void Reschedule(DateTimeOffset start, DateTimeOffset end, DateTimeOffset now)
+    {
+        if (!CanReschedule(now) || start <= now || end <= start || (start == StartAt && end == EndAt))
+        {
+            throw new InvalidOperationException("This interview cannot be rescheduled.");
+        }
+
+        StartAt = start.ToUniversalTime();
+        EndAt = end.ToUniversalTime();
+        Status = InterviewStatus.Scheduled;
+        Version = checked(Version + 1);
+    }
 
     public void Book(DateTimeOffset start, DateTimeOffset end)
     {

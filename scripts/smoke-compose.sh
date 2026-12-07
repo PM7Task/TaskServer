@@ -439,3 +439,15 @@ jq -e --arg id "$selectable_id" --arg slot "$slot_id" '.interviewId == $id and .
 test "$(book_slot)" = "$booking"
 curl --fail --silent --show-error -H "Authorization: Bearer $candidate_token" "$slots_path" |
   jq -e --arg id "$slot_id" 'any(.items[]; .id == $id and (.available | not) and .version == 2)' >/dev/null
+
+lifecycle="$base/api/v1/interviews/$selectable_id"
+curl --fail --silent --show-error -H "Authorization: Bearer $candidate_token" -H 'Content-Type: application/json' \
+  --data-binary '{"version":2}' "$lifecycle/confirm" | jq -e '.status == "confirmed" and .version == 3' >/dev/null
+moved_end="$(date -u -d '+1 day +3 hours' +%FT%TZ)"
+jq -nc --arg start "$slot_end" --arg end "$moved_end" \
+  '{version:3,startAt:$start,endAt:$end,reason:"Synthetic schedule change"}' |
+  curl --fail --silent --show-error -H "Authorization: Bearer $replacement_token" -H 'Content-Type: application/json' \
+    --data-binary @- "$lifecycle/reschedule" | jq -e '.status == "scheduled" and .version == 4' >/dev/null
+curl --fail --silent --show-error -H "Authorization: Bearer $candidate_token" -H 'Content-Type: application/json' \
+  --data-binary '{"version":4,"reason":"Synthetic cancellation"}' "$lifecycle/cancel" |
+  jq -e '.status == "cancelled" and .version == 5' >/dev/null

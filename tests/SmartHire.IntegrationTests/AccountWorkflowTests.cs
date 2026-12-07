@@ -2723,12 +2723,42 @@ public sealed class AccountWorkflowTests
         using var exact = await client.GetAsync(path, cancellation);
         var bookedDetail = await ReadAsync<InterviewDetail>(exact, cancellation);
         Assert.Equal(free.StartAt, bookedDetail.StartAt);
-        Assert.Empty(bookedDetail.AllowedActions);
+        Assert.Equal(["confirm", "cancel"], bookedDetail.AllowedActions);
         using var after = await client.GetAsync(slots, cancellation);
         Assert.All((await ReadAsync<PagedResult<InterviewSlotDetail>>(after, cancellation)).Items, item => Assert.False(item.Available));
+
+        using var confirmed = await client.PostAsJsonAsync($"{path}/confirm", new ConfirmInterviewRequest(2), Json, cancellation);
+        var confirmation = await ReadAsync<InterviewLifecycleReceipt>(confirmed, cancellation);
+        Assert.Equal((InterviewStatus.Confirmed, 3), (confirmation.Status, confirmation.Version));
+        using var staleCancel = await client.PostAsJsonAsync($"{path}/cancel", new CancelInterviewRequest(2, "Candidate requested cancellation"), Json,
+            cancellation);
+        Assert.Equal(HttpStatusCode.Conflict, staleCancel.StatusCode);
+        Authorize(client, manager);
+        using var denied = await client.PostAsJsonAsync($"{path}/cancel", new CancelInterviewRequest(3, "Internal change"), Json, cancellation);
+        Assert.Equal(HttpStatusCode.Forbidden, denied.StatusCode);
+        Authorize(client, hr);
+        var reschedule = new RescheduleInterviewRequest(3, start, start.AddHours(1), "Move after panel request");
+        using var colliding = await client.PostAsJsonAsync($"{path}/reschedule", reschedule, Json, cancellation);
+        Assert.Equal("schedule_conflict", (await colliding.Content.ReadFromJsonAsync<JsonElement>(cancellation)).GetProperty("code").GetString());
+        using var moved = await client.PostAsJsonAsync($"{path}/reschedule", reschedule with { StartAt = start.AddHours(2), EndAt = start.AddHours(3) },
+            Json, cancellation);
+        var changed = await ReadAsync<InterviewLifecycleReceipt>(moved, cancellation);
+        Assert.Equal((InterviewStatus.Scheduled, 4, start.AddHours(2)), (changed.Status, changed.Version, changed.StartAt));
+        using var reuse = await client.PostAsJsonAsync(route, draft with { StartAt = free.StartAt, EndAt = free.EndAt }, Json, cancellation);
+        Assert.Equal(HttpStatusCode.Created, reuse.StatusCode);
+
+        Authorize(client, candidate);
+        using var cancelled = await client.PostAsJsonAsync($"{path}/cancel", new CancelInterviewRequest(4, "Candidate schedule changed"), Json,
+            cancellation);
+        Assert.Equal(InterviewStatus.Cancelled, (await ReadAsync<InterviewLifecycleReceipt>(cancelled, cancellation)).Status);
+        Authorize(client, hr);
+        using var afterCancel = await client.PostAsJsonAsync(route, draft with { StartAt = changed.StartAt, EndAt = changed.EndAt }, Json, cancellation);
+        Assert.Equal(HttpStatusCode.Created, afterCancel.StatusCode);
         await using var scope = factory.Services.CreateAsyncScope();
         var database = scope.ServiceProvider.GetRequiredService<SmartHireDbContext>();
         Assert.Equal(1, await database.SecurityEvents.CountAsync(row => row.UserId == candidate.User.Id && row.Code == "interview_booked", cancellation));
+        Assert.Equal(3, await database.Database.SqlQuery<int>(
+            $"SELECT count(*)::int AS \"Value\" FROM interview_activity WHERE interview_id = {interview.Id}").SingleAsync(cancellation));
 
         async Task<HttpResponseMessage> BookAsync(Guid slotId, Guid key)
         {

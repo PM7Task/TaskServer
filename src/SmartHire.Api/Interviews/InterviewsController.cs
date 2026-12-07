@@ -17,7 +17,7 @@ namespace SmartHire.Api.Interviews;
 [ProducesResponseType<ProblemDetails>(StatusCodes.Status400BadRequest)]
 [ProducesResponseType<ProblemDetails>(StatusCodes.Status401Unauthorized)]
 [ProducesResponseType<ProblemDetails>(StatusCodes.Status403Forbidden)]
-public sealed class InterviewsController(IInterviews interviews, IInterviewSlots slots) : ControllerBase
+public sealed class InterviewsController(IInterviews interviews, IInterviewSlots slots, IInterviewLifecycle lifecycle) : ControllerBase
 {
     [HttpPost("interviews")]
     [ProducesResponseType<StaffInterviewDetail>(StatusCodes.Status201Created)]
@@ -100,6 +100,33 @@ public sealed class InterviewsController(IInterviews interviews, IInterviewSlots
     {
         var actor = JwtAccessTokens.GetActor(User);
         return actor is null ? Unauthorized() : ToHttp(await slots.BookAsync(actor, id, request, key!.Value, cancellationToken));
+    }
+
+    [HttpPost("interviews/{id:guid}/confirm")]
+    [ProducesResponseType<InterviewLifecycleReceipt>(StatusCodes.Status200OK)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status404NotFound)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status409Conflict)]
+    public Task<IActionResult> Confirm(Guid id, ConfirmInterviewRequest request, CancellationToken cancellationToken) =>
+        ApplyAsync(actor => lifecycle.ConfirmAsync(actor, id, request, cancellationToken));
+
+    [HttpPost("interviews/{id:guid}/cancel")]
+    [ProducesResponseType<InterviewLifecycleReceipt>(StatusCodes.Status200OK)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status404NotFound)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status409Conflict)]
+    public Task<IActionResult> Cancel(Guid id, CancelInterviewRequest request, CancellationToken cancellationToken) =>
+        ApplyAsync(actor => lifecycle.CancelAsync(actor, id, request, cancellationToken));
+
+    [HttpPost("interviews/{id:guid}/reschedule")]
+    [ProducesResponseType<InterviewLifecycleReceipt>(StatusCodes.Status200OK)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status404NotFound)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status409Conflict)]
+    public Task<IActionResult> Reschedule(Guid id, RescheduleInterviewRequest request, CancellationToken cancellationToken) =>
+        ApplyAsync(actor => lifecycle.RescheduleAsync(actor, id, request, cancellationToken));
+
+    private async Task<IActionResult> ApplyAsync(Func<SessionActor, Task<Result<InterviewLifecycleReceipt>>> apply)
+    {
+        var actor = JwtAccessTokens.GetActor(User);
+        return actor is null ? Unauthorized() : ToHttp(await apply(actor));
     }
 
     private async Task<IActionResult> ListAsync(PageRequest page, DateTimeOffset? from, DateTimeOffset? to, bool candidateView,
