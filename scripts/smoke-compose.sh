@@ -464,10 +464,20 @@ WHERE interview_id = :'interview_id';
 COMMIT;
 SQL
 }
+plan_path="$base/api/v1/interviews/$scheduled_id"
+criterion_id="$(cat /proc/sys/kernel/random/uuid)"
+jq -nc --arg criterion "$criterion_id" --arg member "$interviewer_membership" \
+  '{version:1,plan:{questions:["Describe a project"],criteria:[{id:$criterion,name:"Communication",interviewerMembershipIds:[$member]}]}}' |
+  curl --fail --silent --show-error -H "Authorization: Bearer $replacement_token" -H 'Content-Type: application/json' \
+    --request PATCH --data-binary @- "$plan_path" | jq -e '.interviewVersion == 2 and .planVersion == 2' >/dev/null
+curl --fail --silent --show-error -H "Authorization: Bearer $interviewer_token" "$plan_path/plan" |
+  jq -e --arg id "$criterion_id" '.questions == ["Describe a project"] and .criteria == [{id:$id,name:"Communication"}]' >/dev/null
+code="$(curl --silent --show-error -H "Authorization: Bearer $candidate_token" --output /dev/null --write-out '%{http_code}' "$plan_path/plan")"
+test "$code" = 403
 elapse_interview "$scheduled_id"
 curl --fail --silent --show-error -H "Authorization: Bearer $replacement_token" -H 'Content-Type: application/json' \
-  --data-binary '{"version":1}' "$base/api/v1/interviews/$scheduled_id/complete" |
-  jq -e '.status == "completed" and .version == 2' >/dev/null
+  --data-binary '{"version":2}' "$plan_path/complete" |
+  jq -e '.status == "completed" and .version == 3' >/dev/null
 absence_id="$(jq -c --arg start "$slot_end" --arg end "$moved_end" '.startAt = $start | .endAt = $end' <<<"$schedule_payload" |
   curl --fail --silent --show-error -H "Authorization: Bearer $replacement_token" -H 'Content-Type: application/json' \
     --data-binary @- "$base/api/v1/interviews" | jq -er '.id')"

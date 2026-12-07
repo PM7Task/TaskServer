@@ -2857,6 +2857,107 @@ public sealed class AccountWorkflowTests
             && (row.Code == "interview_completed" || row.Code == "interview_no_show"), cancellation));
     }
 
+    [Fact(SkipUnless = nameof(DatabaseAvailable), Skip = "Requires Docker or a disposable PostgreSQL instance.")]
+    public async Task InterviewPlanPreservesRevisionsAndExposesOnlyOwnCriteria()
+    {
+        var cancellation = TestContext.Current.CancellationToken;
+        await using var postgres = await PostgresTestDatabase.StartAsync(cancellation);
+        using var mailbox = new TestMailbox();
+        await using var host = new WebApplicationFactory<Program>();
+        await using var configured = Configure(host, postgres, mailbox);
+        var clock = new AdvancingClock();
+        await using var factory = configured.WithWebHostBuilder(builder =>
+            builder.ConfigureServices(services => services.AddSingleton<TimeProvider>(clock)));
+        var password = Password();
+        await PrepareAsync(factory, password, cancellation);
+        using var client = factory.CreateClient();
+        var hr = await LoginAsync(client, "hr@example.invalid", password, cancellation);
+        var manager = await LoginAsync(client, "manager@example.invalid", password, cancellation);
+        var admin = await LoginAsync(client, "admin@example.invalid", password, cancellation);
+        var interviewer = await LoginAsync(client, "interviewer@example.invalid", password, cancellation);
+        var candidate = await LoginAsync(client, "candidate@example.invalid", password, cancellation);
+        var outside = await LoginAsync(client, "second-hr@example.invalid", password, cancellation);
+        var organization = hr.Context.OrganizationId!.Value;
+        await using var scope = factory.Services.CreateAsyncScope();
+        var database = scope.ServiceProvider.GetRequiredService<SmartHireDbContext>();
+        var second = new Membership(Guid.NewGuid(), organization, manager.User.Id, UserRole.Interviewer);
+        var unrelated = new Membership(Guid.NewGuid(), organization, admin.User.Id, UserRole.Interviewer);
+        database.AddRange(second, unrelated);
+        await database.SaveChangesAsync(cancellation);
+        var panelTwo = await LoginAsync(client, "manager@example.invalid", password, cancellation, second.Id);
+        var nonPanel = await LoginAsync(client, "admin@example.invalid", password, cancellation, unrelated.Id);
+        var vacancy = await CreatePublishedVacancyAsync(client, hr, manager, cancellation);
+        Authorize(client, candidate);
+        using var submitted = await SubmitApplicationAsync(client, new ApplyForVacancyRequest(vacancy.Id), Guid.NewGuid(), cancellation);
+        var application = await ReadAsync<CandidateApplicationDetail>(submitted, cancellation);
+        Authorize(client, hr);
+        var stage = DefaultApplicationPipeline.NextStages(ApplicationStage.New).Single(row => row.CanonicalStage == ApplicationStage.Interview);
+        using var advanced = await client.PostAsJsonAsync($"/api/v1/applications/{application.Id}/transition",
+            new TransitionApplicationRequest(stage.Id, 1), Json, cancellation);
+        Assert.Equal(HttpStatusCode.OK, advanced.StatusCode);
+        var now = clock.GetUtcNow();
+        var primary = interviewer.Context.MembershipId!.Value;
+        using var scheduled = await client.PostAsJsonAsync("/api/v1/interviews",
+            new ScheduleInterviewRequest(application.Id, now.AddMinutes(3), now.AddMinutes(4), InterviewMode.InPerson, "Meeting room",
+                [primary, second.Id]), Json, cancellation);
+        var interview = await ReadAsync<StaffInterviewDetail>(scheduled, cancellation);
+        Assert.Contains("editPlan", interview.AllowedActions);
+        var detail = $"/api/v1/interviews/{interview.Id}";
+        var path = $"{detail}/plan";
+        using var initial = await client.GetAsync(path, cancellation);
+        Assert.Null((await ReadAsync<StaffInterviewPlan>(initial, cancellation)).PlanVersion);
+        var systemDesign = new InterviewCriterion(Guid.NewGuid(), "System design", [primary]);
+        var collaboration = new InterviewCriterion(Guid.NewGuid(), "Collaboration", [second.Id]);
+        var draft = new InterviewPlanDraft([" First question ", "Second question"], [systemDesign, collaboration]);
+        using var invalid = await client.PatchAsJsonAsync(detail, new UpdateInterviewPlanRequest(1, draft with
+        {
+            Criteria = [new InterviewCriterion(systemDesign.Id, systemDesign.Name, [unrelated.Id])]
+        }), Json, cancellation);
+        Assert.Equal("invalid_participant", (await invalid.Content.ReadFromJsonAsync<JsonElement>(cancellation)).GetProperty("code").GetString());
+        using var changed = await client.PatchAsJsonAsync(detail, new UpdateInterviewPlanRequest(1, draft), Json, cancellation);
+        var result = await ReadAsync<StaffInterviewPlan>(changed, cancellation);
+        Assert.Equal(2, result.InterviewVersion);
+        Assert.Equal(["First question", "Second question"], result.Questions);
+        using var stale = await client.PatchAsJsonAsync(detail, new UpdateInterviewPlanRequest(1, draft), Json, cancellation);
+        Assert.Equal(HttpStatusCode.Conflict, stale.StatusCode);
+        Authorize(client, interviewer);
+        using var primaryPlan = await client.GetAsync(path, cancellation);
+        Assert.Equal(systemDesign.Id, Assert.Single((await ReadAsync<InterviewerPlan>(primaryPlan, cancellation)).Criteria).Id);
+        var raw = await primaryPlan.Content.ReadAsStringAsync(cancellation);
+        Assert.DoesNotContain("Collaboration", raw, StringComparison.Ordinal);
+        Assert.DoesNotContain("interviewerMembershipIds", raw, StringComparison.Ordinal);
+        Authorize(client, panelTwo);
+        using var secondaryPlan = await client.GetAsync(path, cancellation);
+        Assert.Equal(collaboration.Id, Assert.Single((await ReadAsync<InterviewerPlan>(secondaryPlan, cancellation)).Criteria).Id);
+        Authorize(client, manager);
+        using var managerPlan = await client.GetAsync(path, cancellation);
+        Assert.Equal(2, (await ReadAsync<StaffInterviewPlan>(managerPlan, cancellation)).Criteria.Length);
+        using var managerWrite = await client.PatchAsJsonAsync(detail, new UpdateInterviewPlanRequest(2, draft), Json, cancellation);
+        Assert.Equal(HttpStatusCode.Forbidden, managerWrite.StatusCode);
+        Authorize(client, nonPanel);
+        using var noPanel = await client.GetAsync(path, cancellation);
+        Assert.Equal(HttpStatusCode.NotFound, noPanel.StatusCode);
+        Authorize(client, outside);
+        using var foreign = await client.GetAsync(path, cancellation);
+        Assert.Equal(HttpStatusCode.NotFound, foreign.StatusCode);
+        Authorize(client, candidate);
+        using var hidden = await client.GetAsync(path, cancellation);
+        Assert.Equal(HttpStatusCode.Forbidden, hidden.StatusCode);
+        using var confirmed = await client.PostAsJsonAsync($"{detail}/confirm", new ConfirmInterviewRequest(2), Json, cancellation);
+        Assert.Equal(HttpStatusCode.OK, confirmed.StatusCode);
+
+        Authorize(client, hr);
+        using var revised = await client.PatchAsJsonAsync(detail, new UpdateInterviewPlanRequest(3, draft with { Questions = ["Revised question"] }),
+            Json, cancellation);
+        Assert.Equal(4, (await ReadAsync<StaffInterviewPlan>(revised, cancellation)).PlanVersion);
+        clock.Advance(TimeSpan.FromMinutes(5));
+        using var frozen = await client.PatchAsJsonAsync(detail, new UpdateInterviewPlanRequest(4, draft), Json, cancellation);
+        Assert.Equal("invalid_transition", (await frozen.Content.ReadFromJsonAsync<JsonElement>(cancellation)).GetProperty("code").GetString());
+        var revisions = await database.Database.SqlQuery<int>(
+            $"SELECT version AS \"Value\" FROM interview_question_plans WHERE interview_id = {interview.Id} ORDER BY version").ToArrayAsync(cancellation);
+        Assert.Equal([2, 4], revisions);
+    }
+
     private sealed class AdvancingClock : TimeProvider
     {
         private long offsetTicks;

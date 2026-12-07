@@ -17,7 +17,7 @@ namespace SmartHire.Api.Interviews;
 [ProducesResponseType<ProblemDetails>(StatusCodes.Status400BadRequest)]
 [ProducesResponseType<ProblemDetails>(StatusCodes.Status401Unauthorized)]
 [ProducesResponseType<ProblemDetails>(StatusCodes.Status403Forbidden)]
-public sealed class InterviewsController(IInterviews interviews, IInterviewSlots slots, IInterviewLifecycle lifecycle) : ControllerBase
+public sealed class InterviewsController(IInterviews interviews, IInterviewSlots slots, IInterviewLifecycle lifecycle, IInterviewPlans plans) : ControllerBase
 {
     [HttpPost("interviews")]
     [ProducesResponseType<StaffInterviewDetail>(StatusCodes.Status201Created)]
@@ -51,6 +51,34 @@ public sealed class InterviewsController(IInterviews interviews, IInterviewSlots
         return actor.Role is UserRole.Hr or UserRole.HiringManager
             ? ToHttp(await interviews.GetStaffDetailAsync(actor, id, cancellationToken))
             : ToHttp(await interviews.GetAsync(actor, id, cancellationToken));
+    }
+
+    [HttpPatch("interviews/{id:guid}")]
+    [RequestSizeLimit(256 * 1024)]
+    [ProducesResponseType<StaffInterviewPlan>(StatusCodes.Status200OK)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status404NotFound)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status409Conflict)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status413PayloadTooLarge)]
+    public async Task<IActionResult> UpdatePlan(Guid id, UpdateInterviewPlanRequest request, CancellationToken cancellationToken)
+    {
+        var actor = JwtAccessTokens.GetActor(User);
+        return actor is null ? Unauthorized() : ToHttp(await plans.UpdateAsync(actor, id, request, cancellationToken));
+    }
+
+    [HttpGet("interviews/{id:guid}/plan")]
+    [ProducesResponseType<InterviewerPlan>(StatusCodes.Status200OK)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status404NotFound)]
+    public async Task<IActionResult> Plan(Guid id, CancellationToken cancellationToken)
+    {
+        var actor = JwtAccessTokens.GetActor(User);
+        if (actor is null)
+        {
+            return Unauthorized();
+        }
+
+        return actor.Role is UserRole.Hr or UserRole.HiringManager
+            ? ToHttp(await plans.GetStaffAsync(actor, id, cancellationToken))
+            : ToHttp(await plans.GetInterviewerAsync(actor, id, cancellationToken));
     }
 
     [HttpGet("interviews")]

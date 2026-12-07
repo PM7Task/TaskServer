@@ -425,3 +425,15 @@ Compose smoke подтвердил подтверждение, перенос и
 Прошли `dotnet build SmartHire.slnx -c Release --no-restore`, `dotnet test SmartHire.slnx -c Release --no-build` (60 тестов, из них 45 интеграционных на PostgreSQL), `dotnet format SmartHire.slnx --no-restore --verify-no-changes`, `dotnet ef migrations has-pending-model-changes` и `bash -n scripts/smoke-compose.sh`. OpenAPI содержит все 113 доступных операций из плана.
 
 Следующий срез BE-013 — план вопросов и распределение критериев, затем напоминания.
+
+Compose smoke подтвердил завершение и неявку через HTTP. [GitHub Actions](https://github.com/PM7Task/TaskServer/actions/runs/47765127358).
+
+## 7 декабря 2026 года — BE-013, план вопросов и критерии панели
+
+Назначенный HR редактирует план через `PATCH /api/v1/interviews/{id}` до начала интервью. Критерии назначаются активным членствам панели. План версионируется вместе с карточкой. `GET /api/v1/interviews/{id}/plan` отдаёт полный план назначенным HR и руководителю, а участникам панели — общие вопросы и критерии своего членства.
+
+Сценарий `InterviewPlanPreservesRevisionsAndExposesOnlyOwnCriteria` проверяет два членства панели, роль, изоляцию организаций, версию, сохранение редакций и блокировку правки после начала. Compose smoke проверяет сохранение плана, чтение интервьюером и запрет для кандидата.
+
+Прошли `dotnet build SmartHire.slnx -c Release --no-restore`, `dotnet test SmartHire.slnx -c Release --no-build` (61 тест, из них 46 интеграционных на PostgreSQL), `dotnet format SmartHire.slnx --no-restore --verify-no-changes`, `dotnet ef migrations has-pending-model-changes` и `bash -n scripts/smoke-compose.sh`. OpenAPI содержит все 115 доступных операций из плана.
+
+Следующий срез BE-013 — напоминания об интервью.

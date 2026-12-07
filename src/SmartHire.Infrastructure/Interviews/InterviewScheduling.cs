@@ -250,6 +250,11 @@ internal sealed class InterviewScheduling(SmartHireDbContext database, TimeProvi
         }
         else if (role == UserRole.Hr)
         {
+            if (row.CanEditPlan(now))
+            {
+                actions.Add("editPlan");
+            }
+
             if (row.CanCancel(now))
             {
                 actions.Add("cancel");

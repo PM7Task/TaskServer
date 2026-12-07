@@ -21,6 +21,17 @@ public sealed class Interview(Guid id, Guid organizationId, Guid applicationId, 
     public bool CanCancel(DateTimeOffset now) => IsActive && (StartAt is null || StartAt > now);
     public bool CanReschedule(DateTimeOffset now) => IsActive && StartAt > now;
     public bool CanRecordOutcome(DateTimeOffset now) => IsActive && EndAt <= now;
+    public bool CanEditPlan(DateTimeOffset now) => IsActive && (StartAt is null || StartAt > now);
+
+    public void RevisePlan(DateTimeOffset now)
+    {
+        if (!CanEditPlan(now))
+        {
+            throw new InvalidOperationException("This interview plan can no longer be revised.");
+        }
+
+        Version = checked(Version + 1);
+    }
 
     public void RecordOutcome(InterviewStatus outcome, DateTimeOffset now)
     {
