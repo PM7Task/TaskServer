@@ -57,11 +57,7 @@ internal sealed class AssessmentTemplates(SmartHireDbContext database, TimeProvi
             return Failure<AssessmentTemplateDetail>("forbidden");
         }
 
-        var row = await (from template in Active(actor.OrganizationId!.Value).AsNoTracking()
-                         join revision in database.Set<StoredAssessmentTemplateVersion>().AsNoTracking()
-                             on new { template.OrganizationId, TemplateId = template.Id } equals new { revision.OrganizationId, revision.TemplateId }
-                         where template.Id == id && revision.Version == (version ?? template.Version)
-                         select revision).SingleOrDefaultAsync(cancellationToken);
+        var row = await FindActiveRevisionAsync(database, actor.OrganizationId!.Value, id, version, cancellationToken);
         return row is null ? Failure<AssessmentTemplateDetail>("not_found") : Detail(row);
     }
 
@@ -151,7 +147,17 @@ internal sealed class AssessmentTemplates(SmartHireDbContext database, TimeProvi
         return result;
     }
 
-    private IQueryable<AssessmentTemplate> Active(Guid organization) => database.Set<AssessmentTemplate>()
+    internal static Task<StoredAssessmentTemplateVersion?> FindActiveRevisionAsync(SmartHireDbContext database, Guid organizationId,
+        Guid id, int? version, CancellationToken cancellationToken) =>
+        (from template in Active(database, organizationId).AsNoTracking()
+         join revision in database.Set<StoredAssessmentTemplateVersion>().AsNoTracking()
+             on new { template.OrganizationId, TemplateId = template.Id } equals new { revision.OrganizationId, revision.TemplateId }
+         where template.Id == id && revision.Version == (version ?? template.Version)
+         select revision).SingleOrDefaultAsync(cancellationToken);
+
+    private IQueryable<AssessmentTemplate> Active(Guid organization) => Active(database, organization);
+
+    private static IQueryable<AssessmentTemplate> Active(SmartHireDbContext database, Guid organization) => database.Set<AssessmentTemplate>()
         .Where(row => row.OrganizationId == organization && row.ArchivedAt == null);
 
     private Result<AssessmentTemplateDetail> AddRevision(AssessmentTemplate template, AssessmentTemplateDraft draft, Guid author)
@@ -164,7 +170,10 @@ internal sealed class AssessmentTemplates(SmartHireDbContext database, TimeProvi
 
     private static Result<AssessmentTemplateDetail> Detail(StoredAssessmentTemplateVersion row) =>
         new Result<AssessmentTemplateDetail>.Success(new(row.TemplateId, row.Version, row.CreatedAt,
-            new AssessmentTemplateDraft(row.Name, row.Type, JsonSerializer.Deserialize<AssessmentTemplateContent>(row.Content)!)));
+            new AssessmentTemplateDraft(row.Name, row.Type, ReadContent(row))));
+
+    internal static AssessmentTemplateContent ReadContent(StoredAssessmentTemplateVersion row) =>
+        JsonSerializer.Deserialize<AssessmentTemplateContent>(row.Content)!;
 
     private static AssessmentTemplateDraft? Normalize(AssessmentTemplateDraft draft)
     {

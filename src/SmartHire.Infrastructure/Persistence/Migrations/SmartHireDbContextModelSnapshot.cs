@@ -339,6 +339,85 @@ namespace SmartHire.Infrastructure.Persistence.Migrations
                         });
                 });
 
+            modelBuilder.Entity("SmartHire.Domain.Assessments.AssessmentAssignment", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uuid")
+                        .HasColumnName("id");
+
+                    b.Property<Guid>("ApplicationId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("application_id");
+
+                    b.Property<DateTimeOffset>("AssignedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("assigned_at");
+
+                    b.Property<Guid>("AssignedByMembershipId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("assigned_by_membership_id");
+
+                    b.Property<string>("CancellationReason")
+                        .HasMaxLength(1000)
+                        .HasColumnType("character varying(1000)")
+                        .HasColumnName("cancellation_reason");
+
+                    b.Property<DateTimeOffset?>("CancelledAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("cancelled_at");
+
+                    b.Property<DateTimeOffset>("DueAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("due_at");
+
+                    b.Property<Guid>("OrganizationId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("organization_id");
+
+                    b.Property<string>("Status")
+                        .IsRequired()
+                        .HasMaxLength(16)
+                        .HasColumnType("character varying(16)")
+                        .HasColumnName("status");
+
+                    b.Property<Guid>("TemplateId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("template_id");
+
+                    b.Property<int>("TemplateVersion")
+                        .HasColumnType("integer")
+                        .HasColumnName("template_version");
+
+                    b.Property<int>("Version")
+                        .IsConcurrencyToken()
+                        .HasColumnType("integer")
+                        .HasColumnName("version");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("OrganizationId", "AssignedByMembershipId");
+
+                    b.HasIndex("OrganizationId", "ApplicationId", "TemplateId")
+                        .IsUnique()
+                        .HasDatabaseName("ux_assessment_open_assignment")
+                        .HasFilter("status IN ('Assigned', 'Submitted')");
+
+                    b.HasIndex("OrganizationId", "DueAt", "Id");
+
+                    b.HasIndex("OrganizationId", "TemplateId", "TemplateVersion");
+
+                    b.ToTable("assessment_assignments", null, t =>
+                        {
+                            t.HasCheckConstraint("ck_assessment_assignment_cancellation", "(status = 'Cancelled' AND cancelled_at IS NOT NULL AND assigned_at <= cancelled_at AND cancelled_at < due_at\n    AND cancellation_reason IS NOT NULL AND btrim(cancellation_reason) <> '')\nOR (status <> 'Cancelled' AND cancelled_at IS NULL AND cancellation_reason IS NULL)");
+
+                            t.HasCheckConstraint("ck_assessment_assignment_deadline", "assigned_at < due_at");
+
+                            t.HasCheckConstraint("ck_assessment_assignment_status", "status IN ('Assigned', 'Submitted', 'Reviewed', 'Expired', 'Cancelled')");
+
+                            t.HasCheckConstraint("ck_assessment_assignment_version", "version >= 1");
+                        });
+                });
+
             modelBuilder.Entity("SmartHire.Domain.Assessments.AssessmentTemplate", b =>
                 {
                     b.Property<Guid>("Id")
@@ -2833,6 +2912,29 @@ namespace SmartHire.Infrastructure.Persistence.Migrations
                         .IsRequired();
 
                     b.HasOne("SmartHire.Infrastructure.Persistence.StoredPipelineRevision", null)
+                        .WithMany()
+                        .HasForeignKey("OrganizationId", "TemplateId", "TemplateVersion")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("SmartHire.Domain.Assessments.AssessmentAssignment", b =>
+                {
+                    b.HasOne("SmartHire.Domain.Applications.CandidateApplication", null)
+                        .WithMany()
+                        .HasForeignKey("OrganizationId", "ApplicationId")
+                        .HasPrincipalKey("OrganizationId", "Id")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("SmartHire.Domain.Organizations.Membership", null)
+                        .WithMany()
+                        .HasForeignKey("OrganizationId", "AssignedByMembershipId")
+                        .HasPrincipalKey("OrganizationId", "Id")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("SmartHire.Infrastructure.Persistence.StoredAssessmentTemplateVersion", null)
                         .WithMany()
                         .HasForeignKey("OrganizationId", "TemplateId", "TemplateVersion")
                         .OnDelete(DeleteBehavior.Restrict)

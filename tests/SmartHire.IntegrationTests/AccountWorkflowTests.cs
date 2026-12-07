@@ -3359,6 +3359,130 @@ public sealed class AccountWorkflowTests
             && row.Code == "assessment_template_archived", cancellation));
     }
 
+    [Fact(SkipUnless = nameof(DatabaseAvailable), Skip = "Requires Docker or a disposable PostgreSQL instance.")]
+    public async Task AssessmentAssignmentsPinRevisionsAndKeepStaffFieldsPrivate()
+    {
+        var cancellation = TestContext.Current.CancellationToken;
+        await using var postgres = await PostgresTestDatabase.StartAsync(cancellation);
+        using var mailbox = new TestMailbox();
+        await using var host = new WebApplicationFactory<Program>();
+        await using var configured = Configure(host, postgres, mailbox);
+        var clock = new AdvancingClock();
+        await using var factory = configured.WithWebHostBuilder(builder =>
+            builder.ConfigureServices(services => services.AddSingleton<TimeProvider>(clock)));
+        var password = Password();
+        await PrepareAsync(factory, password, cancellation);
+        using var client = factory.CreateClient();
+        var admin = await LoginAsync(client, "admin@example.invalid", password, cancellation);
+        var hr = await LoginAsync(client, "hr@example.invalid", password, cancellation);
+        var manager = await LoginAsync(client, "manager@example.invalid", password, cancellation);
+        var candidate = await LoginAsync(client, "candidate@example.invalid", password, cancellation);
+        var outside = await LoginAsync(client, "second-hr@example.invalid", password, cancellation);
+        Authorize(client, null);
+        using var registered = await client.PostAsJsonAsync("/api/v1/auth/register",
+            new RegisterRequest("other-assessment@example.invalid", password, "Other candidate"), Json, cancellation);
+        var otherCandidate = await ReadAsync<AuthResponse>(registered, cancellation);
+        var vacancy = await CreatePublishedVacancyAsync(client, hr, manager, cancellation);
+        Authorize(client, candidate);
+        using var applied = await SubmitApplicationAsync(client, new ApplyForVacancyRequest(vacancy.Id), Guid.NewGuid(), cancellation);
+        var application = await ReadAsync<CandidateApplicationDetail>(applied, cancellation);
+        Authorize(client, admin);
+        const string templates = "/api/v1/templates/assessment";
+        const string assignments = "/api/v1/assessments";
+        const string mine = "/api/v1/me/assessments";
+        var original = new AssessmentTemplateDraft("Technical assessment", AssessmentType.Case,
+            new AssessmentTemplateContent("Original instructions",
+                [new(Guid.NewGuid(), "Describe the solution", AssessmentQuestionType.FreeText, true)],
+                [new(Guid.NewGuid(), "Internal rubric", 10)]));
+        using var saved = await client.PostAsJsonAsync(templates, original, Json, cancellation);
+        var template = await ReadAsync<AssessmentTemplateDetail>(saved, cancellation);
+        var newContent = original.Content with { Instructions = "Updated instructions", Criteria = [original.Content.Criteria[0] with { MaxScore = 20 }] };
+        using var templateUpdate = await client.PatchAsJsonAsync($"{templates}/{template.Id}",
+            new UpdateAssessmentTemplateRequest(1, original with { Content = newContent }), Json, cancellation);
+        Assert.Equal(HttpStatusCode.OK, templateUpdate.StatusCode);
+        var request = new AssignAssessmentRequest(application.Id, template.Id, 1, clock.GetUtcNow().AddMinutes(3).ToOffset(TimeSpan.FromHours(5)));
+        Authorize(client, manager);
+        using var managerWrite = await client.PostAsJsonAsync(assignments, request, Json, cancellation);
+        Assert.Equal(HttpStatusCode.Forbidden, managerWrite.StatusCode);
+        Authorize(client, outside);
+        using var foreignWrite = await client.PostAsJsonAsync(assignments, request, Json, cancellation);
+        Assert.Equal(HttpStatusCode.NotFound, foreignWrite.StatusCode);
+        Authorize(client, hr);
+        using var badDeadline = await client.PostAsJsonAsync(assignments, request with { DueAt = clock.GetUtcNow().AddSeconds(-1) }, Json, cancellation);
+        Assert.Equal(HttpStatusCode.BadRequest, badDeadline.StatusCode);
+        using var unknownRevision = await client.PostAsJsonAsync(assignments, request with { TemplateVersion = 99 }, Json, cancellation);
+        Assert.Equal(HttpStatusCode.NotFound, unknownRevision.StatusCode);
+        var attempts = await Task.WhenAll(client.PostAsJsonAsync(assignments, request, Json, cancellation),
+            client.PostAsJsonAsync(assignments, request, Json, cancellation));
+        using var accepted = Assert.Single(attempts, row => row.StatusCode == HttpStatusCode.Created);
+        using var duplicate = Assert.Single(attempts, row => row.StatusCode == HttpStatusCode.Conflict);
+        var first = await ReadAsync<StaffAssessmentDetail>(accepted, cancellation);
+        Assert.Equal(1, first.TemplateVersion);
+        Assert.Equal(AssessmentStatus.Assigned, first.Assessment.Status);
+        Assert.Equal(TimeSpan.Zero, first.Assessment.DueAt.Offset);
+        Assert.Equal(10, Assert.Single(first.Criteria).MaxScore);
+        var path = $"{assignments}/{first.Assessment.Id}";
+        Assert.EndsWith(path, accepted.Headers.Location?.ToString(), StringComparison.Ordinal);
+
+        Authorize(client, candidate);
+        using var own = await client.GetAsync($"{mine}?applicationId={application.Id}&status=assigned&search=Technical", cancellation);
+        Assert.Equal(first.Assessment.Id, Assert.Single((await ReadAsync<PagedResult<AssessmentSummary>>(own, cancellation)).Items).Id);
+        using var publicResponse = await client.GetAsync(path, cancellation);
+        var raw = await publicResponse.Content.ReadFromJsonAsync<JsonElement>(cancellation);
+        Assert.Equal("Original instructions", raw.GetProperty("instructions").GetString());
+        Assert.False(raw.TryGetProperty("criteria", out _));
+        Assert.False(raw.TryGetProperty("templateId", out _));
+        using var staffList = await client.GetAsync(assignments, cancellation);
+        Assert.Equal(HttpStatusCode.Forbidden, staffList.StatusCode);
+        foreach (var reader in new[] { otherCandidate, outside })
+        {
+            Authorize(client, reader);
+            using var hidden = await client.GetAsync(path, cancellation);
+            Assert.Equal(HttpStatusCode.NotFound, hidden.StatusCode);
+        }
+
+        Authorize(client, manager);
+        using var staffRead = await client.GetAsync(path, cancellation);
+        Assert.Equal("Internal rubric", Assert.Single((await ReadAsync<StaffAssessmentDetail>(staffRead, cancellation)).Criteria).Name);
+        clock.Advance(TimeSpan.FromMinutes(4));
+        Authorize(client, candidate);
+        using var expiredList = await client.GetAsync($"{mine}?status=expired", cancellation);
+        Assert.Equal(AssessmentStatus.Expired, Assert.Single((await ReadAsync<PagedResult<AssessmentSummary>>(expiredList, cancellation)).Items).Status);
+        Authorize(client, hr);
+        using var expiredCancel = await client.PostAsJsonAsync($"{path}/cancel", new CancelAssessmentRequest(1, "Past deadline"), Json, cancellation);
+        Assert.Equal(HttpStatusCode.Conflict, expiredCancel.StatusCode);
+        request = request with { TemplateVersion = 2, DueAt = clock.GetUtcNow().AddHours(1) };
+        using var reassigned = await client.PostAsJsonAsync(assignments, request, Json, cancellation);
+        Assert.Equal(HttpStatusCode.Created, reassigned.StatusCode);
+        var second = await ReadAsync<StaffAssessmentDetail>(reassigned, cancellation);
+        Assert.Equal(2, second.TemplateVersion);
+        Assert.Equal("Updated instructions", second.Instructions);
+        var secondPath = $"{assignments}/{second.Assessment.Id}";
+        Authorize(client, admin);
+        using var archived = await client.DeleteAsync($"{templates}/{template.Id}?version=2", cancellation);
+        Assert.Equal(HttpStatusCode.NoContent, archived.StatusCode);
+        Authorize(client, hr);
+        using var stale = await client.PostAsJsonAsync($"{secondPath}/cancel", new CancelAssessmentRequest(2, "Stale version"), Json, cancellation);
+        Assert.Equal(HttpStatusCode.Conflict, stale.StatusCode);
+        using var cancelled = await client.PostAsJsonAsync($"{secondPath}/cancel", new CancelAssessmentRequest(1, "Internal cancellation"), Json, cancellation);
+        Assert.Equal(AssessmentStatus.Cancelled, (await ReadAsync<AssessmentSummary>(cancelled, cancellation)).Status);
+        using var noArchiveReuse = await client.PostAsJsonAsync(assignments, request, Json, cancellation);
+        Assert.Equal(HttpStatusCode.NotFound, noArchiveReuse.StatusCode);
+        Authorize(client, candidate);
+        using var cancelledDetail = await client.GetAsync(secondPath, cancellation);
+        var detail = await cancelledDetail.Content.ReadFromJsonAsync<JsonElement>(cancellation);
+        Assert.Equal("Updated instructions", detail.GetProperty("instructions").GetString());
+        Assert.False(detail.TryGetProperty("cancellationReason", out _));
+        using var unchanged = await client.GetAsync($"/api/v1/applications/{application.Id}", cancellation);
+        Assert.Equal(ApplicationStage.New, (await ReadAsync<CandidateApplicationDetail>(unchanged, cancellation)).CanonicalStage);
+        await using var scope = factory.Services.CreateAsyncScope();
+        var database = scope.ServiceProvider.GetRequiredService<SmartHireDbContext>();
+        var stored = await database.Set<AssessmentAssignment>().AsNoTracking().SingleAsync(row => row.Id == first.Assessment.Id, cancellation);
+        Assert.Equal(AssessmentStatus.Expired, stored.Status);
+        Assert.Equal(2, stored.Version);
+        Assert.True(await database.SecurityEvents.AnyAsync(row => row.UserId == hr.User.Id && row.Code == "assessment_cancelled", cancellation));
+    }
+
     private sealed class AdvancingClock : TimeProvider
     {
         private long offsetTicks;

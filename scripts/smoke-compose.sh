@@ -422,6 +422,20 @@ jq -nc --arg stage "$default_interview" '{stageId:$stage,version:1}' |
   curl --fail --silent --show-error -H "Authorization: Bearer $replacement_token" -H 'Content-Type: application/json' \
     --data-binary @- "$base/api/v1/applications/$interview_application/transition" |
   jq -e '.canonicalStage == "interview"' >/dev/null
+assessment_due="$(date -u -d '+2 hours' +%FT%TZ)"
+assessment_id="$(jq -nc --arg application "$interview_application" --arg template "$assessment_template" --arg due "$assessment_due" \
+  '{applicationId:$application,templateId:$template,templateVersion:1,dueAt:$due}' |
+  curl --fail --silent --show-error -H "Authorization: Bearer $replacement_token" -H 'Content-Type: application/json' \
+    --data-binary @- "$base/api/v1/assessments" |
+  jq -er 'select(.assessment.status == "assigned" and .templateVersion == 1 and .criteria[0].maxScore == 10) | .assessment.id')"
+curl --fail --silent --show-error -H "Authorization: Bearer $candidate_token" "$base/api/v1/me/assessments?status=assigned" |
+  jq -e --arg id "$assessment_id" 'any(.items[]; .id == $id)' >/dev/null
+assessment_path="$base/api/v1/assessments/$assessment_id"
+curl --fail --silent --show-error -H "Authorization: Bearer $candidate_token" "$assessment_path" |
+  jq -e '.instructions == "Describe the result" and (.questions | length) == 1 and (has("criteria") | not)' >/dev/null
+curl --fail --silent --show-error -H "Authorization: Bearer $replacement_token" -H 'Content-Type: application/json' \
+  --data-binary '{"version":1,"reason":"Synthetic cancellation"}' "$assessment_path/cancel" |
+  jq -e '.status == "cancelled" and .version == 2' >/dev/null
 interview_start="$(date -u -d '+23 hours' +%FT%TZ)"
 interview_end="$(date -u -d '+24 hours' +%FT%TZ)"
 schedule_payload="$(jq -nc --arg app "$interview_application" --arg start "$interview_start" --arg end "$interview_end" \

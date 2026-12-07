@@ -473,3 +473,15 @@ Compose smoke подтвердил доставку напоминаний ка�
 Прошли `dotnet build SmartHire.slnx -c Release --no-restore`, `dotnet test SmartHire.slnx -c Release --no-build` (65 тестов, из них 50 интеграционных на PostgreSQL 17.12), `dotnet format SmartHire.slnx --no-restore --verify-no-changes`, `dotnet ef migrations has-pending-model-changes` и `bash -n scripts/smoke-compose.sh`. OpenAPI содержит 126 реализованных операций из плана.
 
 Следующий срез BE-015 — назначение задания на отклик, закрепление редакции и срок сдачи.
+
+Compose smoke подтвердил создание шаблона, чтение прежней редакции HR и отказ кандидату через HTTP. [GitHub Actions](https://github.com/PM7Task/TaskServer/actions/runs/47880007950).
+
+## 7 декабря 2026 года — BE-015, назначение заданий
+
+Назначенный HR создаёт задание на активный отклик с аккаунтом кандидата и будущим сроком. Задание закрепляет редакцию шаблона и сохраняет этап отклика. Назначенные HR и руководитель читают служебные поля. Кандидат получает собственный список, инструкции и вопросы. Отмена требует актуальной версии и причины, которая доступна сотрудникам. Просроченное задание возвращается как `expired`.
+
+Миграция `AssessmentAssignments` добавляет составные связи по организации, индекс открытых назначений и проверки срока. Сценарий `AssessmentAssignmentsPinRevisionsAndKeepStaffFieldsPrivate` проверяет закреплённую редакцию, конкуренцию, дедлайн, повторное назначение, архивирование, отмену и разграничение доступа. Compose smoke проверяет назначение, кандидатское чтение и отмену реальными запросами.
+
+Прошли `dotnet build SmartHire.slnx -c Release --no-restore`, `dotnet test SmartHire.slnx -c Release --no-build` (66 тестов, из них 51 интеграционный на PostgreSQL 17.12), `dotnet format SmartHire.slnx --no-restore --verify-no-changes`, `dotnet ef migrations has-pending-model-changes` и `bash -n scripts/smoke-compose.sh`. OpenAPI содержит 131 реализованную операцию из плана.
+
+Следующий срез BE-015 — сдача ответов кандидатом и проверка по закреплённым критериям.

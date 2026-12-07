@@ -46,6 +46,7 @@ public static class IdentityConfiguration
         services.AddScoped<IInterviewPlans>(provider => provider.GetRequiredService<InterviewPlans>());
         services.AddScoped<IInterviewEvaluations, InterviewEvaluations>();
         services.AddScoped<IAssessmentTemplates, AssessmentTemplates>();
+        services.AddScoped<IAssessments, Assessments.Assessments>();
         services.AddScoped<INotificationInbox, NotificationInbox>();
         services.AddScoped<IAccountProfile, AccountProfile>();
         services.AddScoped<IAccountConsents, AccountConsents>();

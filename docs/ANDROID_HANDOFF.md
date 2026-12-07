@@ -299,7 +299,15 @@ HTTP 200 возвращает `items` в исходном порядке. У к�
 
 При создании администратор передаёт `POST /api/v1/templates/assessment` с телом `{name,type,content:{instructions,questions,criteria}}`. Типы заданий — `questionnaire`, `test`, `case` и `practicalTask`. Вопрос `{id,prompt,type,required,options}` может быть `freeText`, `singleChoice` или `multipleChoice`. Для выбора требуется от 2 до 12 вариантов `{id,text}`, а для свободного ответа `options` можно опустить. Критерий `{id,name,maxScore}` задаёт верхнюю границу балла от 1 до 100. В шаблоне от 1 до 30 вопросов и от 1 до 30 критериев.
 
-`PATCH /api/v1/templates/assessment/{id}` принимает `{version,draft}` и создаёт новую редакцию. `DELETE /api/v1/templates/assessment/{id}?version=2` архивирует шаблон, скрывая его из каталога. Устаревшая версия даёт 409 `version_conflict`. Назначение заданий, сдача ответов и выставление баллов запланированы в следующих срезах BE-015.
+`PATCH /api/v1/templates/assessment/{id}` принимает `{version,draft}` и создаёт новую редакцию. `DELETE /api/v1/templates/assessment/{id}?version=2` архивирует шаблон, скрывая его из каталога. Устаревшая версия даёт 409 `version_conflict`.
+
+### Назначенные задания
+
+Назначенный HR вызывает `POST /api/v1/assessments` с телом `{applicationId,templateId,templateVersion,dueAt}`. Отклик должен быть активен и связан с аккаунтом кандидата. Срок задаётся в ISO 8601 и должен быть в будущем. Сервер возвращает 201 с карточкой и заголовком `Location`. Редакция фиксируется при назначении и остаётся доступной после изменения или архивации шаблона. Повторное назначение того же шаблона на тот же отклик до истечения срока даёт 409 `assessment_exists`. Назначение сохраняет текущий этап отклика.
+
+HR и руководитель используют `GET /api/v1/assessments`, кандидат — `GET /api/v1/me/assessments`. Списки принимают `page`, `pageSize`, `applicationId`, `status`, `search` и `sort` (`dueAt` или `-dueAt`). Элемент списка содержит `id,applicationId,title,type,assignedAt,dueAt,status,version`. С момента дедлайна незавершённое задание возвращается как `expired`.
+
+`GET /api/v1/assessments/{id}` возвращает кандидату `{assessment,instructions,questions}`. Назначенным HR и руководителю доступны также `templateId,templateVersion,criteria,cancellationReason`. Назначенный HR отменяет задание до дедлайна через `POST /api/v1/assessments/{id}/cancel` с `{version,reason}`. Ответ содержит поля элемента списка и статус `cancelled`. Сдача ответов, проверка и сравнение остаются в BE-015.
 
 ### Входящие уведомления
 
