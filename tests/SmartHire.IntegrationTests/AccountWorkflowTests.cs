@@ -11,6 +11,7 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using SmartHire.Application.Applications;
+using SmartHire.Application.Assessments;
 using SmartHire.Application.Candidates;
 using SmartHire.Application.Common;
 using SmartHire.Application.Identity;
@@ -19,6 +20,7 @@ using SmartHire.Application.Notifications;
 using SmartHire.Application.Organizations;
 using SmartHire.Application.Vacancies;
 using SmartHire.Domain.Applications;
+using SmartHire.Domain.Assessments;
 using SmartHire.Domain.Candidates;
 using SmartHire.Domain.Identity;
 using SmartHire.Domain.Interviews;
@@ -3254,6 +3256,107 @@ public sealed class AccountWorkflowTests
             Assert.Equal(status, response.StatusCode);
             Assert.Equal(code, (await response.Content.ReadFromJsonAsync<JsonElement>(cancellation)).GetProperty("code").GetString());
         }
+    }
+
+    [Fact(SkipUnless = nameof(DatabaseAvailable), Skip = "Requires Docker or a disposable PostgreSQL instance.")]
+    public async Task AssessmentTemplatesPreserveRevisionsAndStayWithinTheActiveOrganization()
+    {
+        var cancellation = TestContext.Current.CancellationToken;
+        await using var postgres = await PostgresTestDatabase.StartAsync(cancellation);
+        using var mailbox = new TestMailbox();
+        await using var host = new WebApplicationFactory<Program>();
+        await using var factory = Configure(host, postgres, mailbox);
+        var password = Password();
+        await PrepareAsync(factory, password, cancellation);
+        using var client = factory.CreateClient();
+        var admin = await LoginAsync(client, "admin@example.invalid", password, cancellation);
+        var hr = await LoginAsync(client, "hr@example.invalid", password, cancellation);
+        var outsider = await LoginAsync(client, "second-hr@example.invalid", password, cancellation);
+        var candidate = await LoginAsync(client, "candidate@example.invalid", password, cancellation);
+        var manager = await LoginAsync(client, "manager@example.invalid", password, cancellation);
+        const string path = "/api/v1/templates/assessment";
+        var first = new AssessmentOption(Guid.NewGuid(), " First ");
+        var second = new AssessmentOption(Guid.NewGuid(), " Second ");
+        var question = new AssessmentQuestion(Guid.NewGuid(), " Choose an answer ", AssessmentQuestionType.SingleChoice, true, [first, second]);
+        var criterion = new AssessmentCriterion(Guid.NewGuid(), "Precision", 20);
+        var draft = new AssessmentTemplateDraft(" SQL 100% ", AssessmentType.Test, new AssessmentTemplateContent(" Instructions ",
+            [question, new(Guid.NewGuid(), "Explain your choice", AssessmentQuestionType.FreeText, false)], [criterion]));
+
+        Authorize(client, hr);
+        using var forbiddenWrite = await client.PostAsJsonAsync(path, draft, Json, cancellation);
+        Assert.Equal(HttpStatusCode.Forbidden, forbiddenWrite.StatusCode);
+        Authorize(client, admin);
+        using var duplicateOption = await client.PostAsJsonAsync(path,
+            draft with { Content = draft.Content with { Questions = [question with { Options = [first, first] }] } }, Json, cancellation);
+        Assert.Equal(HttpStatusCode.BadRequest, duplicateOption.StatusCode);
+        using var invalidScale = await client.PostAsJsonAsync(path,
+            draft with { Content = draft.Content with { Criteria = [criterion with { MaxScore = 101 }] } }, Json, cancellation);
+        Assert.Equal(HttpStatusCode.BadRequest, invalidScale.StatusCode);
+        using var created = await client.PostAsJsonAsync(path, draft, Json, cancellation);
+        Assert.Equal(HttpStatusCode.Created, created.StatusCode);
+        var template = await ReadAsync<AssessmentTemplateDetail>(created, cancellation);
+        var resource = $"{path}/{template.Id}";
+        Assert.EndsWith(resource, created.Headers.Location?.ToString(), StringComparison.Ordinal);
+        Assert.Equal(1, template.Version);
+        Assert.Equal("SQL 100%", template.Draft.Name);
+        Assert.Equal("Instructions", template.Draft.Content.Instructions);
+        Assert.Equal(["First", "Second"], template.Draft.Content.Questions[0].Options!.Select(row => row.Text));
+        Assert.Empty(template.Draft.Content.Questions[1].Options!);
+
+        foreach (var type in new[] { AssessmentType.Questionnaire, AssessmentType.Case, AssessmentType.PracticalTask })
+        {
+            var other = draft with
+            {
+                Name = $"SQL 100X {type}",
+                Type = type,
+                Content = draft.Content with { Questions = [question with { Type = AssessmentQuestionType.MultipleChoice }] }
+            };
+            using var response = await client.PostAsJsonAsync(path, other, Json, cancellation);
+            Assert.Equal(type, (await ReadAsync<AssessmentTemplateDetail>(response, cancellation)).Draft.Type);
+        }
+
+        Authorize(client, hr);
+        using var listed = await client.GetAsync($"{path}?search=%25&type=test&pageSize=1&sort=name", cancellation);
+        var list = await ReadAsync<PagedResult<AssessmentTemplateSummary>>(listed, cancellation);
+        Assert.Equal(1, list.Total);
+        Assert.Equal(template.Id, Assert.Single(list.Items).Id);
+        Authorize(client, outsider);
+        using var foreign = await client.GetAsync(resource, cancellation);
+        Assert.Equal(HttpStatusCode.NotFound, foreign.StatusCode);
+        using var foreignList = await client.GetAsync(path, cancellation);
+        Assert.Empty((await ReadAsync<PagedResult<AssessmentTemplateSummary>>(foreignList, cancellation)).Items);
+        foreach (var user in new[] { candidate, manager })
+        {
+            Authorize(client, user);
+            using var hidden = await client.GetAsync(resource, cancellation);
+            Assert.Equal(HttpStatusCode.Forbidden, hidden.StatusCode);
+        }
+
+        Authorize(client, admin);
+        var changed = draft with { Content = draft.Content with { Criteria = [criterion with { MaxScore = 40 }] } };
+        var writes = await Task.WhenAll(
+            client.PatchAsJsonAsync(resource, new UpdateAssessmentTemplateRequest(1, changed), Json, cancellation),
+            client.PatchAsJsonAsync(resource, new UpdateAssessmentTemplateRequest(1, changed), Json, cancellation));
+        using var revised = Assert.Single(writes, row => row.StatusCode == HttpStatusCode.OK);
+        using var conflict = Assert.Single(writes, row => row.StatusCode == HttpStatusCode.Conflict);
+        Assert.Equal(2, (await ReadAsync<AssessmentTemplateDetail>(revised, cancellation)).Version);
+        using var original = await client.GetAsync($"{resource}?version=1", cancellation);
+        Assert.Equal(20, Assert.Single((await ReadAsync<AssessmentTemplateDetail>(original, cancellation)).Draft.Content.Criteria).MaxScore);
+        using var current = await client.GetAsync(resource, cancellation);
+        Assert.Equal(40, Assert.Single((await ReadAsync<AssessmentTemplateDetail>(current, cancellation)).Draft.Content.Criteria).MaxScore);
+        using var staleArchive = await client.DeleteAsync($"{resource}?version=1", cancellation);
+        Assert.Equal(HttpStatusCode.Conflict, staleArchive.StatusCode);
+        using var archived = await client.DeleteAsync($"{resource}?version=2", cancellation);
+        Assert.Equal(HttpStatusCode.NoContent, archived.StatusCode);
+        using var unavailable = await client.GetAsync($"{resource}?version=1", cancellation);
+        Assert.Equal(HttpStatusCode.NotFound, unavailable.StatusCode);
+        await using var scope = factory.Services.CreateAsyncScope();
+        var database = scope.ServiceProvider.GetRequiredService<SmartHireDbContext>();
+        var versions = await database.Database.SqlQuery<int>(
+            $"SELECT version AS \"Value\" FROM assessment_template_versions WHERE template_id = {template.Id} ORDER BY version").ToArrayAsync(cancellation);
+        Assert.Equal([1, 2], versions);
+        Assert.True(await database.SecurityEvents.AnyAsync(row => row.OrganizationId == admin.Context.OrganizationId && row.UserId == admin.User.Id
+            && row.Code == "assessment_template_archived", cancellation));
     }
 
     private sealed class AdvancingClock : TimeProvider

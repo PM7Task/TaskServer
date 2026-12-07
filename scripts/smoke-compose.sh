@@ -146,6 +146,25 @@ test "$code" = 204
 curl --fail --silent --show-error -H "Authorization: Bearer $hr_token" "$vacancy_path/$templated_vacancy" |
   jq -e --arg id "$template_id" '.template.id == $id and .template.version == 1' >/dev/null
 
+assessment_templates="$base/api/v1/templates/assessment"
+assessment_question="$(cat /proc/sys/kernel/random/uuid)"
+assessment_criterion="$(cat /proc/sys/kernel/random/uuid)"
+assessment_body="$(jq -nc --arg question "$assessment_question" --arg criterion "$assessment_criterion" \
+  '{name:"Synthetic assessment",type:"practicalTask",content:{instructions:"Describe the result",
+    questions:[{id:$question,prompt:"What did you build?",type:"freeText",required:true}],
+    criteria:[{id:$criterion,name:"Result quality",maxScore:10}]}}')"
+assessment_template="$(curl --fail --silent --show-error -H "Authorization: Bearer $admin_token" -H 'Content-Type: application/json' \
+  --data-binary "$assessment_body" "$assessment_templates" | jq -er 'select(.version == 1 and .draft.type == "practicalTask") | .id')"
+jq -nc --argjson draft "$assessment_body" '{version:1,draft:($draft | .content.criteria[0].maxScore = 20)}' |
+  curl --fail --silent --show-error -H "Authorization: Bearer $admin_token" -H 'Content-Type: application/json' \
+    --request PATCH --data-binary @- "$assessment_templates/$assessment_template" |
+  jq -e '.version == 2 and .draft.content.criteria[0].maxScore == 20' >/dev/null
+curl --fail --silent --show-error -H "Authorization: Bearer $hr_token" "$assessment_templates/$assessment_template?version=1" |
+  jq -e '.version == 1 and .draft.content.criteria[0].maxScore == 10' >/dev/null
+code="$(curl --silent --show-error -H "Authorization: Bearer $candidate_token" --output /dev/null \
+  --write-out '%{http_code}' "$assessment_templates/$assessment_template")"
+test "$code" = 403
+
 apply_key="$(cat /proc/sys/kernel/random/uuid)"
 application_payload="$(jq -nc --arg id "$vacancy_id" '{vacancyId:$id}')"
 submit_application() {

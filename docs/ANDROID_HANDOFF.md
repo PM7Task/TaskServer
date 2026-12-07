@@ -293,6 +293,14 @@ HTTP 200 возвращает `items` в исходном порядке. У к�
 
 При закрытии раунда отправленные оценки получают статус `locked` и новую версию. Автор может исправить заблокированную оценку через тот же PATCH, добавив верхнеуровневое поле `revisionReason` и передав полный набор баллов и комментарий. Сервер сохраняет предыдущую версию и регистрирует аудит. Итог раунда сохраняется. Устаревшая версия оценки или раунда возвращает 409 `version_conflict`.
 
+### Шаблоны заданий
+
+`GET /api/v1/templates/assessment` доступен HR и администраторам в активной организации. Список принимает `page`, `pageSize`, `search`, `type` и `sort` (`-updatedAt`, `updatedAt`, `name`, `-name`). Строка содержит `id,name,type,version,updatedAt`. `GET /api/v1/templates/assessment/{id}?version=1` возвращает указанную редакцию, а без `version` — текущую. Ответ содержит `id,version,createdAt,draft`.
+
+При создании администратор передаёт `POST /api/v1/templates/assessment` с телом `{name,type,content:{instructions,questions,criteria}}`. Типы заданий — `questionnaire`, `test`, `case` и `practicalTask`. Вопрос `{id,prompt,type,required,options}` может быть `freeText`, `singleChoice` или `multipleChoice`. Для выбора требуется от 2 до 12 вариантов `{id,text}`, а для свободного ответа `options` можно опустить. Критерий `{id,name,maxScore}` задаёт верхнюю границу балла от 1 до 100. В шаблоне от 1 до 30 вопросов и от 1 до 30 критериев.
+
+`PATCH /api/v1/templates/assessment/{id}` принимает `{version,draft}` и создаёт новую редакцию. `DELETE /api/v1/templates/assessment/{id}?version=2` архивирует шаблон, скрывая его из каталога. Устаревшая версия даёт 409 `version_conflict`. Назначение заданий, сдача ответов и выставление баллов запланированы в следующих срезах BE-015.
+
 ### Входящие уведомления
 
 `GET /api/v1/notifications?page=1&pageSize=20` с токеном возвращает `{items,page,pageSize,total}`. Элемент содержит `id`, `type`, `title`, `body`, `entityType`, `entityId`, `createdAt` и `readAt`. Список отсортирован от новых сообщений к старым и учитывает контекст токена.

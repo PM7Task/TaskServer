@@ -1,5 +1,6 @@
 using Microsoft.Extensions.DependencyInjection;
 using SmartHire.Application.Applications;
+using SmartHire.Application.Assessments;
 using SmartHire.Application.Candidates;
 using SmartHire.Application.Identity;
 using SmartHire.Application.Interviews;
@@ -7,6 +8,7 @@ using SmartHire.Application.Notifications;
 using SmartHire.Application.Organizations;
 using SmartHire.Application.Vacancies;
 using SmartHire.Infrastructure.Applications;
+using SmartHire.Infrastructure.Assessments;
 using SmartHire.Infrastructure.Candidates;
 using SmartHire.Infrastructure.Interviews;
 using SmartHire.Infrastructure.Notifications;
@@ -43,6 +45,7 @@ public static class IdentityConfiguration
         services.AddScoped<InterviewPlans>();
         services.AddScoped<IInterviewPlans>(provider => provider.GetRequiredService<InterviewPlans>());
         services.AddScoped<IInterviewEvaluations, InterviewEvaluations>();
+        services.AddScoped<IAssessmentTemplates, AssessmentTemplates>();
         services.AddScoped<INotificationInbox, NotificationInbox>();
         services.AddScoped<IAccountProfile, AccountProfile>();
         services.AddScoped<IAccountConsents, AccountConsents>();
