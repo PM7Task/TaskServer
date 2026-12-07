@@ -5,7 +5,7 @@ using SmartHire.Infrastructure.Identity;
 
 namespace SmartHire.Infrastructure.Persistence;
 
-internal enum InterviewAction { Confirm, Cancel, Reschedule }
+internal enum InterviewAction { Confirm, Cancel, Reschedule, Complete, NoShow }
 
 internal sealed record StoredInterviewActivity(Guid OrganizationId, Guid InterviewId, int Version, Guid UserId, InterviewAction Action,
     string? Reason, DateTimeOffset? PreviousStartAt, DateTimeOffset? PreviousEndAt, DateTimeOffset OccurredAt);

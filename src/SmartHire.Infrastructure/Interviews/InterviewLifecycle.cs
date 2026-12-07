@@ -16,6 +16,12 @@ namespace SmartHire.Infrastructure.Interviews;
 internal sealed class InterviewLifecycle(SmartHireDbContext database, InterviewScheduling scheduling, TimeProvider clock, AuthPersistence audit)
     : IInterviewLifecycle
 {
+    public Task<Result<InterviewLifecycleReceipt>> CompleteAsync(SessionActor actor, Guid id, CompleteInterviewRequest request,
+        CancellationToken cancellationToken) => ApplyAsync(actor, id, request.Version, InterviewAction.Complete, null, null, cancellationToken);
+
+    public Task<Result<InterviewLifecycleReceipt>> NoShowAsync(SessionActor actor, Guid id, InterviewNoShowRequest request,
+        CancellationToken cancellationToken) => ApplyAsync(actor, id, request.Version, InterviewAction.NoShow, request.Reason, null, cancellationToken);
+
     public Task<Result<InterviewLifecycleReceipt>> ConfirmAsync(SessionActor actor, Guid id, ConfirmInterviewRequest request,
         CancellationToken cancellationToken) => ApplyAsync(actor, id, request.Version, InterviewAction.Confirm, null, null, cancellationToken);
 
@@ -42,7 +48,7 @@ internal sealed class InterviewLifecycle(SmartHireDbContext database, InterviewS
             return Failure("forbidden");
         }
 
-        if (action != InterviewAction.Confirm && string.IsNullOrWhiteSpace(reason))
+        if (action is InterviewAction.Cancel or InterviewAction.Reschedule or InterviewAction.NoShow && string.IsNullOrWhiteSpace(reason))
         {
             return Failure("invalid_input");
         }
@@ -79,7 +85,10 @@ internal sealed class InterviewLifecycle(SmartHireDbContext database, InterviewS
         {
             InterviewAction.Confirm => await ConfirmAsync(interview, now, cancellationToken),
             InterviewAction.Cancel => await CancelAsync(interview, now, candidate, cancellationToken),
-            _ => await RescheduleAsync(interview, interval!.Value, cancellationToken)
+            InterviewAction.Reschedule => await RescheduleAsync(interview, interval!.Value, cancellationToken),
+            InterviewAction.Complete => RecordOutcome(interview, InterviewStatus.Completed, now),
+            InterviewAction.NoShow => RecordOutcome(interview, InterviewStatus.NoShow, now),
+            _ => throw new InvalidOperationException("Unexpected interview action.")
         };
         if (error is not null)
         {
@@ -92,7 +101,10 @@ internal sealed class InterviewLifecycle(SmartHireDbContext database, InterviewS
         {
             InterviewAction.Confirm => "interview_confirmed",
             InterviewAction.Cancel => "interview_cancelled",
-            _ => "interview_rescheduled"
+            InterviewAction.Reschedule => "interview_rescheduled",
+            InterviewAction.Complete => "interview_completed",
+            InterviewAction.NoShow => "interview_no_show",
+            _ => throw new InvalidOperationException("Unexpected interview action.")
         };
         try
         {
@@ -188,6 +200,17 @@ internal sealed class InterviewLifecycle(SmartHireDbContext database, InterviewS
     private Task<int> ReleaseSlotAsync(Interview interview, DateTimeOffset now, CancellationToken cancellationToken) =>
         database.Set<StoredSlotBooking>().Where(row => row.OrganizationId == interview.OrganizationId && row.InterviewId == interview.Id
             && row.CancelledAt == null).ExecuteUpdateAsync(update => update.SetProperty(row => row.CancelledAt, now), cancellationToken);
+
+    private static string? RecordOutcome(Interview interview, InterviewStatus status, DateTimeOffset now)
+    {
+        if (!interview.CanRecordOutcome(now))
+        {
+            return "invalid_transition";
+        }
+
+        interview.RecordOutcome(status, now);
+        return null;
+    }
 
     private static Result<InterviewLifecycleReceipt> Failure(string code) => new Result<InterviewLifecycleReceipt>.Failure(code);
 }

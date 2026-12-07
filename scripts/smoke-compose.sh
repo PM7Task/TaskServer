@@ -451,3 +451,29 @@ jq -nc --arg start "$slot_end" --arg end "$moved_end" \
 curl --fail --silent --show-error -H "Authorization: Bearer $candidate_token" -H 'Content-Type: application/json' \
   --data-binary '{"version":4,"reason":"Synthetic cancellation"}' "$lifecycle/cancel" |
   jq -e '.status == "cancelled" and .version == 5' >/dev/null
+
+elapse_interview() {
+  docker compose exec -T postgres psql -U smarthire -d smarthire -v ON_ERROR_STOP=1 -v interview_id="$1" -q <<'SQL'
+BEGIN;
+UPDATE interviews
+SET created_at = created_at - interval '2 days', start_at = start_at - interval '2 days', end_at = end_at - interval '2 days'
+WHERE id = :'interview_id';
+UPDATE interview_reservations
+SET start_at = start_at - interval '2 days', end_at = end_at - interval '2 days'
+WHERE interview_id = :'interview_id';
+COMMIT;
+SQL
+}
+elapse_interview "$scheduled_id"
+curl --fail --silent --show-error -H "Authorization: Bearer $replacement_token" -H 'Content-Type: application/json' \
+  --data-binary '{"version":1}' "$base/api/v1/interviews/$scheduled_id/complete" |
+  jq -e '.status == "completed" and .version == 2' >/dev/null
+absence_id="$(jq -c --arg start "$slot_end" --arg end "$moved_end" '.startAt = $start | .endAt = $end' <<<"$schedule_payload" |
+  curl --fail --silent --show-error -H "Authorization: Bearer $replacement_token" -H 'Content-Type: application/json' \
+    --data-binary @- "$base/api/v1/interviews" | jq -er '.id')"
+elapse_interview "$absence_id"
+curl --fail --silent --show-error -H "Authorization: Bearer $replacement_token" -H 'Content-Type: application/json' \
+  --data-binary '{"version":1,"reason":"Synthetic missed interview"}' "$base/api/v1/interviews/$absence_id/no-show" |
+  jq -e '.status == "noShow" and .version == 2' >/dev/null
+curl --fail --silent --show-error -H "Authorization: Bearer $candidate_token" "$base/api/v1/interviews/$absence_id" |
+  jq -e '.status == "noShow" and (has("noShowReason") | not)' >/dev/null

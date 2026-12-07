@@ -172,7 +172,13 @@ internal sealed class InterviewScheduling(SmartHireDbContext database, TimeProvi
             .Select(seat => seat.MembershipId!.Value).Order().ToArrayAsync(cancellationToken);
         var canReschedule = actor.Role == UserRole.Hr && row.IsActive
             && await BookableApplications(database).AnyAsync(application => application.Id == row.ApplicationId, cancellationToken);
-        return new Result<StaffInterviewDetail>.Success(ToStaffDetail(row, panel, Actions(row, actor.Role, clock.SubmissionTime(), canReschedule)));
+        var reason = row.Status == InterviewStatus.NoShow
+            ? await database.Set<StoredInterviewActivity>().AsNoTracking().Where(entry => entry.OrganizationId == row.OrganizationId
+                && entry.InterviewId == id && entry.Version == row.Version && entry.Action == InterviewAction.NoShow)
+                .Select(entry => entry.Reason).SingleOrDefaultAsync(cancellationToken)
+            : null;
+        return new Result<StaffInterviewDetail>.Success(ToStaffDetail(row, panel, Actions(row, actor.Role, clock.SubmissionTime(), canReschedule),
+            reason));
     }
 
     internal IQueryable<Interview> Visible(SessionActor actor)
@@ -242,12 +248,20 @@ internal sealed class InterviewScheduling(SmartHireDbContext database, TimeProvi
                 actions.Add("cancel");
             }
         }
-        else if (role == UserRole.Hr && row.CanCancel(now))
+        else if (role == UserRole.Hr)
         {
-            actions.Add("cancel");
-            if (applicationAtInterview && row.CanReschedule(now))
+            if (row.CanCancel(now))
             {
-                actions.Add("reschedule");
+                actions.Add("cancel");
+                if (applicationAtInterview && row.CanReschedule(now))
+                {
+                    actions.Add("reschedule");
+                }
+            }
+            else if (row.CanRecordOutcome(now))
+            {
+                actions.Add("complete");
+                actions.Add("noShow");
             }
         }
 
@@ -257,8 +271,9 @@ internal sealed class InterviewScheduling(SmartHireDbContext database, TimeProvi
     private static InterviewDetail ToDetail(Interview row, string[] actions) => new(row.Id, row.ApplicationId, row.StartAt, row.EndAt, row.Status,
         row.Mode, row.LocationOrJoinUrl, row.Version, actions);
 
-    private static StaffInterviewDetail ToStaffDetail(Interview row, Guid[] panel, string[] actions) => new(row.Id, row.ApplicationId, row.StartAt,
-        row.EndAt, row.Status, row.Mode, row.LocationOrJoinUrl, row.Version, actions, panel);
+    private static StaffInterviewDetail ToStaffDetail(Interview row, Guid[] panel, string[] actions, string? noShowReason = null) =>
+        new(row.Id, row.ApplicationId, row.StartAt, row.EndAt, row.Status, row.Mode, row.LocationOrJoinUrl, row.Version, actions, panel,
+            noShowReason);
 
     private static Result<T> Fail<T>(string code) => new Result<T>.Failure(code);
 }

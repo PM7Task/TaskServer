@@ -2768,6 +2768,104 @@ public sealed class AccountWorkflowTests
         }
     }
 
+    [Fact(SkipUnless = nameof(DatabaseAvailable), Skip = "Requires Docker or a disposable PostgreSQL instance.")]
+    public async Task InterviewOutcomesRequireElapsedTimeAndKeepNoShowReasonInternal()
+    {
+        var cancellation = TestContext.Current.CancellationToken;
+        await using var postgres = await PostgresTestDatabase.StartAsync(cancellation);
+        using var mailbox = new TestMailbox();
+        await using var application = new WebApplicationFactory<Program>();
+        await using var configured = Configure(application, postgres, mailbox);
+        var clock = new AdvancingClock();
+        await using var factory = configured.WithWebHostBuilder(builder =>
+            builder.ConfigureServices(services => services.AddSingleton<TimeProvider>(clock)));
+        var password = Password();
+        await PrepareAsync(factory, password, cancellation);
+        using var client = factory.CreateClient();
+        var hr = await LoginAsync(client, "hr@example.invalid", password, cancellation);
+        var manager = await LoginAsync(client, "manager@example.invalid", password, cancellation);
+        var interviewer = await LoginAsync(client, "interviewer@example.invalid", password, cancellation);
+        var candidate = await LoginAsync(client, "candidate@example.invalid", password, cancellation);
+        var outsider = await LoginAsync(client, "second-hr@example.invalid", password, cancellation);
+        var vacancy = await CreatePublishedVacancyAsync(client, hr, manager, cancellation);
+        Authorize(client, candidate);
+        using var submitted = await SubmitApplicationAsync(client, new ApplyForVacancyRequest(vacancy.Id), Guid.NewGuid(), cancellation);
+        var applied = await ReadAsync<CandidateApplicationDetail>(submitted, cancellation);
+        Authorize(client, hr);
+        var stage = DefaultApplicationPipeline.NextStages(ApplicationStage.New).Single(row => row.CanonicalStage == ApplicationStage.Interview);
+        using var advanced = await client.PostAsJsonAsync($"/api/v1/applications/{applied.Id}/transition",
+            new TransitionApplicationRequest(stage.Id, 1), Json, cancellation);
+        Assert.Equal(HttpStatusCode.OK, advanced.StatusCode);
+
+        var start = clock.GetUtcNow().AddMinutes(2);
+        var draft = new ScheduleInterviewRequest(applied.Id, start, start.AddMinutes(1), InterviewMode.InPerson, "Meeting room",
+            [interviewer.Context.MembershipId!.Value]);
+        using var first = await client.PostAsJsonAsync("/api/v1/interviews", draft, Json, cancellation);
+        using var second = await client.PostAsJsonAsync("/api/v1/interviews", draft with
+        {
+            StartAt = start.AddMinutes(1),
+            EndAt = start.AddMinutes(2)
+        }, Json, cancellation);
+        var attendance = await ReadAsync<StaffInterviewDetail>(first, cancellation);
+        var absence = await ReadAsync<StaffInterviewDetail>(second, cancellation);
+        var attendancePath = $"/api/v1/interviews/{attendance.Id}";
+        var absencePath = $"/api/v1/interviews/{absence.Id}";
+        using var early = await client.PostAsJsonAsync($"{attendancePath}/complete", new CompleteInterviewRequest(1), Json, cancellation);
+        Assert.Equal(HttpStatusCode.Conflict, early.StatusCode);
+        Authorize(client, candidate);
+        using var confirmed = await client.PostAsJsonAsync($"{attendancePath}/confirm", new ConfirmInterviewRequest(1), Json, cancellation);
+        Assert.Equal(HttpStatusCode.OK, confirmed.StatusCode);
+        clock.Advance(TimeSpan.FromMinutes(5));
+        using var forbidden = await client.PostAsJsonAsync($"{attendancePath}/complete", new CompleteInterviewRequest(2), Json, cancellation);
+        Assert.Equal(HttpStatusCode.Forbidden, forbidden.StatusCode);
+        Authorize(client, interviewer);
+        using var panelForbidden = await client.PostAsJsonAsync($"{absencePath}/no-show", new InterviewNoShowRequest(1, "Panel observation"), Json,
+            cancellation);
+        Assert.Equal(HttpStatusCode.Forbidden, panelForbidden.StatusCode);
+        Authorize(client, outsider);
+        using var foreign = await client.PostAsJsonAsync($"{absencePath}/no-show", new InterviewNoShowRequest(1, "Foreign context"), Json, cancellation);
+        Assert.Equal(HttpStatusCode.NotFound, foreign.StatusCode);
+
+        Authorize(client, hr);
+        using var choices = await client.GetAsync(absencePath, cancellation);
+        Assert.Equal(["complete", "noShow"], (await ReadAsync<StaffInterviewDetail>(choices, cancellation)).AllowedActions);
+        using var stale = await client.PostAsJsonAsync($"{attendancePath}/complete", new CompleteInterviewRequest(1), Json, cancellation);
+        Assert.Equal("version_conflict", (await stale.Content.ReadFromJsonAsync<JsonElement>(cancellation)).GetProperty("code").GetString());
+        using var completed = await client.PostAsJsonAsync($"{attendancePath}/complete", new CompleteInterviewRequest(2), Json, cancellation);
+        var outcome = await ReadAsync<InterviewLifecycleReceipt>(completed, cancellation);
+        Assert.Equal((InterviewStatus.Completed, 3), (outcome.Status, outcome.Version));
+        using var blank = await client.PostAsJsonAsync($"{absencePath}/no-show", new InterviewNoShowRequest(1, " "), Json, cancellation);
+        Assert.Equal(HttpStatusCode.BadRequest, blank.StatusCode);
+        const string internalReason = "No contact at the appointment";
+        using var noShow = await client.PostAsJsonAsync($"{absencePath}/no-show", new InterviewNoShowRequest(1, internalReason), Json, cancellation);
+        Assert.Equal(InterviewStatus.NoShow, (await ReadAsync<InterviewLifecycleReceipt>(noShow, cancellation)).Status);
+        using var terminal = await client.PostAsJsonAsync($"{absencePath}/complete", new CompleteInterviewRequest(2), Json, cancellation);
+        Assert.Equal(HttpStatusCode.Conflict, terminal.StatusCode);
+        Authorize(client, manager);
+        using var staffView = await client.GetAsync(absencePath, cancellation);
+        Assert.Equal(internalReason, (await ReadAsync<StaffInterviewDetail>(staffView, cancellation)).NoShowReason);
+        Authorize(client, candidate);
+        using var candidateView = await client.GetAsync(absencePath, cancellation);
+        var body = await candidateView.Content.ReadAsStringAsync(cancellation);
+        Assert.DoesNotContain(internalReason, body, StringComparison.Ordinal);
+        Assert.DoesNotContain("noShowReason", body, StringComparison.OrdinalIgnoreCase);
+        using var applicationView = await client.GetAsync($"/api/v1/applications/{applied.Id}", cancellation);
+        Assert.Equal(ApplicationStage.Interview, (await ReadAsync<CandidateApplicationDetail>(applicationView, cancellation)).CanonicalStage);
+        await using var scope = factory.Services.CreateAsyncScope();
+        var database = scope.ServiceProvider.GetRequiredService<SmartHireDbContext>();
+        Assert.Equal(2, await database.SecurityEvents.CountAsync(row => row.UserId == hr.User.Id
+            && (row.Code == "interview_completed" || row.Code == "interview_no_show"), cancellation));
+    }
+
+    private sealed class AdvancingClock : TimeProvider
+    {
+        private long offsetTicks;
+
+        public void Advance(TimeSpan offset) => Interlocked.Add(ref offsetTicks, offset.Ticks);
+
+        public override DateTimeOffset GetUtcNow() => DateTimeOffset.UtcNow.AddTicks(Interlocked.Read(ref offsetTicks));
+    }
+
     private static async Task<Guid> AddManualCandidateAsync(HttpClient client, Guid vacancyId, string displayName, string email,
         CancellationToken cancellation)
     {

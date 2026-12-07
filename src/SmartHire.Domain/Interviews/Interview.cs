@@ -20,6 +20,18 @@ public sealed class Interview(Guid id, Guid organizationId, Guid applicationId, 
     public bool CanConfirm(DateTimeOffset now) => Status == InterviewStatus.Scheduled && StartAt > now;
     public bool CanCancel(DateTimeOffset now) => IsActive && (StartAt is null || StartAt > now);
     public bool CanReschedule(DateTimeOffset now) => IsActive && StartAt > now;
+    public bool CanRecordOutcome(DateTimeOffset now) => IsActive && EndAt <= now;
+
+    public void RecordOutcome(InterviewStatus outcome, DateTimeOffset now)
+    {
+        if (!CanRecordOutcome(now) || outcome is not (InterviewStatus.Completed or InterviewStatus.NoShow))
+        {
+            throw new InvalidOperationException("This interview outcome cannot be recorded.");
+        }
+
+        Status = outcome;
+        Version = checked(Version + 1);
+    }
 
     public void Confirm(DateTimeOffset now)
     {

@@ -123,6 +123,20 @@ public sealed class InterviewsController(IInterviews interviews, IInterviewSlots
     public Task<IActionResult> Reschedule(Guid id, RescheduleInterviewRequest request, CancellationToken cancellationToken) =>
         ApplyAsync(actor => lifecycle.RescheduleAsync(actor, id, request, cancellationToken));
 
+    [HttpPost("interviews/{id:guid}/complete")]
+    [ProducesResponseType<InterviewLifecycleReceipt>(StatusCodes.Status200OK)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status404NotFound)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status409Conflict)]
+    public Task<IActionResult> Complete(Guid id, CompleteInterviewRequest request, CancellationToken cancellationToken) =>
+        ApplyAsync(actor => lifecycle.CompleteAsync(actor, id, request, cancellationToken));
+
+    [HttpPost("interviews/{id:guid}/no-show")]
+    [ProducesResponseType<InterviewLifecycleReceipt>(StatusCodes.Status200OK)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status404NotFound)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status409Conflict)]
+    public Task<IActionResult> NoShow(Guid id, InterviewNoShowRequest request, CancellationToken cancellationToken) =>
+        ApplyAsync(actor => lifecycle.NoShowAsync(actor, id, request, cancellationToken));
+
     private async Task<IActionResult> ApplyAsync(Func<SessionActor, Task<Result<InterviewLifecycleReceipt>>> apply)
     {
         var actor = JwtAccessTokens.GetActor(User);
