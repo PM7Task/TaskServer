@@ -417,3 +417,25 @@ curl --fail --silent --show-error -H "Authorization: Bearer $candidate_token" "$
   jq -e --arg id "$scheduled_id" 'any(.items[]; .id == $id and (has("interviewerMembershipIds") | not))' >/dev/null
 curl --fail --silent --show-error -H "Authorization: Bearer $interviewer_token" "$base/api/v1/interviews/$scheduled_id" |
   jq -e --arg id "$scheduled_id" '.id == $id and .status == "scheduled"' >/dev/null
+
+selectable_id="$(jq -c 'del(.startAt,.endAt)' <<<"$schedule_payload" |
+  curl --fail --silent --show-error -H "Authorization: Bearer $replacement_token" -H 'Content-Type: application/json' \
+    --data-binary @- "$base/api/v1/interviews" | jq -er 'select(.startAt == null and .endAt == null) | .id')"
+slots_path="$base/api/v1/interviews/$selectable_id/slots"
+slot_end="$(date -u -d '+1 day +2 hours' +%FT%TZ)"
+slot_id="$(jq -nc --arg start "$interview_end" --arg end "$slot_end" '{startAt:$start,endAt:$end}' |
+  curl --fail --silent --show-error -H "Authorization: Bearer $replacement_token" -H 'Content-Type: application/json' \
+    --data-binary @- "$slots_path" | jq -er 'select(.available) | .id')"
+curl --fail --silent --show-error -H "Authorization: Bearer $candidate_token" "$slots_path" |
+  jq -e --arg id "$slot_id" 'any(.items[]; .id == $id and .available)' >/dev/null
+booking_key="$(cat /proc/sys/kernel/random/uuid)"
+book_slot() {
+  jq -nc --arg slot "$slot_id" '{slotId:$slot}' |
+    curl --fail --silent --show-error -H "Authorization: Bearer $candidate_token" -H "Idempotency-Key: $booking_key" \
+      -H 'Content-Type: application/json' --data-binary @- "$base/api/v1/interviews/$selectable_id/book"
+}
+booking="$(book_slot)"
+jq -e --arg id "$selectable_id" --arg slot "$slot_id" '.interviewId == $id and .slotId == $slot and .version == 2' <<<"$booking" >/dev/null
+test "$(book_slot)" = "$booking"
+curl --fail --silent --show-error -H "Authorization: Bearer $candidate_token" "$slots_path" |
+  jq -e --arg id "$slot_id" 'any(.items[]; .id == $id and (.available | not) and .version == 2)' >/dev/null

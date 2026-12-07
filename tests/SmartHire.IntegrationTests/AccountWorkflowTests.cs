@@ -2591,7 +2591,7 @@ public sealed class AccountWorkflowTests
         Assert.Equal("schedule_conflict", (await collision.Content.ReadFromJsonAsync<JsonElement>(cancellation)).GetProperty("code").GetString());
         var detail = await ReadAsync<StaffInterviewDetail>(success, cancellation);
         Assert.Equal(start, detail.StartAt);
-        Assert.Equal(TimeSpan.Zero, detail.StartAt.Offset);
+        Assert.Equal(TimeSpan.Zero, detail.StartAt!.Value.Offset);
         Assert.Equal(panel.Order(), detail.InterviewerMembershipIds);
         var path = $"/api/v1/interviews/{detail.Id}";
         Assert.Equal(path, success.Headers.Location!.AbsolutePath);
@@ -2640,6 +2640,102 @@ public sealed class AccountWorkflowTests
         using var staffOnly = await client.GetAsync(interviews, cancellation);
         Assert.Equal(HttpStatusCode.Forbidden, staffOnly.StatusCode);
         Assert.Equal(2, await database.SecurityEvents.CountAsync(row => row.UserId == hr.User.Id && row.Code == "interview_scheduled", cancellation));
+    }
+
+    [Fact(SkipUnless = nameof(DatabaseAvailable), Skip = "Requires Docker or a disposable PostgreSQL instance.")]
+    public async Task InterviewSlotsEnforceOwnershipAndReplayOneBooking()
+    {
+        var cancellation = TestContext.Current.CancellationToken;
+        await using var postgres = await PostgresTestDatabase.StartAsync(cancellation);
+        using var mailbox = new TestMailbox();
+        await using var application = new WebApplicationFactory<Program>();
+        await using var factory = Configure(application, postgres, mailbox);
+        var password = Password();
+        await PrepareAsync(factory, password, cancellation);
+        using var client = factory.CreateClient();
+        var hr = await LoginAsync(client, "hr@example.invalid", password, cancellation);
+        var manager = await LoginAsync(client, "manager@example.invalid", password, cancellation);
+        var interviewer = await LoginAsync(client, "interviewer@example.invalid", password, cancellation);
+        var candidate = await LoginAsync(client, "candidate@example.invalid", password, cancellation);
+        var outsider = await LoginAsync(client, "second-hr@example.invalid", password, cancellation);
+        Authorize(client, null);
+        using var registered = await client.PostAsJsonAsync("/api/v1/auth/register",
+            new RegisterRequest("different-candidate@example.invalid", password, "Different candidate"), Json, cancellation);
+        var otherCandidate = await ReadAsync<AuthResponse>(registered, cancellation);
+        var vacancy = await CreatePublishedVacancyAsync(client, hr, manager, cancellation);
+        Authorize(client, candidate);
+        using var submitted = await SubmitApplicationAsync(client, new ApplyForVacancyRequest(vacancy.Id), Guid.NewGuid(), cancellation);
+        var entry = await ReadAsync<CandidateApplicationDetail>(submitted, cancellation);
+        Authorize(client, hr);
+        var stageId = DefaultApplicationPipeline.NextStages(ApplicationStage.New).Single(stage => stage.CanonicalStage == ApplicationStage.Interview).Id;
+        using var advanced = await client.PostAsJsonAsync($"/api/v1/applications/{entry.Id}/transition", new TransitionApplicationRequest(stageId, 1),
+            Json, cancellation);
+        Assert.Equal(HttpStatusCode.OK, advanced.StatusCode);
+        var draft = new ScheduleInterviewRequest(entry.Id, null, null, InterviewMode.Online, "https://meet.example.invalid/slots",
+            [interviewer.Context.MembershipId!.Value]);
+        const string route = "/api/v1/interviews";
+        using var scheduled = await client.PostAsJsonAsync(route, draft, Json, cancellation);
+        var interview = await ReadAsync<StaffInterviewDetail>(scheduled, cancellation);
+        Assert.Null(interview.StartAt);
+        Assert.Null(interview.EndAt);
+        var path = $"{route}/{interview.Id}";
+        var slots = $"{path}/slots";
+        var start = DateTimeOffset.FromUnixTimeSeconds(DateTimeOffset.UtcNow.AddDays(1).ToUnixTimeSeconds());
+        var offered = new PublishInterviewSlotRequest(start, start.AddHours(1));
+        using var firstSlot = await client.PostAsJsonAsync(slots, offered, Json, cancellation);
+        Assert.Equal(HttpStatusCode.Created, firstSlot.StatusCode);
+        var blocked = await ReadAsync<InterviewSlotDetail>(firstSlot, cancellation);
+        using var duplicate = await client.PostAsJsonAsync(slots, offered, Json, cancellation);
+        Assert.Equal(HttpStatusCode.Conflict, duplicate.StatusCode);
+        using var nextSlot = await client.PostAsJsonAsync(slots, new PublishInterviewSlotRequest(start.AddHours(1), start.AddHours(2)), Json, cancellation);
+        var free = await ReadAsync<InterviewSlotDetail>(nextSlot, cancellation);
+        using var fixedTime = await client.PostAsJsonAsync(route, draft with { StartAt = start, EndAt = start.AddHours(1) }, Json, cancellation);
+        Assert.Equal(HttpStatusCode.Created, fixedTime.StatusCode);
+
+        Authorize(client, outsider);
+        using var foreign = await client.GetAsync(slots, cancellation);
+        Assert.Equal(HttpStatusCode.NotFound, foreign.StatusCode);
+        Authorize(client, otherCandidate);
+        using var wrongOwner = await BookAsync(free.Id, Guid.NewGuid());
+        Assert.Equal(HttpStatusCode.NotFound, wrongOwner.StatusCode);
+        Authorize(client, candidate);
+        using var listed = await client.GetAsync(slots, cancellation);
+        var options = (await ReadAsync<PagedResult<InterviewSlotDetail>>(listed, cancellation)).Items;
+        Assert.Equal([false, true], options.Select(slot => slot.Available));
+        using var busy = await BookAsync(blocked.Id, Guid.NewGuid());
+        Assert.Equal("slot_taken", (await busy.Content.ReadFromJsonAsync<JsonElement>(cancellation)).GetProperty("code").GetString());
+        using var stillUnscheduled = await client.GetAsync(path, cancellation);
+        var awaitingBooking = await ReadAsync<InterviewDetail>(stillUnscheduled, cancellation);
+        Assert.Null(awaitingBooking.StartAt);
+        Assert.Contains("book", awaitingBooking.AllowedActions);
+
+        var key = Guid.NewGuid();
+        var parallel = await Task.WhenAll(BookAsync(free.Id, key), BookAsync(free.Id, key));
+        using var booked = parallel[0];
+        using var replay = parallel[1];
+        var receipt = await ReadAsync<InterviewBookingReceipt>(booked, cancellation);
+        Assert.Equal(receipt, await ReadAsync<InterviewBookingReceipt>(replay, cancellation));
+        Assert.Equal((interview.Id, free.Id, free.StartAt, 2), (receipt.InterviewId, receipt.SlotId, receipt.StartAt, receipt.Version));
+        using var differentPayload = await BookAsync(blocked.Id, key);
+        Assert.Equal("idempotency_conflict", (await differentPayload.Content.ReadFromJsonAsync<JsonElement>(cancellation)).GetProperty("code").GetString());
+        using var secondKey = await BookAsync(free.Id, Guid.NewGuid());
+        Assert.Equal(HttpStatusCode.Conflict, secondKey.StatusCode);
+        using var exact = await client.GetAsync(path, cancellation);
+        var bookedDetail = await ReadAsync<InterviewDetail>(exact, cancellation);
+        Assert.Equal(free.StartAt, bookedDetail.StartAt);
+        Assert.Empty(bookedDetail.AllowedActions);
+        using var after = await client.GetAsync(slots, cancellation);
+        Assert.All((await ReadAsync<PagedResult<InterviewSlotDetail>>(after, cancellation)).Items, item => Assert.False(item.Available));
+        await using var scope = factory.Services.CreateAsyncScope();
+        var database = scope.ServiceProvider.GetRequiredService<SmartHireDbContext>();
+        Assert.Equal(1, await database.SecurityEvents.CountAsync(row => row.UserId == candidate.User.Id && row.Code == "interview_booked", cancellation));
+
+        async Task<HttpResponseMessage> BookAsync(Guid slotId, Guid key)
+        {
+            using var message = new HttpRequestMessage(HttpMethod.Post, $"{path}/book") { Content = JsonContent.Create(new BookInterviewRequest(slotId), options: Json) };
+            message.Headers.Add("Idempotency-Key", key.ToString());
+            return await client.SendAsync(message, cancellation);
+        }
     }
 
     private static async Task<Guid> AddManualCandidateAsync(HttpClient client, Guid vacancyId, string displayName, string email,

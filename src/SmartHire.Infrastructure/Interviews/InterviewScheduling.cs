@@ -24,8 +24,8 @@ internal sealed class InterviewScheduling(SmartHireDbContext database, TimeProvi
             return Fail<StaffInterviewDetail>("forbidden");
         }
 
-        var start = NormalizeTime(request.StartAt);
-        var end = NormalizeTime(request.EndAt);
+        var start = request.StartAt is DateTimeOffset requestedStart ? NormalizeTime(requestedStart) : (DateTimeOffset?)null;
+        var end = request.EndAt is DateTimeOffset requestedEnd ? NormalizeTime(requestedEnd) : (DateTimeOffset?)null;
         var location = request.LocationOrJoinUrl.Trim();
         var panel = request.InterviewerMembershipIds;
         if (request.ApplicationId == Guid.Empty || request.Mode is not InterviewMode mode
@@ -83,8 +83,9 @@ internal sealed class InterviewScheduling(SmartHireDbContext database, TimeProvi
 
         var interview = new Interview(Guid.NewGuid(), organization, target.Application.Id, start, end, mode, location, now);
         database.Add(interview);
-        database.Add(new InterviewReservation(organization, interview.Id, target.Application.CandidateId, null, start, end));
-        database.AddRange(members.Select(member => new InterviewReservation(organization, interview.Id, member.UserId, member.Id, start, end)));
+        database.Add(new InterviewReservation(organization, interview.Id, target.Application.CandidateId, null) { StartAt = start, EndAt = end });
+        database.AddRange(members.Select(member => new InterviewReservation(organization, interview.Id, member.UserId, member.Id)
+        { StartAt = start, EndAt = end }));
         try
         {
             await audit.RecordAsync("interview_scheduled", true, cancellationToken, actor.UserId, actor.SessionId, organization);
@@ -124,7 +125,13 @@ internal sealed class InterviewScheduling(SmartHireDbContext database, TimeProvi
         }
 
         var page = await DatabasePaging.ReadAsync(rows.OrderBy(row => row.StartAt).ThenBy(row => row.Id), query.Page, cancellationToken);
-        return new Result<PagedResult<InterviewDetail>>.Success(new(page.Items.Select(ToDetail).ToArray(), page.Page, page.PageSize, page.Total));
+        var pending = candidateView ? page.Items.Where(NeedsBooking).Select(row => row.ApplicationId).Distinct().ToArray() : [];
+        var bookable = pending.Length > 0
+            ? await BookableApplications(database).Where(row => pending.Contains(row.Id)).Select(row => row.Id).ToArrayAsync(cancellationToken)
+            : [];
+        return new Result<PagedResult<InterviewDetail>>.Success(new(page.Items.Select(row => ToDetail(row,
+            NeedsBooking(row) && bookable.Contains(row.ApplicationId))).ToArray(),
+            page.Page, page.PageSize, page.Total));
     }
 
     public async Task<Result<InterviewDetail>> GetAsync(SessionActor actor, Guid id, CancellationToken cancellationToken)
@@ -135,7 +142,14 @@ internal sealed class InterviewScheduling(SmartHireDbContext database, TimeProvi
         }
 
         var row = await Visible(actor).SingleOrDefaultAsync(row => row.Id == id, cancellationToken);
-        return row is null ? Fail<InterviewDetail>("not_found") : new Result<InterviewDetail>.Success(ToDetail(row));
+        if (row is null)
+        {
+            return Fail<InterviewDetail>("not_found");
+        }
+
+        var canBook = IsCandidate(actor) && NeedsBooking(row)
+            && await BookableApplications(database).AnyAsync(application => application.Id == row.ApplicationId, cancellationToken);
+        return new Result<InterviewDetail>.Success(ToDetail(row, canBook));
     }
 
     public async Task<Result<StaffInterviewDetail>> GetStaffDetailAsync(SessionActor actor, Guid id, CancellationToken cancellationToken)
@@ -157,7 +171,7 @@ internal sealed class InterviewScheduling(SmartHireDbContext database, TimeProvi
         return new Result<StaffInterviewDetail>.Success(ToStaffDetail(row, panel));
     }
 
-    private IQueryable<Interview> Visible(SessionActor actor)
+    internal IQueryable<Interview> Visible(SessionActor actor)
     {
         var rows = database.Set<Interview>().AsNoTracking();
         var seats = database.Set<InterviewReservation>().AsNoTracking();
@@ -191,16 +205,21 @@ internal sealed class InterviewScheduling(SmartHireDbContext database, TimeProvi
         return rows.Where(row => row.OrganizationId == actor.OrganizationId && authorized.Any(application => application.Id == row.ApplicationId));
     }
 
-    private static bool IsCandidate(SessionActor actor) => actor.Role == UserRole.Candidate && actor.OrganizationId is null && actor.MembershipId is null;
+    internal static bool IsCandidate(SessionActor actor) => actor.Role == UserRole.Candidate && actor.OrganizationId is null && actor.MembershipId is null;
 
-    private static bool IsStaff(SessionActor actor) => actor.OrganizationId.HasValue && actor.MembershipId.HasValue
+    internal static bool IsStaff(SessionActor actor) => actor.OrganizationId.HasValue && actor.MembershipId.HasValue
         && actor.Role is UserRole.Hr or UserRole.HiringManager or UserRole.Interviewer;
 
-    private static DateTimeOffset NormalizeTime(DateTimeOffset value) => new(
+    internal static DateTimeOffset NormalizeTime(DateTimeOffset value) => new(
         value.UtcTicks - value.UtcTicks % TimeSpan.TicksPerMicrosecond, TimeSpan.Zero);
 
-    private static InterviewDetail ToDetail(Interview row) => new(row.Id, row.ApplicationId, row.StartAt, row.EndAt, row.Status, row.Mode,
-        row.LocationOrJoinUrl, row.Version, []);
+    internal static IQueryable<CandidateApplication> BookableApplications(SmartHireDbContext database) => database.Set<CandidateApplication>()
+        .AsNoTracking().ActiveApplications().Where(row => row.CanonicalStage == ApplicationStage.Interview);
+
+    private static bool NeedsBooking(Interview row) => row.StartAt is null && row.Status == InterviewStatus.Scheduled;
+
+    private static InterviewDetail ToDetail(Interview row, bool canBook) => new(row.Id, row.ApplicationId, row.StartAt, row.EndAt, row.Status,
+        row.Mode, row.LocationOrJoinUrl, row.Version, canBook ? ["book"] : []);
 
     private static StaffInterviewDetail ToStaffDetail(Interview row, Guid[] panel) => new(row.Id, row.ApplicationId, row.StartAt, row.EndAt,
         row.Status, row.Mode, row.LocationOrJoinUrl, row.Version, [], panel);

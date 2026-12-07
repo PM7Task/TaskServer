@@ -28,6 +28,7 @@ public sealed class SmartHireDbContext(DbContextOptions<SmartHireDbContext> opti
         CandidateApplicationConfiguration.Apply(builder);
         ApplicationOutboxConfiguration.Apply(builder);
         InterviewConfiguration.Apply(builder);
+        InterviewSlotConfiguration.Apply(builder);
         builder.ApplyConfiguration(new ApplicationTransferConfiguration());
         builder.ApplyConfiguration(new ApplicationDecisionConfiguration());
         builder.ApplyConfiguration(new StageAssignmentConfiguration());

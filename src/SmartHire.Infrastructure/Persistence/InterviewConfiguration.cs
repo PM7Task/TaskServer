@@ -5,9 +5,10 @@ using SmartHire.Domain.Organizations;
 
 namespace SmartHire.Infrastructure.Persistence;
 
-internal sealed record InterviewReservation(Guid OrganizationId, Guid InterviewId, Guid SubjectId, Guid? MembershipId,
-    DateTimeOffset StartAt, DateTimeOffset EndAt)
+internal sealed record InterviewReservation(Guid OrganizationId, Guid InterviewId, Guid SubjectId, Guid? MembershipId)
 {
+    public DateTimeOffset? StartAt { get; set; }
+    public DateTimeOffset? EndAt { get; set; }
     public DateTimeOffset? ReleasedAt { get; set; }
 }
 
@@ -20,7 +21,8 @@ internal static class InterviewConfiguration
         var interview = model.Entity<Interview>();
         interview.ToTable("interviews", table =>
         {
-            table.HasCheckConstraint("ck_interview_time", "created_at <= start_at AND start_at < end_at");
+            table.HasCheckConstraint("ck_interview_time",
+                "(start_at IS NULL AND end_at IS NULL) OR (start_at IS NOT NULL AND end_at IS NOT NULL AND created_at <= start_at AND start_at < end_at)");
             table.HasCheckConstraint("ck_interview_version", "version >= 1");
         });
         interview.HasKey(row => row.Id);
@@ -39,7 +41,8 @@ internal static class InterviewConfiguration
         interview.HasIndex(row => new { row.OrganizationId, row.StartAt, row.Id });
 
         var reservation = model.Entity<InterviewReservation>();
-        reservation.ToTable("interview_reservations", table => table.HasCheckConstraint("ck_interview_reservation_time", "start_at < end_at"));
+        reservation.ToTable("interview_reservations", table => table.HasCheckConstraint("ck_interview_reservation_time",
+            "(start_at IS NULL AND end_at IS NULL) OR (start_at IS NOT NULL AND end_at IS NOT NULL AND start_at < end_at)"));
         reservation.HasKey(row => new { row.OrganizationId, row.InterviewId, row.SubjectId });
         reservation.Property(row => row.OrganizationId).HasColumnName("organization_id");
         reservation.Property(row => row.InterviewId).HasColumnName("interview_id");

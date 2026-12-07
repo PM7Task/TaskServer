@@ -622,7 +622,7 @@ namespace SmartHire.Infrastructure.Persistence.Migrations
                         .HasColumnType("timestamp with time zone")
                         .HasColumnName("created_at");
 
-                    b.Property<DateTimeOffset>("EndAt")
+                    b.Property<DateTimeOffset?>("EndAt")
                         .HasColumnType("timestamp with time zone")
                         .HasColumnName("end_at");
 
@@ -642,7 +642,7 @@ namespace SmartHire.Infrastructure.Persistence.Migrations
                         .HasColumnType("uuid")
                         .HasColumnName("organization_id");
 
-                    b.Property<DateTimeOffset>("StartAt")
+                    b.Property<DateTimeOffset?>("StartAt")
                         .HasColumnType("timestamp with time zone")
                         .HasColumnName("start_at");
 
@@ -665,7 +665,7 @@ namespace SmartHire.Infrastructure.Persistence.Migrations
 
                     b.ToTable("interviews", null, t =>
                         {
-                            t.HasCheckConstraint("ck_interview_time", "created_at <= start_at AND start_at < end_at");
+                            t.HasCheckConstraint("ck_interview_time", "(start_at IS NULL AND end_at IS NULL) OR (start_at IS NOT NULL AND end_at IS NOT NULL AND created_at <= start_at AND start_at < end_at)");
 
                             t.HasCheckConstraint("ck_interview_version", "version >= 1");
                         });
@@ -1594,7 +1594,7 @@ namespace SmartHire.Infrastructure.Persistence.Migrations
                         .HasColumnType("uuid")
                         .HasColumnName("subject_id");
 
-                    b.Property<DateTimeOffset>("EndAt")
+                    b.Property<DateTimeOffset?>("EndAt")
                         .HasColumnType("timestamp with time zone")
                         .HasColumnName("end_at");
 
@@ -1606,7 +1606,7 @@ namespace SmartHire.Infrastructure.Persistence.Migrations
                         .HasColumnType("timestamp with time zone")
                         .HasColumnName("released_at");
 
-                    b.Property<DateTimeOffset>("StartAt")
+                    b.Property<DateTimeOffset?>("StartAt")
                         .HasColumnType("timestamp with time zone")
                         .HasColumnName("start_at");
 
@@ -1620,7 +1620,7 @@ namespace SmartHire.Infrastructure.Persistence.Migrations
 
                     b.ToTable("interview_reservations", null, t =>
                         {
-                            t.HasCheckConstraint("ck_interview_reservation_time", "start_at < end_at");
+                            t.HasCheckConstraint("ck_interview_reservation_time", "(start_at IS NULL AND end_at IS NULL) OR (start_at IS NOT NULL AND end_at IS NOT NULL AND start_at < end_at)");
                         });
                 });
 
@@ -1951,6 +1951,93 @@ namespace SmartHire.Infrastructure.Persistence.Migrations
                         });
                 });
 
+            modelBuilder.Entity("SmartHire.Infrastructure.Persistence.StoredInterviewBookingRequest", b =>
+                {
+                    b.Property<Guid>("OrganizationId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("organization_id");
+
+                    b.Property<Guid>("UserId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("user_id");
+
+                    b.Property<Guid>("Key")
+                        .HasColumnType("uuid")
+                        .HasColumnName("idempotency_key");
+
+                    b.Property<DateTimeOffset>("EndAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("end_at");
+
+                    b.Property<DateTimeOffset>("ExpiresAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("expires_at");
+
+                    b.Property<Guid>("InterviewId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("interview_id");
+
+                    b.Property<int>("InterviewVersion")
+                        .HasColumnType("integer")
+                        .HasColumnName("interview_version");
+
+                    b.Property<Guid>("SlotId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("slot_id");
+
+                    b.Property<DateTimeOffset>("StartAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("start_at");
+
+                    b.HasKey("OrganizationId", "UserId", "Key");
+
+                    b.HasIndex("UserId");
+
+                    b.HasIndex("OrganizationId", "ExpiresAt");
+
+                    b.HasIndex("OrganizationId", "InterviewId", "SlotId");
+
+                    b.ToTable("interview_booking_requests", (string)null);
+                });
+
+            modelBuilder.Entity("SmartHire.Infrastructure.Persistence.StoredInterviewSlot", b =>
+                {
+                    b.Property<Guid>("OrganizationId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("organization_id");
+
+                    b.Property<Guid>("InterviewId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("interview_id");
+
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uuid")
+                        .HasColumnName("id");
+
+                    b.Property<DateTimeOffset>("EndAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("end_at");
+
+                    b.Property<DateTimeOffset>("StartAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("start_at");
+
+                    b.Property<int>("Version")
+                        .IsConcurrencyToken()
+                        .HasColumnType("integer")
+                        .HasColumnName("version");
+
+                    b.HasKey("OrganizationId", "InterviewId", "Id");
+
+                    b.HasIndex("OrganizationId", "InterviewId", "StartAt", "EndAt")
+                        .IsUnique();
+
+                    b.ToTable("interview_slots", null, t =>
+                        {
+                            t.HasCheckConstraint("ck_interview_slot_time", "start_at < end_at");
+                        });
+                });
+
             modelBuilder.Entity("SmartHire.Infrastructure.Persistence.StoredPipelineRevision", b =>
                 {
                     b.Property<Guid>("OrganizationId")
@@ -2072,6 +2159,39 @@ namespace SmartHire.Infrastructure.Persistence.Migrations
                         {
                             t.HasCheckConstraint("ck_pipeline_template_transition", "from_stage_id <> to_stage_id");
                         });
+                });
+
+            modelBuilder.Entity("SmartHire.Infrastructure.Persistence.StoredSlotBooking", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uuid")
+                        .HasColumnName("id");
+
+                    b.Property<DateTimeOffset?>("CancelledAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("cancelled_at");
+
+                    b.Property<Guid>("InterviewId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("interview_id");
+
+                    b.Property<Guid>("OrganizationId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("organization_id");
+
+                    b.Property<Guid>("SlotId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("slot_id");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("OrganizationId", "InterviewId")
+                        .IsUnique()
+                        .HasFilter("cancelled_at IS NULL");
+
+                    b.HasIndex("OrganizationId", "InterviewId", "SlotId");
+
+                    b.ToTable("slot_bookings", (string)null);
                 });
 
             modelBuilder.Entity("SmartHire.Infrastructure.Persistence.StoredStageAssignment", b =>
@@ -2767,6 +2887,31 @@ namespace SmartHire.Infrastructure.Persistence.Migrations
                         .IsRequired();
                 });
 
+            modelBuilder.Entity("SmartHire.Infrastructure.Persistence.StoredInterviewBookingRequest", b =>
+                {
+                    b.HasOne("SmartHire.Infrastructure.Identity.SmartHireUser", null)
+                        .WithMany()
+                        .HasForeignKey("UserId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("SmartHire.Infrastructure.Persistence.StoredInterviewSlot", null)
+                        .WithMany()
+                        .HasForeignKey("OrganizationId", "InterviewId", "SlotId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("SmartHire.Infrastructure.Persistence.StoredInterviewSlot", b =>
+                {
+                    b.HasOne("SmartHire.Domain.Interviews.Interview", null)
+                        .WithMany()
+                        .HasForeignKey("OrganizationId", "InterviewId")
+                        .HasPrincipalKey("OrganizationId", "Id")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
             modelBuilder.Entity("SmartHire.Infrastructure.Persistence.StoredPipelineRevision", b =>
                 {
                     b.HasOne("SmartHire.Domain.Organizations.Membership", null)
@@ -2807,6 +2952,15 @@ namespace SmartHire.Infrastructure.Persistence.Migrations
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired()
                         .HasConstraintName("FK_pipeline_template_transitions_pipeline_template_stages_org~1");
+                });
+
+            modelBuilder.Entity("SmartHire.Infrastructure.Persistence.StoredSlotBooking", b =>
+                {
+                    b.HasOne("SmartHire.Infrastructure.Persistence.StoredInterviewSlot", null)
+                        .WithMany()
+                        .HasForeignKey("OrganizationId", "InterviewId", "SlotId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
                 });
 
             modelBuilder.Entity("SmartHire.Infrastructure.Persistence.StoredStageAssignment", b =>

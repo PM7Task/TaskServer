@@ -17,7 +17,7 @@ namespace SmartHire.Api.Interviews;
 [ProducesResponseType<ProblemDetails>(StatusCodes.Status400BadRequest)]
 [ProducesResponseType<ProblemDetails>(StatusCodes.Status401Unauthorized)]
 [ProducesResponseType<ProblemDetails>(StatusCodes.Status403Forbidden)]
-public sealed class InterviewsController(IInterviews interviews) : ControllerBase
+public sealed class InterviewsController(IInterviews interviews, IInterviewSlots slots) : ControllerBase
 {
     [HttpPost("interviews")]
     [ProducesResponseType<StaffInterviewDetail>(StatusCodes.Status201Created)]
@@ -69,6 +69,39 @@ public sealed class InterviewsController(IInterviews interviews) : ControllerBas
         [FromQuery] DateTimeOffset? from = null, [FromQuery] DateTimeOffset? to = null) =>
         ListAsync(new PageRequest { Page = page, PageSize = pageSize }, from, to, candidateView: true, cancellationToken);
 
+    [HttpGet("interviews/{id:guid}/slots")]
+    [ProducesResponseType<PagedResult<InterviewSlotDetail>>(StatusCodes.Status200OK)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status404NotFound)]
+    public async Task<IActionResult> ListSlots(Guid id, CancellationToken cancellationToken,
+        [FromQuery, Range(1, int.MaxValue)] int page = PageRequest.DefaultPage,
+        [FromQuery, Range(1, PageRequest.MaxPageSize)] int pageSize = PageRequest.DefaultPageSize)
+    {
+        var actor = JwtAccessTokens.GetActor(User);
+        return actor is null ? Unauthorized() : ToHttp(await slots.ListAsync(actor, id, new PageRequest { Page = page, PageSize = pageSize },
+            cancellationToken));
+    }
+
+    [HttpPost("interviews/{id:guid}/slots")]
+    [ProducesResponseType<InterviewSlotDetail>(StatusCodes.Status201Created)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status404NotFound)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status409Conflict)]
+    public async Task<IActionResult> PublishSlot(Guid id, PublishInterviewSlotRequest request, CancellationToken cancellationToken)
+    {
+        var actor = JwtAccessTokens.GetActor(User);
+        return actor is null ? Unauthorized() : ToHttp(await slots.PublishAsync(actor, id, request, cancellationToken), StatusCodes.Status201Created);
+    }
+
+    [HttpPost("interviews/{id:guid}/book")]
+    [ProducesResponseType<InterviewBookingReceipt>(StatusCodes.Status200OK)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status404NotFound)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status409Conflict)]
+    public async Task<IActionResult> Book(Guid id, BookInterviewRequest request, [FromHeader(Name = "Idempotency-Key"), Required] Guid? key,
+        CancellationToken cancellationToken)
+    {
+        var actor = JwtAccessTokens.GetActor(User);
+        return actor is null ? Unauthorized() : ToHttp(await slots.BookAsync(actor, id, request, key!.Value, cancellationToken));
+    }
+
     private async Task<IActionResult> ListAsync(PageRequest page, DateTimeOffset? from, DateTimeOffset? to, bool candidateView,
         CancellationToken cancellationToken)
     {
@@ -77,11 +110,11 @@ public sealed class InterviewsController(IInterviews interviews) : ControllerBas
             : ToHttp(await interviews.ListAsync(actor, new InterviewQuery(page, from, to), candidateView, cancellationToken));
     }
 
-    private IActionResult ToHttp<T>(Result<T> result)
+    private ObjectResult ToHttp<T>(Result<T> result, int successStatus = StatusCodes.Status200OK)
     {
         if (result is Result<T>.Success success)
         {
-            return Ok(success.Value);
+            return StatusCode(successStatus, success.Value);
         }
 
         var code = ((Result<T>.Failure)result).Code;
@@ -89,7 +122,8 @@ public sealed class InterviewsController(IInterviews interviews) : ControllerBas
         {
             "forbidden" => StatusCodes.Status403Forbidden,
             "not_found" => StatusCodes.Status404NotFound,
-            "schedule_conflict" or "invalid_transition" => StatusCodes.Status409Conflict,
+            "schedule_conflict" or "invalid_transition" or "slot_taken" or "slot_exists" or "idempotency_conflict" or "version_conflict" =>
+                StatusCodes.Status409Conflict,
             _ => StatusCodes.Status400BadRequest
         };
         return ApiProblemDetails.ForCode(this, status, code);

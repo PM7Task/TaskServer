@@ -34,7 +34,9 @@ public static class IdentityConfiguration
         services.AddScoped<IAccountWorkflows, AccountWorkflows>();
         services.AddScoped<IAccountQueries, AccountQueries>();
         services.AddScoped<IMyTasks, MyTasks>();
-        services.AddScoped<IInterviews, InterviewScheduling>();
+        services.AddScoped<InterviewScheduling>();
+        services.AddScoped<IInterviews>(provider => provider.GetRequiredService<InterviewScheduling>());
+        services.AddScoped<IInterviewSlots, InterviewSlots>();
         services.AddScoped<IAccountProfile, AccountProfile>();
         services.AddScoped<IAccountConsents, AccountConsents>();
         services.AddScoped<IOrganizationStructure, OrganizationStructure>();
