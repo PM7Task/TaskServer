@@ -283,6 +283,16 @@ HTTP 200 возвращает `items` в исходном порядке. У к�
 
 `GET /api/v1/interviews/{id}/plan` возвращает `interviewId`, `interviewVersion`, `planVersion`, `questions` и `criteria`. Назначенные HR и руководитель видят распределение целиком. Интервьюер получает общие вопросы и только свои критерии в форме `{id,name}`. Пока план не создан, `planVersion` равна `null`. При правке интервью получает новую версию и сохраняет редакцию плана. Правки доступны до начала интервью и возвращают 409 `invalid_transition` после начала. Устаревшая версия даёт 409 `version_conflict`.
 
+### Оценки и итог интервью
+
+`GET /api/v1/interviews/{id}/evaluations` возвращает `{interviewId,planVersion,version,outcome,items}`, где `version` — версия раунда (1 до закрытия). Элемент `items` содержит `id,interviewId,evaluatorMembershipId,criteriaScores,comment,status,version`. Элемент `criteriaScores` имеет поля `criterionId` и `score` (целое число от 1 до 5). До закрытия раунда интервьюер видит свою оценку, а назначенные HR и руководитель получают пустой список. После закрытия участники панели, назначенные HR и руководитель видят отправленные и заблокированные оценки. Незавершённый черновик доступен только автору. Кандидат получает 403.
+
+С момента начала интервью автор создаёт черновик через `POST /api/v1/interviews/{id}/evaluations` с телом `{criteriaScores,comment}`. Разрешены только критерии его членства из плана. В черновике допустимы неполный набор оценок и `comment: null`. `PATCH /api/v1/interviews/{id}/evaluations/{evaluationId}` с `{version,draft:{criteriaScores,comment}}` заменяет текущий черновик. `POST /api/v1/interviews/{id}/evaluations/{evaluationId}/submit` с `{version}` требует заполнить каждый назначенный критерий и комментарий.
+
+После завершения интервью назначенный руководитель закрывает раунд через `POST /api/v1/interviews/{id}/close-evaluation-round` с `{version,decision,reason,overrideReason?}`. Решения `advance`, `hold`, `reject` относятся к интервью. Этап отклика меняется отдельным действием в воронке. Если обязательные оценки не отправлены, сервер возвращает 409 `evaluations_missing`. При обоснованном исключении руководитель передаёт `overrideReason`. Ответ включает `outcome` с решением, аргументацией, причиной исключения, `missingEvaluatorMembershipIds` и `closedAt`.
+
+При закрытии раунда отправленные оценки получают статус `locked` и новую версию. Автор может исправить заблокированную оценку через тот же PATCH, добавив верхнеуровневое поле `revisionReason` и передав полный набор баллов и комментарий. Сервер сохраняет предыдущую версию и регистрирует аудит. Итог раунда сохраняется. Устаревшая версия оценки или раунда возвращает 409 `version_conflict`.
+
 ### Входящие уведомления
 
 `GET /api/v1/notifications?page=1&pageSize=20` с токеном возвращает `{items,page,pageSize,total}`. Элемент содержит `id`, `type`, `title`, `body`, `entityType`, `entityId`, `createdAt` и `readAt`. Список отсортирован от новых сообщений к старым и учитывает контекст токена.

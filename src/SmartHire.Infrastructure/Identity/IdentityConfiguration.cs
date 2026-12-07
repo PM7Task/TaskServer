@@ -40,7 +40,9 @@ public static class IdentityConfiguration
         services.AddScoped<IInterviews>(provider => provider.GetRequiredService<InterviewScheduling>());
         services.AddScoped<IInterviewSlots, InterviewSlots>();
         services.AddScoped<IInterviewLifecycle, InterviewLifecycle>();
-        services.AddScoped<IInterviewPlans, InterviewPlans>();
+        services.AddScoped<InterviewPlans>();
+        services.AddScoped<IInterviewPlans>(provider => provider.GetRequiredService<InterviewPlans>());
+        services.AddScoped<IInterviewEvaluations, InterviewEvaluations>();
         services.AddScoped<INotificationInbox, NotificationInbox>();
         services.AddScoped<IAccountProfile, AccountProfile>();
         services.AddScoped<IAccountConsents, AccountConsents>();

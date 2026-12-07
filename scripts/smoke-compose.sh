@@ -492,6 +492,18 @@ elapse_interview "$scheduled_id"
 curl --fail --silent --show-error -H "Authorization: Bearer $replacement_token" -H 'Content-Type: application/json' \
   --data-binary '{"version":2}' "$plan_path/complete" |
   jq -e '.status == "completed" and .version == 3' >/dev/null
+evaluations_path="$plan_path/evaluations"
+evaluation_id="$(jq -nc --arg criterion "$criterion_id" +  '{criteriaScores:[{criterionId:$criterion,score:4}],comment:"Synthetic independent assessment"}' |
+  curl --fail --silent --show-error -H "Authorization: Bearer $interviewer_token" -H 'Content-Type: application/json' +    --data-binary @- "$evaluations_path" | jq -er 'select(.status == "draft" and .version == 1) | .id')"
+curl --fail --silent --show-error -H "Authorization: Bearer $interviewer_token" -H 'Content-Type: application/json' +  --data-binary '{"version":1}' "$evaluations_path/$evaluation_id/submit" |
+  jq -e '.status == "submitted" and .version == 2' >/dev/null
+curl --fail --silent --show-error -H "Authorization: Bearer $manager_token" "$evaluations_path" |
+  jq -e '.items == [] and .outcome == null and .version == 1' >/dev/null
+curl --fail --silent --show-error -H "Authorization: Bearer $manager_token" -H 'Content-Type: application/json' +  --data-binary '{"version":1,"decision":"advance","reason":"Synthetic panel decision"}' "$plan_path/close-evaluation-round" |
+  jq -e --arg id "$evaluation_id" '.version == 2 and .outcome.decision == "advance" and
+    .outcome.missingEvaluatorMembershipIds == [] and .items[0].id == $id and .items[0].status == "locked"' >/dev/null
+code="$(curl --silent --show-error -H "Authorization: Bearer $candidate_token" --output /dev/null --write-out '%{http_code}' "$evaluations_path")"
+test "$code" = 403
 absence_id="$(jq -c --arg start "$slot_end" --arg end "$moved_end" '.startAt = $start | .endAt = $end' <<<"$schedule_payload" |
   curl --fail --silent --show-error -H "Authorization: Bearer $replacement_token" -H 'Content-Type: application/json' \
     --data-binary @- "$base/api/v1/interviews" | jq -er '.id')"

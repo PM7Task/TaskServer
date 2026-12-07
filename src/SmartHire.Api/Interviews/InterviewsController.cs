@@ -17,7 +17,8 @@ namespace SmartHire.Api.Interviews;
 [ProducesResponseType<ProblemDetails>(StatusCodes.Status400BadRequest)]
 [ProducesResponseType<ProblemDetails>(StatusCodes.Status401Unauthorized)]
 [ProducesResponseType<ProblemDetails>(StatusCodes.Status403Forbidden)]
-public sealed class InterviewsController(IInterviews interviews, IInterviewSlots slots, IInterviewLifecycle lifecycle, IInterviewPlans plans) : ControllerBase
+public sealed class InterviewsController(IInterviews interviews, IInterviewSlots slots, IInterviewLifecycle lifecycle, IInterviewPlans plans,
+    IInterviewEvaluations evaluations) : ControllerBase
 {
     [HttpPost("interviews")]
     [ProducesResponseType<StaffInterviewDetail>(StatusCodes.Status201Created)]
@@ -165,10 +166,44 @@ public sealed class InterviewsController(IInterviews interviews, IInterviewSlots
     public Task<IActionResult> NoShow(Guid id, InterviewNoShowRequest request, CancellationToken cancellationToken) =>
         ApplyAsync(actor => lifecycle.NoShowAsync(actor, id, request, cancellationToken));
 
-    private async Task<IActionResult> ApplyAsync(Func<SessionActor, Task<Result<InterviewLifecycleReceipt>>> apply)
+    [HttpGet("interviews/{id:guid}/evaluations")]
+    [ProducesResponseType<InterviewEvaluationSummary>(StatusCodes.Status200OK)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status404NotFound)]
+    public Task<IActionResult> Evaluations(Guid id, CancellationToken cancellationToken) =>
+        ApplyAsync(actor => evaluations.ListAsync(actor, id, cancellationToken));
+
+    [HttpPost("interviews/{id:guid}/evaluations")]
+    [ProducesResponseType<Evaluation>(StatusCodes.Status201Created)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status404NotFound)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status409Conflict)]
+    public Task<IActionResult> CreateEvaluation(Guid id, EvaluationDraft request, CancellationToken cancellationToken) =>
+        ApplyAsync(actor => evaluations.CreateAsync(actor, id, request, cancellationToken), StatusCodes.Status201Created);
+
+    [HttpPatch("interviews/{id:guid}/evaluations/{evaluationId:guid}")]
+    [ProducesResponseType<Evaluation>(StatusCodes.Status200OK)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status404NotFound)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status409Conflict)]
+    public Task<IActionResult> UpdateEvaluation(Guid id, Guid evaluationId, UpdateEvaluationRequest request, CancellationToken cancellationToken) =>
+        ApplyAsync(actor => evaluations.UpdateAsync(actor, id, evaluationId, request, cancellationToken));
+
+    [HttpPost("interviews/{id:guid}/evaluations/{evaluationId:guid}/submit")]
+    [ProducesResponseType<Evaluation>(StatusCodes.Status200OK)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status404NotFound)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status409Conflict)]
+    public Task<IActionResult> SubmitEvaluation(Guid id, Guid evaluationId, SubmitEvaluationRequest request, CancellationToken cancellationToken) =>
+        ApplyAsync(actor => evaluations.SubmitAsync(actor, id, evaluationId, request, cancellationToken));
+
+    [HttpPost("interviews/{id:guid}/close-evaluation-round")]
+    [ProducesResponseType<InterviewEvaluationSummary>(StatusCodes.Status200OK)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status404NotFound)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status409Conflict)]
+    public Task<IActionResult> CloseEvaluationRound(Guid id, CloseEvaluationRoundRequest request, CancellationToken cancellationToken) =>
+        ApplyAsync(actor => evaluations.CloseAsync(actor, id, request, cancellationToken));
+
+    private async Task<IActionResult> ApplyAsync<T>(Func<SessionActor, Task<Result<T>>> apply, int successStatus = StatusCodes.Status200OK)
     {
         var actor = JwtAccessTokens.GetActor(User);
-        return actor is null ? Unauthorized() : ToHttp(await apply(actor));
+        return actor is null ? Unauthorized() : ToHttp(await apply(actor), successStatus);
     }
 
     private async Task<IActionResult> ListAsync(PageRequest page, DateTimeOffset? from, DateTimeOffset? to, bool candidateView,
@@ -191,7 +226,8 @@ public sealed class InterviewsController(IInterviews interviews, IInterviewSlots
         {
             "forbidden" => StatusCodes.Status403Forbidden,
             "not_found" => StatusCodes.Status404NotFound,
-            "schedule_conflict" or "invalid_transition" or "slot_taken" or "slot_exists" or "idempotency_conflict" or "version_conflict" =>
+            "schedule_conflict" or "invalid_transition" or "slot_taken" or "slot_exists" or "idempotency_conflict" or "version_conflict"
+                or "evaluation_exists" or "evaluation_incomplete" or "evaluations_missing" =>
                 StatusCodes.Status409Conflict,
             _ => StatusCodes.Status400BadRequest
         };

@@ -3087,6 +3087,175 @@ public sealed class AccountWorkflowTests
         }
     }
 
+    [Theory(SkipUnless = nameof(DatabaseAvailable), Skip = "Requires Docker or a disposable PostgreSQL instance.")]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task InterviewEvaluationsStayPrivateUntilARecordedRoundDecision(bool allowMissing)
+    {
+        var cancellation = TestContext.Current.CancellationToken;
+        await using var postgres = await PostgresTestDatabase.StartAsync(cancellation);
+        using var mailbox = new TestMailbox();
+        await using var host = new WebApplicationFactory<Program>();
+        await using var configured = Configure(host, postgres, mailbox);
+        var clock = new AdvancingClock();
+        await using var factory = configured.WithWebHostBuilder(builder =>
+            builder.ConfigureServices(services => services.AddSingleton<TimeProvider>(clock)));
+        var password = Password();
+        await PrepareAsync(factory, password, cancellation);
+        using var client = factory.CreateClient();
+        var hr = await LoginAsync(client, "hr@example.invalid", password, cancellation);
+        var manager = await LoginAsync(client, "manager@example.invalid", password, cancellation);
+        var admin = await LoginAsync(client, "admin@example.invalid", password, cancellation);
+        var candidate = await LoginAsync(client, "candidate@example.invalid", password, cancellation);
+        var first = await LoginAsync(client, "interviewer@example.invalid", password, cancellation);
+        var outside = await LoginAsync(client, "second-hr@example.invalid", password, cancellation);
+        var organization = hr.Context.OrganizationId!.Value;
+        await using var scope = factory.Services.CreateAsyncScope();
+        var database = scope.ServiceProvider.GetRequiredService<SmartHireDbContext>();
+        var secondSeat = new Membership(Guid.NewGuid(), organization, admin.User.Id, UserRole.Interviewer);
+        database.Add(secondSeat);
+        await database.SaveChangesAsync(cancellation);
+        var second = await LoginAsync(client, "admin@example.invalid", password, cancellation, secondSeat.Id);
+        var vacancy = await CreatePublishedVacancyAsync(client, hr, manager, cancellation);
+        Authorize(client, candidate);
+        using var submitted = await SubmitApplicationAsync(client, new ApplyForVacancyRequest(vacancy.Id), Guid.NewGuid(), cancellation);
+        var application = await ReadAsync<CandidateApplicationDetail>(submitted, cancellation);
+        Authorize(client, hr);
+        var stage = DefaultApplicationPipeline.NextStages(ApplicationStage.New).Single(row => row.CanonicalStage == ApplicationStage.Interview);
+        using var transition = await client.PostAsJsonAsync($"/api/v1/applications/{application.Id}/transition",
+            new TransitionApplicationRequest(stage.Id, 1), Json, cancellation);
+        Assert.Equal(HttpStatusCode.OK, transition.StatusCode);
+        var start = clock.GetUtcNow().AddMinutes(3);
+        var firstMember = first.Context.MembershipId!.Value;
+        using var scheduled = await client.PostAsJsonAsync("/api/v1/interviews",
+            new ScheduleInterviewRequest(application.Id, start, start.AddMinutes(1), InterviewMode.InPerson, "Room B", [firstMember, secondSeat.Id]),
+            Json, cancellation);
+        var interview = await ReadAsync<StaffInterviewDetail>(scheduled, cancellation);
+        var firstCriterion = Guid.NewGuid();
+        var secondCriterion = Guid.NewGuid();
+        var path = $"/api/v1/interviews/{interview.Id}";
+        var evaluations = $"{path}/evaluations";
+        var close = $"{path}/close-evaluation-round";
+        using var planned = await client.PatchAsJsonAsync(path, new UpdateInterviewPlanRequest(1,
+            new InterviewPlanDraft([], [new(firstCriterion, "Analysis", [firstMember]), new(secondCriterion, "Communication", [secondSeat.Id])])),
+            Json, cancellation);
+        Assert.Equal(HttpStatusCode.OK, planned.StatusCode);
+
+        Authorize(client, first);
+        using var tooEarly = await client.PostAsJsonAsync(evaluations, new EvaluationDraft([], null), Json, cancellation);
+        await ExpectAsync(tooEarly, HttpStatusCode.Conflict, "invalid_transition");
+        clock.Advance(TimeSpan.FromMinutes(5));
+        using var crossAssigned = await client.PostAsJsonAsync(evaluations,
+            new EvaluationDraft([new(secondCriterion, 4)], "Outside allocation"), Json, cancellation);
+        await ExpectAsync(crossAssigned, HttpStatusCode.BadRequest, "invalid_evaluation");
+        var duplicates = await Task.WhenAll(
+            client.PostAsJsonAsync(evaluations, new EvaluationDraft([], null), Json, cancellation),
+            client.PostAsJsonAsync(evaluations, new EvaluationDraft([], null), Json, cancellation));
+        using var created = Assert.Single(duplicates, row => row.StatusCode == HttpStatusCode.Created);
+        using var duplicate = Assert.Single(duplicates, row => row.StatusCode == HttpStatusCode.Conflict);
+        await ExpectAsync(duplicate, HttpStatusCode.Conflict, "evaluation_exists");
+        var draft = await ReadAsync<Evaluation>(created, cancellation);
+        var firstPath = $"{evaluations}/{draft.Id}";
+        using var incomplete = await client.PostAsJsonAsync($"{firstPath}/submit", new SubmitEvaluationRequest(1), Json, cancellation);
+        await ExpectAsync(incomplete, HttpStatusCode.Conflict, "evaluation_incomplete");
+        var firstContent = new EvaluationDraft([new(firstCriterion, 4)], "Independent first assessment");
+        using var revised = await client.PatchAsJsonAsync(firstPath, new UpdateEvaluationRequest(1, firstContent), Json, cancellation);
+        Assert.Equal(2, (await ReadAsync<Evaluation>(revised, cancellation)).Version);
+        using var stale = await client.PostAsJsonAsync($"{firstPath}/submit", new SubmitEvaluationRequest(1), Json, cancellation);
+        await ExpectAsync(stale, HttpStatusCode.Conflict, "version_conflict");
+        using var firstSubmit = await client.PostAsJsonAsync($"{firstPath}/submit", new SubmitEvaluationRequest(2), Json, cancellation);
+        Assert.Equal(EvaluationStatus.Submitted, (await ReadAsync<Evaluation>(firstSubmit, cancellation)).Status);
+
+        Authorize(client, second);
+        using var other = await client.PatchAsJsonAsync(firstPath, new UpdateEvaluationRequest(3, firstContent), Json, cancellation);
+        Assert.Equal(HttpStatusCode.NotFound, other.StatusCode);
+        using var secondDraft = await client.PostAsJsonAsync(evaluations, new EvaluationDraft([new(secondCriterion, 5)], "Second private comment"),
+            Json, cancellation);
+        var secondEvaluation = await ReadAsync<Evaluation>(secondDraft, cancellation);
+        Assert.Equal(secondEvaluation.Id, Assert.Single((await SummaryAsync(second)).Items).Id);
+        Assert.Equal(draft.Id, Assert.Single((await SummaryAsync(first)).Items).Id);
+        Assert.Empty((await SummaryAsync(manager)).Items);
+        Assert.Empty((await SummaryAsync(hr)).Items);
+
+        foreach (var (role, expected) in new[] { (candidate, HttpStatusCode.Forbidden), (admin, HttpStatusCode.Forbidden),
+                     (outside, HttpStatusCode.NotFound) })
+        {
+            Authorize(client, role);
+            using var hidden = await client.GetAsync(evaluations, cancellation);
+            Assert.Equal(expected, hidden.StatusCode);
+        }
+
+        Authorize(client, manager);
+        var decision = new CloseEvaluationRoundRequest(1, InterviewRoundDecision.Advance, "Continue to next stage");
+        using var unfinished = await client.PostAsJsonAsync(close, decision, Json, cancellation);
+        await ExpectAsync(unfinished, HttpStatusCode.Conflict, "invalid_transition");
+        Authorize(client, hr);
+        using var completed = await client.PostAsJsonAsync($"{path}/complete", new CompleteInterviewRequest(2), Json, cancellation);
+        Assert.Equal(HttpStatusCode.OK, completed.StatusCode);
+        using var hrClose = await client.PostAsJsonAsync(close, decision, Json, cancellation);
+        Assert.Equal(HttpStatusCode.Forbidden, hrClose.StatusCode);
+        Authorize(client, manager);
+        using var missing = await client.PostAsJsonAsync(close, decision, Json, cancellation);
+        await ExpectAsync(missing, HttpStatusCode.Conflict, "evaluations_missing");
+        if (allowMissing)
+        {
+            decision = decision with { OverrideReason = "Panel member unavailable" };
+        }
+        else
+        {
+            Authorize(client, second);
+            using var secondSubmission = await client.PostAsJsonAsync($"{evaluations}/{secondEvaluation.Id}/submit",
+                new SubmitEvaluationRequest(1), Json, cancellation);
+            Assert.Equal(HttpStatusCode.OK, secondSubmission.StatusCode);
+        }
+
+        Authorize(client, manager);
+        using var closed = await client.PostAsJsonAsync(close, decision, Json, cancellation);
+        var summary = await ReadAsync<InterviewEvaluationSummary>(closed, cancellation);
+        Assert.Equal(2, summary.Version);
+        Assert.Equal(2, summary.PlanVersion);
+        Assert.Equal(InterviewRoundDecision.Advance, summary.Outcome!.Decision);
+        Assert.Equal(allowMissing ? [secondSeat.Id] : Array.Empty<Guid>(), summary.Outcome.MissingEvaluatorMembershipIds);
+        Assert.Equal(allowMissing ? 1 : 2, summary.Items.Length);
+        Assert.All(summary.Items, row => Assert.Equal(EvaluationStatus.Locked, row.Status));
+        Assert.Equal(summary.Items.Length, (await SummaryAsync(hr)).Items.Length);
+        Authorize(client, manager);
+        using var staleClose = await client.PostAsJsonAsync(close, decision, Json, cancellation);
+        await ExpectAsync(staleClose, HttpStatusCode.Conflict, "version_conflict");
+        Assert.Equal(summary.Items.Length + (allowMissing ? 1 : 0), (await SummaryAsync(second)).Items.Length);
+
+        Authorize(client, first);
+        var correction = new UpdateEvaluationRequest(4, firstContent with { CriteriaScores = [new(firstCriterion, 5)] });
+        using var noReason = await client.PatchAsJsonAsync(firstPath, correction, Json, cancellation);
+        await ExpectAsync(noReason, HttpStatusCode.BadRequest, "invalid_evaluation");
+        using var corrected = await client.PatchAsJsonAsync(firstPath, correction with { RevisionReason = "Correct scoring transcription" },
+            Json, cancellation);
+        Assert.Equal(5, (await ReadAsync<Evaluation>(corrected, cancellation)).Version);
+        Assert.Equal(5, Assert.Single((await SummaryAsync(manager)).Items.Single(row => row.Id == draft.Id).CriteriaScores).Score);
+        var previous = await database.Database.SqlQuery<string>($"""
+            SELECT previous_content::text AS "Value" FROM evaluation_revisions WHERE evaluation_id = {draft.Id} AND previous_version = 4
+            """).SingleAsync(cancellation);
+        using var archived = JsonDocument.Parse(previous);
+        Assert.Equal(4, archived.RootElement.GetProperty("CriteriaScores")[0].GetProperty("Score").GetInt32());
+        Assert.True(await database.SecurityEvents.AnyAsync(row => row.OrganizationId == organization && row.UserId == first.User.Id
+            && row.Code == "interview_evaluation_corrected", cancellation));
+        Assert.True(await database.SecurityEvents.AnyAsync(row => row.OrganizationId == organization && row.UserId == manager.User.Id
+            && row.Code == "interview_evaluation_round_closed", cancellation));
+
+        async Task<InterviewEvaluationSummary> SummaryAsync(AuthResponse actor)
+        {
+            Authorize(client, actor);
+            using var response = await client.GetAsync(evaluations, cancellation);
+            return await ReadAsync<InterviewEvaluationSummary>(response, cancellation);
+        }
+
+        async Task ExpectAsync(HttpResponseMessage response, HttpStatusCode status, string code)
+        {
+            Assert.Equal(status, response.StatusCode);
+            Assert.Equal(code, (await response.Content.ReadFromJsonAsync<JsonElement>(cancellation)).GetProperty("code").GetString());
+        }
+    }
+
     private sealed class AdvancingClock : TimeProvider
     {
         private long offsetTicks;

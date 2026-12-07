@@ -116,7 +116,7 @@ internal sealed class InterviewPlans(SmartHireDbContext database, InterviewSched
         return new Result<StaffInterviewPlan>.Success(new(id, interview.Version, interview.Version, plan.Questions, plan.Criteria));
     }
 
-    private async Task<(int? Version, InterviewPlanDraft Plan)> ReadPlanAsync(Interview interview, CancellationToken cancellationToken)
+    internal async Task<(int? Version, InterviewPlanDraft Plan)> ReadPlanAsync(Interview interview, CancellationToken cancellationToken)
     {
         var stored = await database.Set<StoredInterviewPlan>().AsNoTracking().Where(row => row.OrganizationId == interview.OrganizationId
             && row.InterviewId == interview.Id && row.Version <= interview.Version).OrderByDescending(row => row.Version)

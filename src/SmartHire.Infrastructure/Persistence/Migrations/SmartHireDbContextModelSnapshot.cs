@@ -686,6 +686,122 @@ namespace SmartHire.Infrastructure.Persistence.Migrations
                         });
                 });
 
+            modelBuilder.Entity("SmartHire.Domain.Interviews.InterviewEvaluation", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uuid")
+                        .HasColumnName("id");
+
+                    b.Property<string>("Comment")
+                        .HasMaxLength(2000)
+                        .HasColumnType("character varying(2000)")
+                        .HasColumnName("comment");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("created_at");
+
+                    b.Property<Guid>("EvaluatorMembershipId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("evaluator_membership_id");
+
+                    b.Property<Guid>("InterviewId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("interview_id");
+
+                    b.Property<Guid>("OrganizationId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("organization_id");
+
+                    b.Property<string>("Status")
+                        .IsRequired()
+                        .HasMaxLength(16)
+                        .HasColumnType("character varying(16)")
+                        .HasColumnName("status");
+
+                    b.Property<DateTimeOffset?>("SubmittedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("submitted_at");
+
+                    b.Property<int>("Version")
+                        .IsConcurrencyToken()
+                        .HasColumnType("integer")
+                        .HasColumnName("version");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("OrganizationId", "EvaluatorMembershipId");
+
+                    b.HasIndex("OrganizationId", "InterviewId", "EvaluatorMembershipId")
+                        .IsUnique();
+
+                    b.ToTable("interview_evaluations", null, t =>
+                        {
+                            t.HasCheckConstraint("ck_interview_evaluation_submission", "(status = 'Draft' AND submitted_at IS NULL)\nOR (status IN ('Submitted', 'Locked') AND submitted_at IS NOT NULL AND submitted_at >= created_at\n    AND comment IS NOT NULL AND btrim(comment) <> '')");
+
+                            t.HasCheckConstraint("ck_interview_evaluation_version", "version >= 1");
+                        });
+                });
+
+            modelBuilder.Entity("SmartHire.Domain.Interviews.InterviewEvaluationRound", b =>
+                {
+                    b.Property<Guid>("OrganizationId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("organization_id");
+
+                    b.Property<Guid>("InterviewId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("interview_id");
+
+                    b.Property<DateTimeOffset?>("ClosedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("closed_at");
+
+                    b.Property<Guid?>("ClosedByMembershipId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("closed_by_membership_id");
+
+                    b.Property<string>("Decision")
+                        .HasMaxLength(16)
+                        .HasColumnType("character varying(16)")
+                        .HasColumnName("decision");
+
+                    b.PrimitiveCollection<Guid[]>("MissingEvaluatorMembershipIds")
+                        .IsRequired()
+                        .HasColumnType("uuid[]")
+                        .HasColumnName("missing_evaluator_membership_ids");
+
+                    b.Property<string>("OverrideReason")
+                        .HasMaxLength(2000)
+                        .HasColumnType("character varying(2000)")
+                        .HasColumnName("override_reason");
+
+                    b.Property<int>("PlanVersion")
+                        .HasColumnType("integer")
+                        .HasColumnName("plan_version");
+
+                    b.Property<string>("Reason")
+                        .HasMaxLength(2000)
+                        .HasColumnType("character varying(2000)")
+                        .HasColumnName("reason");
+
+                    b.Property<int>("Version")
+                        .IsConcurrencyToken()
+                        .HasColumnType("integer")
+                        .HasColumnName("version");
+
+                    b.HasKey("OrganizationId", "InterviewId");
+
+                    b.HasIndex("OrganizationId", "ClosedByMembershipId");
+
+                    b.HasIndex("OrganizationId", "InterviewId", "PlanVersion");
+
+                    b.ToTable("evaluation_rounds", null, t =>
+                        {
+                            t.HasCheckConstraint("ck_evaluation_round_state", "(version = 1 AND num_nonnulls(closed_at, closed_by_membership_id, decision, reason, override_reason) = 0\n    AND cardinality(missing_evaluator_membership_ids) = 0)\nOR (version = 2 AND num_nonnulls(closed_at, closed_by_membership_id, decision, reason) = 4 AND btrim(reason) <> ''\n    AND ((cardinality(missing_evaluator_membership_ids) = 0 AND override_reason IS NULL)\n        OR (cardinality(missing_evaluator_membership_ids) > 0 AND override_reason IS NOT NULL AND btrim(override_reason) <> '')))");
+                        });
+                });
+
             modelBuilder.Entity("SmartHire.Domain.Organizations.Department", b =>
                 {
                     b.Property<Guid>("Id")
@@ -1985,6 +2101,75 @@ namespace SmartHire.Infrastructure.Persistence.Migrations
                         });
                 });
 
+            modelBuilder.Entity("SmartHire.Infrastructure.Persistence.StoredEvaluationRevision", b =>
+                {
+                    b.Property<Guid>("OrganizationId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("organization_id");
+
+                    b.Property<Guid>("EvaluationId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("evaluation_id");
+
+                    b.Property<int>("PreviousVersion")
+                        .HasColumnType("integer")
+                        .HasColumnName("previous_version");
+
+                    b.Property<Guid>("AuthorMembershipId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("author_membership_id");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("created_at");
+
+                    b.Property<string>("PreviousContent")
+                        .IsRequired()
+                        .HasColumnType("jsonb")
+                        .HasColumnName("previous_content");
+
+                    b.Property<string>("Reason")
+                        .IsRequired()
+                        .HasMaxLength(2000)
+                        .HasColumnType("character varying(2000)")
+                        .HasColumnName("reason");
+
+                    b.HasKey("OrganizationId", "EvaluationId", "PreviousVersion");
+
+                    b.HasIndex("OrganizationId", "AuthorMembershipId");
+
+                    b.ToTable("evaluation_revisions", null, t =>
+                        {
+                            t.HasCheckConstraint("ck_evaluation_revision", "previous_version > 1 AND btrim(reason) <> ''");
+                        });
+                });
+
+            modelBuilder.Entity("SmartHire.Infrastructure.Persistence.StoredEvaluationScore", b =>
+                {
+                    b.Property<Guid>("OrganizationId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("organization_id");
+
+                    b.Property<Guid>("EvaluationId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("evaluation_id");
+
+                    b.Property<Guid>("CriterionId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("criterion_id");
+
+                    b.Property<int>("Score")
+                        .HasColumnType("integer")
+                        .HasColumnName("score");
+
+                    b.HasKey("OrganizationId", "EvaluationId", "CriterionId");
+
+                    b.ToTable("evaluation_scores", null, t =>
+                        {
+                            t.HasCheckConstraint("ck_evaluation_score_range", "score BETWEEN 1 AND 5");
+                        });
+                });
+
             modelBuilder.Entity("SmartHire.Infrastructure.Persistence.StoredInterviewActivity", b =>
                 {
                     b.Property<Guid>("OrganizationId")
@@ -2658,6 +2843,37 @@ namespace SmartHire.Infrastructure.Persistence.Migrations
                         .IsRequired();
                 });
 
+            modelBuilder.Entity("SmartHire.Domain.Interviews.InterviewEvaluation", b =>
+                {
+                    b.HasOne("SmartHire.Domain.Organizations.Membership", null)
+                        .WithMany()
+                        .HasForeignKey("OrganizationId", "EvaluatorMembershipId")
+                        .HasPrincipalKey("OrganizationId", "Id")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("SmartHire.Domain.Interviews.InterviewEvaluationRound", null)
+                        .WithMany()
+                        .HasForeignKey("OrganizationId", "InterviewId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("SmartHire.Domain.Interviews.InterviewEvaluationRound", b =>
+                {
+                    b.HasOne("SmartHire.Domain.Organizations.Membership", null)
+                        .WithMany()
+                        .HasForeignKey("OrganizationId", "ClosedByMembershipId")
+                        .HasPrincipalKey("OrganizationId", "Id")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.HasOne("SmartHire.Infrastructure.Persistence.StoredInterviewPlan", null)
+                        .WithMany()
+                        .HasForeignKey("OrganizationId", "InterviewId", "PlanVersion")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
             modelBuilder.Entity("SmartHire.Domain.Organizations.Department", b =>
                 {
                     b.HasOne("SmartHire.Domain.Organizations.Organization", null)
@@ -3011,6 +3227,33 @@ namespace SmartHire.Infrastructure.Persistence.Migrations
                     b.HasOne("SmartHire.Domain.Candidates.RecruitingCandidate", null)
                         .WithMany()
                         .HasForeignKey("OrganizationId", "TargetId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("SmartHire.Infrastructure.Persistence.StoredEvaluationRevision", b =>
+                {
+                    b.HasOne("SmartHire.Domain.Organizations.Membership", null)
+                        .WithMany()
+                        .HasForeignKey("OrganizationId", "AuthorMembershipId")
+                        .HasPrincipalKey("OrganizationId", "Id")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("SmartHire.Domain.Interviews.InterviewEvaluation", null)
+                        .WithMany()
+                        .HasForeignKey("OrganizationId", "EvaluationId")
+                        .HasPrincipalKey("OrganizationId", "Id")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("SmartHire.Infrastructure.Persistence.StoredEvaluationScore", b =>
+                {
+                    b.HasOne("SmartHire.Domain.Interviews.InterviewEvaluation", null)
+                        .WithMany()
+                        .HasForeignKey("OrganizationId", "EvaluationId")
+                        .HasPrincipalKey("OrganizationId", "Id")
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();
                 });
