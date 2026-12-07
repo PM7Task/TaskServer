@@ -642,6 +642,16 @@ namespace SmartHire.Infrastructure.Persistence.Migrations
                         .HasColumnType("uuid")
                         .HasColumnName("organization_id");
 
+                    b.Property<int?>("ReminderSentForSchedule")
+                        .HasColumnType("integer")
+                        .HasColumnName("reminder_sent_for_schedule");
+
+                    b.Property<int>("ScheduleVersion")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer")
+                        .HasDefaultValue(1)
+                        .HasColumnName("schedule_version");
+
                     b.Property<DateTimeOffset?>("StartAt")
                         .HasColumnType("timestamp with time zone")
                         .HasColumnName("start_at");
@@ -661,10 +671,15 @@ namespace SmartHire.Infrastructure.Persistence.Migrations
 
                     b.HasIndex("OrganizationId", "ApplicationId");
 
+                    b.HasIndex("StartAt", "Id")
+                        .HasFilter("reminder_sent_for_schedule IS DISTINCT FROM schedule_version AND status IN ('Scheduled', 'Confirmed') AND start_at IS NOT NULL");
+
                     b.HasIndex("OrganizationId", "StartAt", "Id");
 
                     b.ToTable("interviews", null, t =>
                         {
+                            t.HasCheckConstraint("ck_interview_schedule_version", "schedule_version BETWEEN 1 AND version AND (reminder_sent_for_schedule IS NULL OR reminder_sent_for_schedule BETWEEN 1 AND schedule_version)");
+
                             t.HasCheckConstraint("ck_interview_time", "(start_at IS NULL AND end_at IS NULL) OR (start_at IS NOT NULL AND end_at IS NOT NULL AND created_at <= start_at AND start_at < end_at)");
 
                             t.HasCheckConstraint("ck_interview_version", "version >= 1");
@@ -1725,6 +1740,14 @@ namespace SmartHire.Infrastructure.Persistence.Migrations
                         .HasColumnType("timestamp with time zone")
                         .HasColumnName("created_at");
 
+                    b.Property<Guid?>("InterviewId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("interview_id");
+
+                    b.Property<int?>("InterviewScheduleVersion")
+                        .HasColumnType("integer")
+                        .HasColumnName("interview_schedule_version");
+
                     b.Property<Guid?>("MembershipId")
                         .HasColumnType("uuid")
                         .HasColumnName("membership_id");
@@ -1757,11 +1780,22 @@ namespace SmartHire.Infrastructure.Persistence.Migrations
 
                     b.HasIndex("OrganizationId", "ApplicationId");
 
+                    b.HasIndex("OrganizationId", "InterviewId");
+
                     b.HasIndex("OrganizationId", "MembershipId");
+
+                    b.HasIndex("InterviewId", "InterviewScheduleVersion", "UserId", "MembershipId")
+                        .IsUnique()
+                        .HasFilter("interview_id IS NOT NULL");
+
+                    NpgsqlIndexBuilderExtensions.AreNullsDistinct(b.HasIndex("InterviewId", "InterviewScheduleVersion", "UserId", "MembershipId"), false);
 
                     b.HasIndex("UserId", "MembershipId", "CreatedAt", "Id");
 
-                    b.ToTable("notifications", (string)null);
+                    b.ToTable("notifications", null, t =>
+                        {
+                            t.HasCheckConstraint("ck_notification_interview", "(type = 'InterviewReminder' AND interview_id IS NOT NULL AND interview_schedule_version > 0 AND interview_schedule_version IS NOT NULL) OR (type <> 'InterviewReminder' AND interview_id IS NULL AND interview_schedule_version IS NULL)");
+                        });
                 });
 
             modelBuilder.Entity("SmartHire.Infrastructure.Persistence.StoredApplicationSubmission", b =>
@@ -2881,6 +2915,12 @@ namespace SmartHire.Infrastructure.Persistence.Migrations
                         .HasPrincipalKey("OrganizationId", "Id")
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();
+
+                    b.HasOne("SmartHire.Domain.Interviews.Interview", null)
+                        .WithMany()
+                        .HasForeignKey("OrganizationId", "InterviewId")
+                        .HasPrincipalKey("OrganizationId", "Id")
+                        .OnDelete(DeleteBehavior.Restrict);
 
                     b.HasOne("SmartHire.Domain.Organizations.Membership", null)
                         .WithMany()

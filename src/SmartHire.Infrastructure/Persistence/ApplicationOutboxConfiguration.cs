@@ -1,5 +1,6 @@
 using Microsoft.EntityFrameworkCore;
 using SmartHire.Domain.Applications;
+using SmartHire.Domain.Interviews;
 using SmartHire.Domain.Organizations;
 using SmartHire.Infrastructure.Identity;
 
@@ -16,12 +17,14 @@ internal sealed record ApplicationOutboxMessage(Guid Id, Guid OrganizationId, Gu
     public DateTimeOffset? DeadLetteredAt { get; set; }
 }
 
-internal enum ApplicationNotificationType { NewApplication, ApplicationStatusChanged }
+internal enum ApplicationNotificationType { NewApplication, ApplicationStatusChanged, InterviewReminder }
 
 internal sealed record StoredApplicationNotification(Guid Id, Guid OrganizationId, Guid ApplicationId, Guid UserId, Guid? MembershipId,
     ApplicationNotificationType Type, ApplicationStage Stage, DateTimeOffset CreatedAt)
 {
     public DateTimeOffset? ReadAt { get; set; }
+    public Guid? InterviewId { get; init; }
+    public int? InterviewScheduleVersion { get; init; }
 }
 
 internal static class ApplicationOutboxConfiguration
@@ -55,7 +58,9 @@ internal static class ApplicationOutboxConfiguration
         message.HasIndex(row => new { row.AvailableAt, row.Id }).HasFilter("processed_at IS NULL AND dead_lettered_at IS NULL");
 
         var notification = model.Entity<StoredApplicationNotification>();
-        notification.ToTable("notifications");
+        notification.ToTable("notifications", table => table.HasCheckConstraint("ck_notification_interview",
+            "(type = 'InterviewReminder' AND interview_id IS NOT NULL AND interview_schedule_version > 0 AND interview_schedule_version IS NOT NULL) OR " +
+            "(type <> 'InterviewReminder' AND interview_id IS NULL AND interview_schedule_version IS NULL)"));
         notification.HasKey(row => row.Id);
         notification.Property(row => row.Id).HasColumnName("id").ValueGeneratedNever();
         notification.Property(row => row.OrganizationId).HasColumnName("organization_id");
@@ -66,11 +71,17 @@ internal static class ApplicationOutboxConfiguration
         notification.Property(row => row.Stage).HasColumnName("stage").HasConversion<string>().HasMaxLength(32);
         notification.Property(row => row.CreatedAt).HasColumnName("created_at");
         notification.Property(row => row.ReadAt).HasColumnName("read_at");
+        notification.Property(row => row.InterviewId).HasColumnName("interview_id");
+        notification.Property(row => row.InterviewScheduleVersion).HasColumnName("interview_schedule_version");
         notification.HasOne<CandidateApplication>().WithMany().HasForeignKey(row => new { row.OrganizationId, row.ApplicationId })
             .HasPrincipalKey(row => new { row.OrganizationId, row.Id }).OnDelete(DeleteBehavior.Restrict);
         notification.HasOne<SmartHireUser>().WithMany().HasForeignKey(row => row.UserId).OnDelete(DeleteBehavior.Restrict);
         notification.HasOne<Membership>().WithMany().HasForeignKey(row => new { row.OrganizationId, row.MembershipId })
             .HasPrincipalKey(row => new { row.OrganizationId, row.Id }).OnDelete(DeleteBehavior.Restrict);
+        notification.HasOne<Interview>().WithMany().HasForeignKey(row => new { row.OrganizationId, row.InterviewId })
+            .HasPrincipalKey(row => new { row.OrganizationId, row.Id }).OnDelete(DeleteBehavior.Restrict);
+        notification.HasIndex(row => new { row.InterviewId, row.InterviewScheduleVersion, row.UserId, row.MembershipId })
+            .IsUnique().AreNullsDistinct(false).HasFilter("interview_id IS NOT NULL");
         notification.HasIndex(row => new { row.UserId, row.MembershipId, row.CreatedAt, row.Id });
     }
 }

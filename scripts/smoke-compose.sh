@@ -403,8 +403,8 @@ jq -nc --arg stage "$default_interview" '{stageId:$stage,version:1}' |
   curl --fail --silent --show-error -H "Authorization: Bearer $replacement_token" -H 'Content-Type: application/json' \
     --data-binary @- "$base/api/v1/applications/$interview_application/transition" |
   jq -e '.canonicalStage == "interview"' >/dev/null
-interview_start="$(date -u -d '+1 day' +%FT%TZ)"
-interview_end="$(date -u -d '+1 day +1 hour' +%FT%TZ)"
+interview_start="$(date -u -d '+23 hours' +%FT%TZ)"
+interview_end="$(date -u -d '+24 hours' +%FT%TZ)"
 schedule_payload="$(jq -nc --arg app "$interview_application" --arg start "$interview_start" --arg end "$interview_end" \
   --arg member "$interviewer_membership" '{applicationId:$app,startAt:$start,endAt:$end,mode:"online",
     locationOrJoinUrl:"https://meet.example.invalid/smoke",interviewerMembershipIds:[$member]}')"
@@ -417,6 +417,20 @@ curl --fail --silent --show-error -H "Authorization: Bearer $candidate_token" "$
   jq -e --arg id "$scheduled_id" 'any(.items[]; .id == $id and (has("interviewerMembershipIds") | not))' >/dev/null
 curl --fail --silent --show-error -H "Authorization: Bearer $interviewer_token" "$base/api/v1/interviews/$scheduled_id" |
   jq -e --arg id "$scheduled_id" '.id == $id and .status == "scheduled"' >/dev/null
+has_interview_reminder() {
+  curl --fail --silent --show-error -H "Authorization: Bearer $1" "$base/api/v1/notifications" |
+    jq -e --arg id "$scheduled_id" '[.items[] | select(.type == "interviewReminder" and .entityType == "interview" and .entityId == $id)] | length == 1' >/dev/null
+}
+for attempt in {1..20}; do
+  if has_interview_reminder "$candidate_token" && has_interview_reminder "$interviewer_token"; then
+    break
+  fi
+  sleep 1
+done
+has_interview_reminder "$candidate_token"
+has_interview_reminder "$interviewer_token"
+curl --fail --silent --show-error -H "Authorization: Bearer $manager_token" "$base/api/v1/notifications" |
+  jq -e --arg id "$scheduled_id" 'all(.items[]; .entityId != $id)' >/dev/null
 
 selectable_id="$(jq -c 'del(.startAt,.endAt)' <<<"$schedule_payload" |
   curl --fail --silent --show-error -H "Authorization: Bearer $replacement_token" -H 'Content-Type: application/json' \

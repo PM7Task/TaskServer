@@ -15,6 +15,7 @@ using SmartHire.Application.Candidates;
 using SmartHire.Application.Common;
 using SmartHire.Application.Identity;
 using SmartHire.Application.Interviews;
+using SmartHire.Application.Notifications;
 using SmartHire.Application.Organizations;
 using SmartHire.Application.Vacancies;
 using SmartHire.Domain.Applications;
@@ -2956,6 +2957,134 @@ public sealed class AccountWorkflowTests
         var revisions = await database.Database.SqlQuery<int>(
             $"SELECT version AS \"Value\" FROM interview_question_plans WHERE interview_id = {interview.Id} ORDER BY version").ToArrayAsync(cancellation);
         Assert.Equal([2, 4], revisions);
+    }
+
+    [Fact(SkipUnless = nameof(DatabaseAvailable), Skip = "Requires Docker or a disposable PostgreSQL instance.")]
+    public async Task InterviewRemindersFollowTheCurrentBookingAndReachOnlyItsParticipants()
+    {
+        var cancellation = TestContext.Current.CancellationToken;
+        await using var postgres = await PostgresTestDatabase.StartAsync(cancellation);
+        using var mailbox = new TestMailbox();
+        await using var host = new WebApplicationFactory<Program>();
+        var clock = new AdvancingClock();
+        var password = Password();
+        await using var configured = Configure(host, postgres, mailbox);
+        await using var factory = WithClock(configured);
+        await PrepareAsync(factory, password, cancellation);
+        using var client = factory.CreateClient();
+        var hr = await LoginAsync(client, "hr@example.invalid", password, cancellation);
+        var manager = await LoginAsync(client, "manager@example.invalid", password, cancellation);
+        var candidate = await LoginAsync(client, "candidate@example.invalid", password, cancellation);
+        var interviewer = await LoginAsync(client, "interviewer@example.invalid", password, cancellation);
+        var outsider = await LoginAsync(client, "second-hr@example.invalid", password, cancellation);
+        using var anonymous = await client.GetAsync("/api/v1/notifications", cancellation);
+        Assert.Equal(HttpStatusCode.Unauthorized, anonymous.StatusCode);
+        var vacancy = await CreatePublishedVacancyAsync(client, hr, manager, cancellation);
+        Authorize(client, candidate);
+        using var submitted = await SubmitApplicationAsync(client, new ApplyForVacancyRequest(vacancy.Id), Guid.NewGuid(), cancellation);
+        var application = await ReadAsync<CandidateApplicationDetail>(submitted, cancellation);
+        Authorize(client, hr);
+        var stage = DefaultApplicationPipeline.NextStages(ApplicationStage.New).Single(row => row.CanonicalStage == ApplicationStage.Interview);
+        using var moved = await client.PostAsJsonAsync($"/api/v1/applications/{application.Id}/transition",
+            new TransitionApplicationRequest(stage.Id, 1), Json, cancellation);
+        Assert.Equal(HttpStatusCode.OK, moved.StatusCode);
+        var start = clock.GetUtcNow().AddHours(24).AddMinutes(4);
+        var participants = new[] { interviewer.Context.MembershipId!.Value };
+        using var scheduled = await client.PostAsJsonAsync("/api/v1/interviews",
+            new ScheduleInterviewRequest(application.Id, start, start.AddHours(1), InterviewMode.Online, "https://meet.example.invalid/private",
+                participants), Json, cancellation);
+        var interview = await ReadAsync<StaffInterviewDetail>(scheduled, cancellation);
+        using var unscheduled = await client.PostAsJsonAsync("/api/v1/interviews",
+            new ScheduleInterviewRequest(application.Id, null, null, InterviewMode.InPerson, "Room A", participants), Json, cancellation);
+        var slotInterview = await ReadAsync<StaffInterviewDetail>(unscheduled, cancellation);
+        var slotPath = $"/api/v1/interviews/{slotInterview.Id}";
+        var path = $"/api/v1/interviews/{interview.Id}";
+
+        await using var workerConfig = Configure(host, postgres, mailbox, enableOutbox: true);
+        await using var workerOne = WithClock(workerConfig);
+        await using var workerTwo = WithClock(workerConfig);
+        using var firstRunner = workerOne.CreateClient();
+        using var secondRunner = workerTwo.CreateClient();
+        await PollAsync(() => ReadNoticeAsync(candidate, NotificationKind.ApplicationStatusChanged, application.Id));
+        Assert.Null(await ReadNoticeAsync(candidate, NotificationKind.InterviewReminder, interview.Id));
+        clock.Advance(TimeSpan.FromMinutes(5));
+        var firstCandidateNotice = await PollAsync(() => ReadNoticeAsync(candidate, NotificationKind.InterviewReminder, interview.Id));
+        var firstInterviewerNotice = await PollAsync(() => ReadNoticeAsync(interviewer, NotificationKind.InterviewReminder, interview.Id));
+        Assert.NotEqual(firstCandidateNotice.Id, firstInterviewerNotice.Id);
+        Assert.Equal("interview", firstInterviewerNotice.EntityType);
+        Assert.DoesNotContain("meet.example.invalid", firstInterviewerNotice.Body, StringComparison.Ordinal);
+        Assert.Null(await ReadNoticeAsync(candidate, NotificationKind.InterviewReminder, slotInterview.Id));
+        Assert.Null(await ReadNoticeAsync(hr, NotificationKind.InterviewReminder, interview.Id));
+        Assert.Null(await ReadNoticeAsync(manager, NotificationKind.InterviewReminder, interview.Id));
+        Assert.Null(await ReadNoticeAsync(outsider, NotificationKind.InterviewReminder, interview.Id));
+
+        Authorize(client, candidate);
+        using var confirmed = await client.PostAsJsonAsync($"{path}/confirm", new ConfirmInterviewRequest(1), Json, cancellation);
+        Assert.Equal(HttpStatusCode.OK, confirmed.StatusCode);
+        Assert.Equal(firstCandidateNotice.Id, (await ReadNoticeAsync(candidate, NotificationKind.InterviewReminder, interview.Id))!.Id);
+        Authorize(client, hr);
+        var later = clock.GetUtcNow().AddHours(24).AddMinutes(1);
+        using var rescheduled = await client.PostAsJsonAsync($"{path}/reschedule",
+            new RescheduleInterviewRequest(2, later, later.AddHours(1), "Test reschedule"), Json, cancellation);
+        Assert.Equal(HttpStatusCode.OK, rescheduled.StatusCode);
+        Assert.Null(await ReadNoticeAsync(candidate, NotificationKind.InterviewReminder, interview.Id));
+        Assert.Null(await ReadNoticeAsync(interviewer, NotificationKind.InterviewReminder, interview.Id));
+        clock.Advance(TimeSpan.FromMinutes(2));
+        var secondCandidateNotice = await PollAsync(() => ReadNoticeAsync(candidate, NotificationKind.InterviewReminder, interview.Id));
+        var secondInterviewerNotice = await PollAsync(() => ReadNoticeAsync(interviewer, NotificationKind.InterviewReminder, interview.Id));
+        Assert.NotEqual(firstCandidateNotice.Id, secondCandidateNotice.Id);
+        Assert.NotEqual(firstInterviewerNotice.Id, secondInterviewerNotice.Id);
+        Authorize(client, hr);
+        using var cancelled = await client.PostAsJsonAsync($"{path}/cancel", new CancelInterviewRequest(3, "Test cancellation"), Json, cancellation);
+        Assert.Equal(HttpStatusCode.OK, cancelled.StatusCode);
+        Assert.Null(await ReadNoticeAsync(candidate, NotificationKind.InterviewReminder, interview.Id));
+        Assert.Null(await ReadNoticeAsync(interviewer, NotificationKind.InterviewReminder, interview.Id));
+
+        Authorize(client, hr);
+        var slotStart = clock.GetUtcNow().AddHours(1);
+        using var slotCreated = await client.PostAsJsonAsync($"{slotPath}/slots",
+            new PublishInterviewSlotRequest(slotStart, slotStart.AddHours(1)), Json, cancellation);
+        var slot = await ReadAsync<InterviewSlotDetail>(slotCreated, cancellation);
+        Authorize(client, candidate);
+        using var booking = new HttpRequestMessage(HttpMethod.Post, $"{slotPath}/book")
+        {
+            Content = JsonContent.Create(new BookInterviewRequest(slot.Id), options: Json)
+        };
+        booking.Headers.Add("Idempotency-Key", Guid.NewGuid().ToString());
+        using var booked = await client.SendAsync(booking, cancellation);
+        Assert.Equal(HttpStatusCode.OK, booked.StatusCode);
+        await PollAsync(() => ReadNoticeAsync(candidate, NotificationKind.InterviewReminder, slotInterview.Id));
+        await PollAsync(() => ReadNoticeAsync(interviewer, NotificationKind.InterviewReminder, slotInterview.Id));
+        await using var scope = factory.Services.CreateAsyncScope();
+        var database = scope.ServiceProvider.GetRequiredService<SmartHireDbContext>();
+        var count = await database.Database.SqlQuery<int>($"""
+            SELECT count(*)::int AS "Value" FROM notifications WHERE interview_id = {interview.Id} OR interview_id = {slotInterview.Id}
+            """).SingleAsync(cancellation);
+        Assert.Equal(6, count);
+
+        WebApplicationFactory<Program> WithClock(WebApplicationFactory<Program> factoryToConfigure) =>
+            factoryToConfigure.WithWebHostBuilder(builder => builder.ConfigureServices(services => services.AddSingleton<TimeProvider>(clock)));
+
+        async Task<Notification?> ReadNoticeAsync(AuthResponse recipient, NotificationKind kind, Guid entityId)
+        {
+            Authorize(client, recipient);
+            using var response = await client.GetAsync("/api/v1/notifications", cancellation);
+            var inbox = await ReadAsync<PagedResult<Notification>>(response, cancellation);
+            return inbox.Items.SingleOrDefault(row => row.Type == kind && row.EntityId == entityId);
+        }
+
+        async Task<Notification> PollAsync(Func<Task<Notification?>> read)
+        {
+            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
+            timeout.CancelAfter(TimeSpan.FromSeconds(15));
+            Notification? item;
+            while ((item = await read()) is null)
+            {
+                await Task.Delay(100, timeout.Token);
+            }
+
+            return item;
+        }
     }
 
     private sealed class AdvancingClock : TimeProvider

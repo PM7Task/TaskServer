@@ -14,6 +14,7 @@ public sealed class Interview(Guid id, Guid organizationId, Guid applicationId, 
     public string LocationOrJoinUrl { get; private set; } = locationOrJoinUrl;
     public InterviewStatus Status { get; private set; } = InterviewStatus.Scheduled;
     public int Version { get; private set; } = 1;
+    public int ScheduleVersion { get; private set; } = 1;
     public DateTimeOffset CreatedAt { get; private set; } = createdAt.ToUniversalTime();
     public bool IsActive => Status is InterviewStatus.Scheduled or InterviewStatus.Confirmed;
 
@@ -77,6 +78,7 @@ public sealed class Interview(Guid id, Guid organizationId, Guid applicationId, 
         EndAt = end.ToUniversalTime();
         Status = InterviewStatus.Scheduled;
         Version = checked(Version + 1);
+        ScheduleVersion = Version;
     }
 
     public void Book(DateTimeOffset start, DateTimeOffset end)
@@ -89,6 +91,7 @@ public sealed class Interview(Guid id, Guid organizationId, Guid applicationId, 
         StartAt = start.ToUniversalTime();
         EndAt = end.ToUniversalTime();
         Version = checked(Version + 1);
+        ScheduleVersion = Version;
     }
 
     public static bool IsValidSchedule(DateTimeOffset? start, DateTimeOffset? end, DateTimeOffset now, InterviewMode mode, string location) =>

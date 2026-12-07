@@ -2,6 +2,7 @@ using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
+using SmartHire.Infrastructure.Interviews;
 
 namespace SmartHire.Infrastructure.Applications;
 
@@ -10,6 +11,7 @@ public static class ApplicationOutboxServices
     public static IServiceCollection AddApplicationOutbox(this IServiceCollection services)
     {
         services.AddScoped<ApplicationOutboxProcessor>();
+        services.AddScoped<InterviewReminderProcessor>();
         return services.AddHostedService<ApplicationOutboxWorker>();
     }
 }
@@ -30,7 +32,9 @@ internal sealed partial class ApplicationOutboxWorker(IServiceScopeFactory scope
             try
             {
                 await using var scope = scopes.CreateAsyncScope();
-                if (await scope.ServiceProvider.GetRequiredService<ApplicationOutboxProcessor>().ProcessOneAsync(stoppingToken))
+                var applicationMessage = await scope.ServiceProvider.GetRequiredService<ApplicationOutboxProcessor>().ProcessOneAsync(stoppingToken);
+                var interviewReminder = await scope.ServiceProvider.GetRequiredService<InterviewReminderProcessor>().ProcessOneAsync(stoppingToken);
+                if (applicationMessage || interviewReminder)
                 {
                     continue;
                 }
@@ -46,6 +50,6 @@ internal sealed partial class ApplicationOutboxWorker(IServiceScopeFactory scope
         }
     }
 
-    [LoggerMessage(Level = LogLevel.Warning, Message = "Application outbox polling failed ({ErrorType}).")]
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Notification processing failed ({ErrorType}).")]
     private static partial void LogPollingFailure(ILogger logger, string errorType);
 }

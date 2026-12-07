@@ -24,6 +24,8 @@ internal static class InterviewConfiguration
             table.HasCheckConstraint("ck_interview_time",
                 "(start_at IS NULL AND end_at IS NULL) OR (start_at IS NOT NULL AND end_at IS NOT NULL AND created_at <= start_at AND start_at < end_at)");
             table.HasCheckConstraint("ck_interview_version", "version >= 1");
+            table.HasCheckConstraint("ck_interview_schedule_version", "schedule_version BETWEEN 1 AND version AND " +
+                "(reminder_sent_for_schedule IS NULL OR reminder_sent_for_schedule BETWEEN 1 AND schedule_version)");
         });
         interview.HasKey(row => row.Id);
         interview.Property(row => row.Id).HasColumnName("id").ValueGeneratedNever();
@@ -35,10 +37,14 @@ internal static class InterviewConfiguration
         interview.Property(row => row.LocationOrJoinUrl).HasColumnName("location_or_join_url").HasMaxLength(1000);
         interview.Property(row => row.Status).HasColumnName("status").HasConversion<string>().HasMaxLength(16);
         interview.Property(row => row.Version).HasColumnName("version").IsConcurrencyToken();
+        interview.Property(row => row.ScheduleVersion).HasColumnName("schedule_version").HasDefaultValue(1);
+        interview.Property<int?>("ReminderSentForSchedule").HasColumnName("reminder_sent_for_schedule");
         interview.Property(row => row.CreatedAt).HasColumnName("created_at");
         interview.HasOne<CandidateApplication>().WithMany().HasForeignKey(row => new { row.OrganizationId, row.ApplicationId })
             .HasPrincipalKey(row => new { row.OrganizationId, row.Id }).OnDelete(DeleteBehavior.Restrict);
         interview.HasIndex(row => new { row.OrganizationId, row.StartAt, row.Id });
+        interview.HasIndex(row => new { row.StartAt, row.Id })
+            .HasFilter("reminder_sent_for_schedule IS DISTINCT FROM schedule_version AND status IN ('Scheduled', 'Confirmed') AND start_at IS NOT NULL");
 
         var reservation = model.Entity<InterviewReservation>();
         reservation.ToTable("interview_reservations", table => table.HasCheckConstraint("ck_interview_reservation_time",
