@@ -497,3 +497,15 @@ Compose smoke подтвердил назначение задания, канд
 Прошли `dotnet build SmartHire.slnx -c Release --no-restore`, `dotnet test SmartHire.slnx -c Release --no-build` (67 тестов, из них 52 интеграционных на PostgreSQL 17.12), `dotnet format SmartHire.slnx --no-restore --verify-no-changes`, `dotnet ef migrations has-pending-model-changes` и `bash -n scripts/smoke-compose.sh`. OpenAPI содержит 133 реализованные операции из плана.
 
 Следующий срез BE-015 — сравнение кандидатов по критериям с отдельным отображением отсутствующих оценок.
+
+Compose smoke подтвердил сдачу, проверку и разграничение доступа через HTTP. [GitHub Actions](https://github.com/PM7Task/TaskServer/actions/runs/47996620399).
+
+## 8 декабря 2026 года — BE-015, сравнение кандидатов
+
+Назначенные HR и руководитель сравнивают активные отклики одной вакансии через `GET /api/v1/vacancies/{id}/candidate-comparison`. Маршрут использует одну редакцию шаблона и последнее задание этой редакции для каждого отклика. Значение `null` обозначает отсутствующий балл. Выставленный ноль сохраняется как `0`.
+
+Миграция `AssessmentCandidateComparison` добавляет индекс поиска последнего назначения. Расширенный интеграционный тест проверяет отдельные шкалы двух редакций, нулевой и отсутствующий баллы, новый просроченный повтор, фильтр, пагинацию и изоляцию. В Compose smoke добавлена проверка сравнения назначенным руководителем и отказ кандидату.
+
+Прошли `dotnet build SmartHire.slnx -c Release --no-restore`, `dotnet test SmartHire.slnx -c Release --no-build` (67 тестов, из них 52 интеграционных на PostgreSQL 17.12), `dotnet format SmartHire.slnx --no-restore --verify-no-changes`, `dotnet ef migrations has-pending-model-changes` и `bash -n scripts/smoke-compose.sh`. OpenAPI содержит 134 реализованные операции из плана.
+
+Следующий этап BE-016 — шаблоны и жизненный цикл офферов.

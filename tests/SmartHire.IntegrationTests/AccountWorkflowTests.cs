@@ -3595,6 +3595,38 @@ public sealed class AccountWorkflowTests
         using var candidature = await client.GetAsync($"/api/v1/applications/{application.Id}", cancellation);
         Assert.Equal(ApplicationStage.New, (await ReadAsync<CandidateApplicationDetail>(candidature, cancellation)).CanonicalStage);
 
+        Authorize(client, other);
+        using var otherApplied = await SubmitApplicationAsync(client, new ApplyForVacancyRequest(vacancy.Id), Guid.NewGuid(), cancellation);
+        var otherApplication = await ReadAsync<CandidateApplicationDetail>(otherApplied, cancellation);
+        Authorize(client, hr);
+        using var otherAssigned = await client.PostAsJsonAsync("/api/v1/assessments",
+            assignmentRequest with { ApplicationId = otherApplication.Id, TemplateVersion = 2 }, Json, cancellation);
+        Assert.Equal(HttpStatusCode.Created, otherAssigned.StatusCode);
+        var comparisonPath = $"/api/v1/vacancies/{vacancy.Id}/candidate-comparison?templateId={template.Id}&templateVersion=";
+        Authorize(client, manager);
+        using var comparison = await client.GetAsync($"{comparisonPath}1", cancellation);
+        var compared = await ReadAsync<CandidateComparisonPage>(comparison, cancellation);
+        Assert.Equal(2, compared.Total);
+        Assert.Equal(10, compared.Criteria[0].MaxScore);
+        var scored = Assert.Single(compared.Items, row => row.ApplicationId == application.Id);
+        Assert.Equal(AssessmentStatus.Reviewed, scored.AssessmentStatus);
+        Assert.Equal(0, Assert.Single(scored.Scores, row => row.CriterionId == accuracy.Id).Score);
+        var unassigned = Assert.Single(compared.Items, row => row.ApplicationId == otherApplication.Id);
+        Assert.Null(unassigned.AssessmentId);
+        Assert.All(unassigned.Scores, row => Assert.Null(row.Score));
+        using var filtered = await client.GetAsync($"{comparisonPath}2&search=Other%20candidate&pageSize=1&sort=-name", cancellation);
+        var pending = await ReadAsync<CandidateComparisonPage>(filtered, cancellation);
+        Assert.Equal(20, pending.Criteria[0].MaxScore);
+        Assert.Equal(1, pending.Total);
+        Assert.Equal(AssessmentStatus.Assigned, Assert.Single(pending.Items).AssessmentStatus);
+        Assert.All(pending.Items[0].Scores, row => Assert.Null(row.Score));
+        Authorize(client, outside);
+        using var hiddenComparison = await client.GetAsync($"{comparisonPath}1", cancellation);
+        Assert.Equal(HttpStatusCode.NotFound, hiddenComparison.StatusCode);
+        Authorize(client, candidate);
+        using var candidateComparison = await client.GetAsync($"{comparisonPath}1", cancellation);
+        Assert.Equal(HttpStatusCode.Forbidden, candidateComparison.StatusCode);
+
         Authorize(client, hr);
         using var second = await client.PostAsJsonAsync("/api/v1/assessments", assignmentRequest, Json, cancellation);
         var late = await ReadAsync<StaffAssessmentDetail>(second, cancellation);
@@ -3602,6 +3634,13 @@ public sealed class AccountWorkflowTests
         Authorize(client, candidate);
         using var expired = await client.PostAsJsonAsync($"/api/v1/assessments/{late.Assessment.Id}/submit", submit, Json, cancellation);
         Assert.Equal(HttpStatusCode.Conflict, expired.StatusCode);
+        Authorize(client, hr);
+        using var comparisonAfterRetake = await client.GetAsync($"{comparisonPath}1", cancellation);
+        var latest = Assert.Single((await ReadAsync<CandidateComparisonPage>(comparisonAfterRetake, cancellation)).Items,
+            row => row.ApplicationId == application.Id);
+        Assert.Equal(late.Assessment.Id, latest.AssessmentId);
+        Assert.Equal(AssessmentStatus.Expired, latest.AssessmentStatus);
+        Assert.All(latest.Scores, row => Assert.Null(row.Score));
         await using var scope = factory.Services.CreateAsyncScope();
         var database = scope.ServiceProvider.GetRequiredService<SmartHireDbContext>();
         Assert.True(await database.SecurityEvents.AnyAsync(row => row.UserId == candidate.User.Id && row.Code == "assessment_submitted", cancellation));

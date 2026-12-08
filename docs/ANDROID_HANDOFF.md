@@ -313,6 +313,12 @@ HR и руководитель используют `GET /api/v1/assessments`, �
 
 Назначенный HR или руководитель проверяет ответы через `POST /api/v1/assessments/{id}/review` с телом `{version,scores,comment}`. Каждый критерий закреплённой редакции требует `{criterionId,score}`, шкала от 0 до `maxScore` включительно. Комментарий обязателен. Ответ 200 переводит задание в `reviewed` и содержит служебный объект `review` с `reviewedAt`, `comment` и `scores` (с `maxScore` в каждом элементе). Кандидату доступны статус и собственные ответы. Этап отклика меняется отдельным действием в воронке.
 
+### Сравнение кандидатов
+
+Назначенные HR и руководитель используют `GET /api/v1/vacancies/{id}/candidate-comparison?templateId={uuid}&templateVersion=1`. Сервер сравнивает активные отклики одной вакансии по редакции, использованной в её заданиях. Список принимает `page`, `pageSize`, `search` по имени и `sort` (`name` или `-name`). Ответ содержит `vacancyId,templateId,templateVersion,title,criteria,items,page,pageSize,total`.
+
+Строка `items` содержит `applicationId,candidateId,displayName,assessmentId,assessmentStatus,scores`. В `scores` передаются объекты `{criterionId,score}`. При нескольких попытках берётся последняя по выбранной редакции. Для непроверенной попытки баллы имеют значение `null`, а выставленный ноль возвращается как `0`. Если задания по выбранной редакции нет, `assessmentId` и `assessmentStatus` равны `null`. Максимальный балл каждого критерия указан в `criteria`.
+
 ### Входящие уведомления
 
 `GET /api/v1/notifications?page=1&pageSize=20` с токеном возвращает `{items,page,pageSize,total}`. Элемент содержит `id`, `type`, `title`, `body`, `entityType`, `entityId`, `createdAt` и `readAt`. Список отсортирован от новых сообщений к старым и учитывает контекст токена.

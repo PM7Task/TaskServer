@@ -1,6 +1,7 @@
 using System.ComponentModel.DataAnnotations;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.Mvc.ModelBinding;
 using SmartHire.Api.Errors;
 using SmartHire.Api.Identity;
 using SmartHire.Api.Organizations;
@@ -18,8 +19,33 @@ namespace SmartHire.Api.Assessments;
 [ProducesResponseType<ProblemDetails>(StatusCodes.Status400BadRequest)]
 [ProducesResponseType<ProblemDetails>(StatusCodes.Status401Unauthorized)]
 [ProducesResponseType<ProblemDetails>(StatusCodes.Status403Forbidden)]
-public sealed class AssessmentsController(IAssessments assessments) : ControllerBase
+public sealed class AssessmentsController(IAssessments assessments, ICandidateComparison comparison) : ControllerBase
 {
+    [HttpGet("vacancies/{id:guid}/candidate-comparison")]
+    [ProducesResponseType<CandidateComparisonPage>(StatusCodes.Status200OK)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status404NotFound)]
+    public async Task<IActionResult> CompareCandidates(Guid id,
+        [FromQuery, BindRequired] Guid templateId, [FromQuery, BindRequired, Range(1, int.MaxValue)] int templateVersion, CancellationToken cancellationToken,
+        [FromQuery, Range(1, int.MaxValue)] int page = PageRequest.DefaultPage,
+        [FromQuery, Range(1, PageRequest.MaxPageSize)] int pageSize = PageRequest.DefaultPageSize,
+        [FromQuery, StringLength(128), RegularExpression(@"[^\x00]*")] string? search = null, [FromQuery] string? sort = null)
+    {
+        var actor = JwtAccessTokens.GetActor(User);
+        if (actor is null)
+        {
+            return Unauthorized();
+        }
+
+        if (sort is not (null or "name" or "-name"))
+        {
+            return ApiProblemDetails.ForCode(this, StatusCodes.Status400BadRequest, "invalid_sort");
+        }
+
+        var query = new CandidateComparisonQuery(templateId, templateVersion, new PageRequest { Page = page, PageSize = pageSize },
+            search, sort == "-name");
+        return this.ToHttpResult(await comparison.ReadAsync(actor, id, query, cancellationToken));
+    }
+
     [HttpGet("assessments")]
     [ProducesResponseType<PagedResult<AssessmentSummary>>(StatusCodes.Status200OK)]
     public Task<IActionResult> List(CancellationToken cancellationToken,

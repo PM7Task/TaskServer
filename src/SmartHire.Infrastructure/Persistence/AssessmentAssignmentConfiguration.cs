@@ -50,5 +50,7 @@ internal sealed class AssessmentAssignmentConfiguration : IEntityTypeConfigurati
         builder.HasIndex(row => new { row.OrganizationId, row.ApplicationId, row.TemplateId }).IsUnique()
             .HasDatabaseName(OpenAssignmentIndex).HasFilter("status IN ('Assigned', 'Submitted')");
         builder.HasIndex(row => new { row.OrganizationId, row.DueAt, row.Id });
+        builder.HasIndex(row => new { row.OrganizationId, row.ApplicationId, row.TemplateId, row.TemplateVersion, row.AssignedAt, row.Id })
+            .IsDescending(false, false, false, false, true, true).HasDatabaseName("ix_assessment_assignments_comparison");
     }
 }

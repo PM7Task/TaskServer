@@ -410,6 +410,10 @@ namespace SmartHire.Infrastructure.Persistence.Migrations
 
                     b.HasIndex("OrganizationId", "TemplateId", "TemplateVersion");
 
+                    b.HasIndex("OrganizationId", "ApplicationId", "TemplateId", "TemplateVersion", "AssignedAt", "Id")
+                        .IsDescending(false, false, false, false, true, true)
+                        .HasDatabaseName("ix_assessment_assignments_comparison");
+
                     b.ToTable("assessment_assignments", null, t =>
                         {
                             t.HasCheckConstraint("ck_assessment_assignment_cancellation", "(status = 'Cancelled' AND cancelled_at IS NOT NULL AND assigned_at <= cancelled_at AND cancelled_at < due_at\n    AND cancellation_reason IS NOT NULL AND btrim(cancellation_reason) <> '')\nOR (status <> 'Cancelled' AND cancelled_at IS NULL AND cancellation_reason IS NULL)");

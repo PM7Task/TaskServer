@@ -451,6 +451,12 @@ jq -nc --arg criterion "$assessment_criterion" '{version:2,scores:[{criterionId:
   jq -e '.assessment.status == "reviewed" and .review.scores[0].score == 7 and .review.scores[0].maxScore == 10' >/dev/null
 curl --fail --silent --show-error -H "Authorization: Bearer $candidate_token" "$submitted_assessment_path" |
   jq -e '.assessment.status == "reviewed" and .answers[0].text == "Synthetic response" and (has("review") | not)' >/dev/null
+compare_assessments="$base/api/v1/vacancies/$vacancy_id/candidate-comparison?templateId=$assessment_template&templateVersion=1"
+curl --fail --silent --show-error -H "Authorization: Bearer $manager_token" "$compare_assessments" |
+  jq -e --arg application "$interview_application" 'any(.items[]; .applicationId == $application and
+    .assessmentStatus == "reviewed" and .scores[0].score == 7)' >/dev/null
+code="$(curl --silent --show-error -H "Authorization: Bearer $candidate_token" --output /dev/null --write-out '%{http_code}' "$compare_assessments")"
+test "$code" = 403
 interview_start="$(date -u -d '+23 hours' +%FT%TZ)"
 interview_end="$(date -u -d '+24 hours' +%FT%TZ)"
 schedule_payload="$(jq -nc --arg app "$interview_application" --arg start "$interview_start" --arg end "$interview_end" \
