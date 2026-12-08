@@ -1,0 +1,63 @@
+using SmartHire.Domain.Common;
+
+namespace SmartHire.Domain.Offers;
+
+public sealed class Offer(Guid id, Guid organizationId, Guid applicationId, DateTimeOffset createdAt)
+{
+    public Guid Id { get; private set; } = id;
+    public Guid OrganizationId { get; private set; } = organizationId;
+    public Guid ApplicationId { get; private set; } = applicationId;
+    public OfferStatus Status { get; private set; } = OfferStatus.Draft;
+    public int Version { get; private set; } = 1;
+    public int Revision { get; private set; } = 1;
+    public DateTimeOffset CreatedAt { get; private set; } = createdAt;
+    public DateTimeOffset UpdatedAt { get; private set; } = createdAt;
+
+    public void ReviseDraft(DateTimeOffset now)
+    {
+        if (Status != OfferStatus.Draft)
+        {
+            throw new InvalidOperationException("Only a draft can be edited.");
+        }
+
+        Version = checked(Version + 1);
+        Revision = checked(Revision + 1);
+        UpdatedAt = now;
+    }
+}
+
+public sealed class OfferRevision
+{
+    private OfferRevision() { }
+
+    public OfferRevision(Offer offer, Money compensation, string conditions, DateOnly startDate, DateTimeOffset? expiresAt, Guid authorMembershipId,
+        Guid? templateId, int? templateVersion)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(compensation.MinorUnits);
+        OrganizationId = offer.OrganizationId;
+        OfferId = offer.Id;
+        Revision = offer.Revision;
+        CompensationMinor = compensation.MinorUnits;
+        Currency = compensation.Currency;
+        Conditions = conditions.Trim();
+        StartDate = startDate;
+        ExpiresAt = expiresAt;
+        AuthorMembershipId = authorMembershipId;
+        CreatedAt = offer.UpdatedAt;
+        TemplateId = templateId;
+        TemplateVersion = templateVersion;
+    }
+
+    public Guid OrganizationId { get; private set; }
+    public Guid OfferId { get; private set; }
+    public int Revision { get; private set; }
+    public long CompensationMinor { get; private set; }
+    public string Currency { get; private set; } = "";
+    public string Conditions { get; private set; } = "";
+    public DateOnly StartDate { get; private set; }
+    public DateTimeOffset? ExpiresAt { get; private set; }
+    public Guid AuthorMembershipId { get; private set; }
+    public DateTimeOffset CreatedAt { get; private set; }
+    public Guid? TemplateId { get; private set; }
+    public int? TemplateVersion { get; private set; }
+}

@@ -436,6 +436,23 @@ jq -nc --arg stage "$default_interview" '{stageId:$stage,version:1}' |
   curl --fail --silent --show-error -H "Authorization: Bearer $replacement_token" -H 'Content-Type: application/json' \
     --data-binary @- "$base/api/v1/applications/$interview_application/transition" |
   jq -e '.canonicalStage == "interview"' >/dev/null
+offer_start_date="$(date -u -d '+14 days' +%F)"
+offer_key="$(cat /proc/sys/kernel/random/uuid)"
+offer_draft_id="$(jq -nc --arg app "$interview_application" --arg template "$offer_template_id" --arg start "$offer_start_date" \
+  '{applicationId:$app,startDate:$start,template:{id:$template,version:1}}' |
+  curl --fail --silent --show-error -H "Authorization: Bearer $replacement_token" -H 'Content-Type: application/json' \
+    -H "Idempotency-Key: $offer_key" --data-binary @- "$base/api/v1/offers" |
+  jq -er 'select(.status == "draft" and .revision == 1 and .compensationMinor == 45000000) | .id')"
+offer_path="$base/api/v1/offers/$offer_draft_id"
+jq -nc --arg start "$offer_start_date" \
+  '{version:1,startDate:$start,terms:{compensationMinor:47000000,currency:"KZT",conditions:"Synthetic revised conditions"}}' |
+  curl --fail --silent --show-error -H "Authorization: Bearer $replacement_token" -H 'Content-Type: application/json' \
+    --request PATCH --data-binary @- "$offer_path" | jq -e '.version == 2 and .revision == 2' >/dev/null
+curl --fail --silent --show-error -H "Authorization: Bearer $manager_token" "$offer_path/versions" |
+  jq -e '[.items[].compensationMinor] == [47000000,45000000]' >/dev/null
+code="$(curl --silent --show-error -H "Authorization: Bearer $candidate_token" --output /dev/null --write-out '%{http_code}' "$offer_path")"
+test "$code" = 404
+
 assessment_due="$(date -u -d '+2 hours' +%FT%TZ)"
 assessment_id="$(jq -nc --arg application "$interview_application" --arg template "$assessment_template" --arg due "$assessment_due" \
   '{applicationId:$application,templateId:$template,templateVersion:1,dueAt:$due}' |

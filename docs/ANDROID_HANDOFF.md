@@ -325,6 +325,16 @@ HR и администраторы активной организации чи�
 
 Администратор создаёт шаблон через `POST /api/v1/templates/offer` с телом `{name,compensationMinor,currency,conditions}`. Сумма — положительное 64-битное целое в минимальных единицах валюты. В Android используйте `Long`. Валюта передаётся тремя заглавными латинскими буквами. Ответ содержит `id,version,createdAt,draft`. `PATCH /api/v1/templates/offer/{id}` с телом `{version,draft}` сохраняет новую редакцию. `DELETE /api/v1/templates/offer/{id}?version=2` архивирует шаблон. Устаревшая версия возвращает 409 `version_conflict`. Дата выхода будет задаваться при создании оффера на отклик.
 
+### Черновики офферов
+
+Назначенный HR создаёт черновик через `POST /api/v1/offers` с обязательным заголовком `Idempotency-Key` (UUID). Тело содержит `applicationId`, `startDate` в формате `YYYY-MM-DD` и опциональный `expiresAt` в ISO 8601. Дата выхода должна быть не раньше текущей даты UTC. Срок действия, если указан, должен быть в будущем.
+
+Передайте `template:{id,version}`, `terms:{compensationMinor,currency,conditions}` или оба объекта. При наличии обоих `terms` задаёт условия черновика, а `template` сохраняет ссылку на исходную редакцию. Ответ 201 содержит карточку `draft` с `version: 1` и `revision: 1`. Повтор с тем же ключом и данными в течение 24 часов возвращает исходную карточку. При других данных сервер возвращает 409 `idempotency_conflict`. Другой ключ для отклика с действующим оффером даёт 409 `offer_exists`.
+
+`PATCH /api/v1/offers/{id}` принимает `{version,startDate,expiresAt?,terms?}`. При отсутствии `terms` сохраняются прежние условия. Отсутствующий `expiresAt` очищает срок действия. Успешная правка создаёт новую редакцию и увеличивает версию карточки. Для устаревшей версии сервер возвращает 409 `version_conflict`.
+
+Назначенные HR и руководитель используют `GET /api/v1/offers` (фильтры `applicationId`, `status`, сортировка `updatedAt` и `-updatedAt`), `GET /api/v1/offers/{id}` и `GET /api/v1/offers/{id}/versions`. Списки принимают `page` и `pageSize`. Кандидат получает 404 на карточку и историю черновика. Согласование и отправка относятся к следующему срезу.
+
 ### Входящие уведомления
 
 `GET /api/v1/notifications?page=1&pageSize=20` с токеном возвращает `{items,page,pageSize,total}`. Элемент содержит `id`, `type`, `title`, `body`, `entityType`, `entityId`, `createdAt` и `readAt`. Список отсортирован от новых сообщений к старым и учитывает контекст токена.

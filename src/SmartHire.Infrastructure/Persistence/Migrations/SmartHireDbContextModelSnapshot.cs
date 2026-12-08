@@ -925,6 +925,132 @@ namespace SmartHire.Infrastructure.Persistence.Migrations
                         });
                 });
 
+            modelBuilder.Entity("SmartHire.Domain.Offers.Offer", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uuid")
+                        .HasColumnName("id");
+
+                    b.Property<Guid>("ApplicationId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("application_id");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("created_at");
+
+                    b.Property<Guid>("OrganizationId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("organization_id");
+
+                    b.Property<int>("Revision")
+                        .HasColumnType("integer")
+                        .HasColumnName("revision");
+
+                    b.Property<string>("Status")
+                        .IsRequired()
+                        .HasMaxLength(16)
+                        .HasColumnType("character varying(16)")
+                        .HasColumnName("status");
+
+                    b.Property<DateTimeOffset>("UpdatedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("updated_at");
+
+                    b.Property<int>("Version")
+                        .IsConcurrencyToken()
+                        .HasColumnType("integer")
+                        .HasColumnName("version");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("OrganizationId", "ApplicationId")
+                        .IsUnique()
+                        .HasDatabaseName("ux_offer_current_application")
+                        .HasFilter("status IN ('Draft', 'PendingApproval', 'Approved', 'Sent', 'Accepted')");
+
+                    b.HasIndex("OrganizationId", "UpdatedAt", "Id");
+
+                    b.ToTable("offers", null, t =>
+                        {
+                            t.HasCheckConstraint("ck_offer_status", "status IN ('Draft', 'PendingApproval', 'Approved', 'Sent', 'Accepted', 'Declined', 'Expired', 'Withdrawn')");
+
+                            t.HasCheckConstraint("ck_offer_updated", "created_at <= updated_at");
+
+                            t.HasCheckConstraint("ck_offer_version", "revision >= 1 AND version >= revision");
+                        });
+                });
+
+            modelBuilder.Entity("SmartHire.Domain.Offers.OfferRevision", b =>
+                {
+                    b.Property<Guid>("OrganizationId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("organization_id");
+
+                    b.Property<Guid>("OfferId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("offer_id");
+
+                    b.Property<int>("Revision")
+                        .HasColumnType("integer")
+                        .HasColumnName("revision");
+
+                    b.Property<Guid>("AuthorMembershipId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("author_membership_id");
+
+                    b.Property<long>("CompensationMinor")
+                        .HasColumnType("bigint")
+                        .HasColumnName("compensation_minor");
+
+                    b.Property<string>("Conditions")
+                        .IsRequired()
+                        .HasMaxLength(8000)
+                        .HasColumnType("character varying(8000)")
+                        .HasColumnName("conditions");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("created_at");
+
+                    b.Property<string>("Currency")
+                        .IsRequired()
+                        .HasMaxLength(3)
+                        .HasColumnType("character varying(3)")
+                        .HasColumnName("currency");
+
+                    b.Property<DateTimeOffset?>("ExpiresAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("expires_at");
+
+                    b.Property<DateOnly>("StartDate")
+                        .HasColumnType("date")
+                        .HasColumnName("start_date");
+
+                    b.Property<Guid?>("TemplateId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("template_id");
+
+                    b.Property<int?>("TemplateVersion")
+                        .HasColumnType("integer")
+                        .HasColumnName("template_version");
+
+                    b.HasKey("OrganizationId", "OfferId", "Revision");
+
+                    b.HasIndex("OrganizationId", "AuthorMembershipId");
+
+                    b.HasIndex("OrganizationId", "TemplateId", "TemplateVersion");
+
+                    b.ToTable("offer_versions", null, t =>
+                        {
+                            t.HasCheckConstraint("ck_offer_revision_expiry", "expires_at IS NULL OR created_at < expires_at");
+
+                            t.HasCheckConstraint("ck_offer_revision_template", "num_nonnulls(template_id, template_version) IN (0, 2)");
+
+                            t.HasCheckConstraint("ck_offer_revision_terms", "revision >= 1 AND compensation_minor > 0 AND currency ~ '^[A-Z]{3}$' AND btrim(conditions) <> ''");
+                        });
+                });
+
             modelBuilder.Entity("SmartHire.Domain.Offers.OfferTemplate", b =>
                 {
                     b.Property<Guid>("Id")
@@ -1964,6 +2090,45 @@ namespace SmartHire.Infrastructure.Persistence.Migrations
                         {
                             t.HasCheckConstraint("ck_interview_reservation_time", "(start_at IS NULL AND end_at IS NULL) OR (start_at IS NOT NULL AND end_at IS NOT NULL AND start_at < end_at)");
                         });
+                });
+
+            modelBuilder.Entity("SmartHire.Infrastructure.Persistence.OfferDraftReceipt", b =>
+                {
+                    b.Property<Guid>("OrganizationId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("organization_id");
+
+                    b.Property<Guid>("UserId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("user_id");
+
+                    b.Property<Guid>("Key")
+                        .HasColumnType("uuid")
+                        .HasColumnName("key");
+
+                    b.Property<DateTimeOffset>("ExpiresAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("expires_at");
+
+                    b.Property<Guid>("OfferId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("offer_id");
+
+                    b.Property<string>("RequestHash")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)")
+                        .HasColumnName("request_hash");
+
+                    b.HasKey("OrganizationId", "UserId", "Key");
+
+                    b.HasIndex("UserId");
+
+                    b.HasIndex("OrganizationId", "ExpiresAt");
+
+                    b.HasIndex("OrganizationId", "OfferId");
+
+                    b.ToTable("offer_draft_requests", (string)null);
                 });
 
             modelBuilder.Entity("SmartHire.Infrastructure.Persistence.StoredApplicationDecision", b =>
@@ -3262,6 +3427,38 @@ namespace SmartHire.Infrastructure.Persistence.Migrations
                         .IsRequired();
                 });
 
+            modelBuilder.Entity("SmartHire.Domain.Offers.Offer", b =>
+                {
+                    b.HasOne("SmartHire.Domain.Applications.CandidateApplication", null)
+                        .WithMany()
+                        .HasForeignKey("OrganizationId", "ApplicationId")
+                        .HasPrincipalKey("OrganizationId", "Id")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("SmartHire.Domain.Offers.OfferRevision", b =>
+                {
+                    b.HasOne("SmartHire.Domain.Organizations.Membership", null)
+                        .WithMany()
+                        .HasForeignKey("OrganizationId", "AuthorMembershipId")
+                        .HasPrincipalKey("OrganizationId", "Id")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("SmartHire.Domain.Offers.Offer", null)
+                        .WithMany()
+                        .HasForeignKey("OrganizationId", "OfferId")
+                        .HasPrincipalKey("OrganizationId", "Id")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("SmartHire.Domain.Offers.OfferTemplateVersion", null)
+                        .WithMany()
+                        .HasForeignKey("OrganizationId", "TemplateId", "TemplateVersion")
+                        .OnDelete(DeleteBehavior.Restrict);
+                });
+
             modelBuilder.Entity("SmartHire.Domain.Offers.OfferTemplate", b =>
                 {
                     b.HasOne("SmartHire.Domain.Organizations.Organization", null)
@@ -3503,6 +3700,22 @@ namespace SmartHire.Infrastructure.Persistence.Migrations
                         .HasForeignKey("OrganizationId", "MembershipId")
                         .HasPrincipalKey("OrganizationId", "Id")
                         .OnDelete(DeleteBehavior.Restrict);
+                });
+
+            modelBuilder.Entity("SmartHire.Infrastructure.Persistence.OfferDraftReceipt", b =>
+                {
+                    b.HasOne("SmartHire.Infrastructure.Identity.SmartHireUser", null)
+                        .WithMany()
+                        .HasForeignKey("UserId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("SmartHire.Domain.Offers.Offer", null)
+                        .WithMany()
+                        .HasForeignKey("OrganizationId", "OfferId")
+                        .HasPrincipalKey("OrganizationId", "Id")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
                 });
 
             modelBuilder.Entity("SmartHire.Infrastructure.Persistence.StoredApplicationDecision", b =>

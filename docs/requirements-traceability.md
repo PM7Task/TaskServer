@@ -11,7 +11,7 @@
 | FR05 | BE-013, BE-014 | E2E01, E2E03 | `InterviewsController`, `InterviewScheduling`, `InterviewSlots`, `InterviewLifecycle`, `InterviewPlans`, `InterviewReminderProcessor`, `InterviewEvaluations`, `AccountWorkflowTests.InterviewPlanPreservesRevisionsAndExposesOnlyOwnCriteria`, `AccountWorkflowTests.InterviewEvaluationsStayPrivateUntilARecordedRoundDecision` | IN_PROGRESS |
 | FR06 | BE-014, BE-015 | E2E01, E2E02 | `InterviewEvaluations`, `AssessmentTemplatesController`, `AssessmentsController`, `CandidateComparison`, `AccountWorkflowTests.AssessmentTemplatesPreserveRevisionsAndStayWithinTheActiveOrganization`, `AccountWorkflowTests.AssessmentAssignmentsPinRevisionsAndKeepStaffFieldsPrivate`, `AccountWorkflowTests.AssessmentResponsesUsePinnedQuestionsAndKeepReviewsInternal` | IN_PROGRESS |
 | FR07 | BE-018 | E2E01, E2E06 | — | TODO |
-| FR08 | BE-016 | E2E01, E2E03 | `OfferTemplatesController`, `AccountWorkflowTests.OfferTemplatesPreserveExactCompensationAndTenantScopedRevisions` | IN_PROGRESS |
+| FR08 | BE-016 | E2E01, E2E03 | `OfferTemplatesController`, `OffersController`, `AccountWorkflowTests.OfferTemplatesPreserveExactCompensationAndTenantScopedRevisions`, `AccountWorkflowTests.OfferDraftsKeepTermsHistoryAndRemainPrivateToAssignedStaff` | IN_PROGRESS |
 | FR09 | BE-016, BE-017, BE-019 | E2E01, E2E05 | — | TODO |
 | FR10 | BE-019, BE-020 | E2E06 | — | TODO |
 | FR11 | BE-012, BE-013, BE-021, BE-025 | E2E01, E2E06 | `ApplicationOutboxProcessor`, `InterviewReminderProcessor`, `NotificationsController`, `AccountWorkflowTests.ApplicationOutboxPersistsAcrossRestartAndRetriesWithoutDuplicates`, `AccountWorkflowTests.InterviewRemindersFollowTheCurrentBookingAndReachOnlyItsParticipants` | IN_PROGRESS |

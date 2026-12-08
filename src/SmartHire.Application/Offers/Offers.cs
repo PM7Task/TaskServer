@@ -1,0 +1,41 @@
+using System.ComponentModel.DataAnnotations;
+using System.Text.Json.Serialization;
+using SmartHire.Application.Common;
+using SmartHire.Application.Identity;
+using SmartHire.Domain.Offers;
+
+namespace SmartHire.Application.Offers;
+
+[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
+public sealed record OfferTemplateReference(Guid Id, [Range(1, int.MaxValue)] int Version);
+
+[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
+public sealed record OfferTermsRequest([Range(typeof(long), "1", "9223372036854775807")] long CompensationMinor,
+    [Required, RegularExpression("^[A-Z]{3}$")] string Currency,
+    [Required, StringLength(8000), RegularExpression(@"[^\x00]+")] string Conditions);
+
+[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
+public sealed record CreateOfferRequest(Guid ApplicationId, DateOnly StartDate, DateTimeOffset? ExpiresAt = null,
+    OfferTemplateReference? Template = null, OfferTermsRequest? Terms = null);
+
+[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
+public sealed record UpdateOfferRequest([Range(1, int.MaxValue)] int Version, DateOnly StartDate, DateTimeOffset? ExpiresAt = null,
+    OfferTermsRequest? Terms = null);
+
+public sealed record StaffOfferDetail(Guid Id, Guid ApplicationId, int Version, int Revision, OfferStatus Status,
+    long CompensationMinor, string Currency, string Conditions, DateOnly StartDate, DateTimeOffset? ExpiresAt,
+    string[] AllowedActions, OfferTemplateReference? Template);
+
+public sealed record OfferRevisionDetail(int Revision, long CompensationMinor, string Currency, string Conditions, DateOnly StartDate,
+    DateTimeOffset? ExpiresAt, DateTimeOffset CreatedAt, Guid AuthorMembershipId, OfferTemplateReference? Template);
+
+public sealed record OfferQuery(PageRequest Page, Guid? ApplicationId, OfferStatus? Status, bool OldestFirst);
+
+public interface IOffers
+{
+    Task<Result<PagedResult<StaffOfferDetail>>> ListAsync(SessionActor actor, OfferQuery query, CancellationToken cancellationToken);
+    Task<Result<StaffOfferDetail>> GetAsync(SessionActor actor, Guid id, CancellationToken cancellationToken);
+    Task<Result<PagedResult<OfferRevisionDetail>>> ReadVersionsAsync(SessionActor actor, Guid id, PageRequest page, CancellationToken cancellationToken);
+    Task<Result<StaffOfferDetail>> CreateAsync(SessionActor actor, CreateOfferRequest request, Guid key, CancellationToken cancellationToken);
+    Task<Result<StaffOfferDetail>> UpdateAsync(SessionActor actor, Guid id, UpdateOfferRequest request, CancellationToken cancellationToken);
+}
