@@ -74,6 +74,27 @@ public sealed class OffersController(IOffers offers) : ControllerBase
     public Task<IActionResult> Update(Guid id, UpdateOfferRequest request, CancellationToken cancellationToken) =>
         ForActorAsync(actor => offers.UpdateAsync(actor, id, request, cancellationToken));
 
+    [HttpPost("{id:guid}/submit")]
+    [ProducesResponseType<StaffOfferDetail>(StatusCodes.Status200OK)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status404NotFound)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status409Conflict)]
+    public Task<IActionResult> Submit(Guid id, OfferApprovalRequest request, CancellationToken cancellationToken) =>
+        ForActorAsync(actor => offers.SubmitAsync(actor, id, request, cancellationToken));
+
+    [HttpPost("{id:guid}/approve")]
+    [ProducesResponseType<StaffOfferDetail>(StatusCodes.Status200OK)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status404NotFound)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status409Conflict)]
+    public Task<IActionResult> Approve(Guid id, OfferApprovalRequest request, CancellationToken cancellationToken) =>
+        ForActorAsync(actor => offers.ApproveAsync(actor, id, request, cancellationToken));
+
+    [HttpPost("{id:guid}/reject-approval")]
+    [ProducesResponseType<StaffOfferDetail>(StatusCodes.Status200OK)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status404NotFound)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status409Conflict)]
+    public Task<IActionResult> RejectApproval(Guid id, RejectOfferApprovalRequest request, CancellationToken cancellationToken) =>
+        ForActorAsync(actor => offers.RejectApprovalAsync(actor, id, request, cancellationToken));
+
     private async Task<IActionResult> ForActorAsync<T>(Func<SessionActor, Task<Result<T>>> run)
     {
         var actor = JwtAccessTokens.GetActor(User);

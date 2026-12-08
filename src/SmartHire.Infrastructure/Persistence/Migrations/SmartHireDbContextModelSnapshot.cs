@@ -2866,6 +2866,55 @@ namespace SmartHire.Infrastructure.Persistence.Migrations
                         });
                 });
 
+            modelBuilder.Entity("SmartHire.Infrastructure.Persistence.StoredOfferApproval", b =>
+                {
+                    b.Property<Guid>("OrganizationId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("organization_id");
+
+                    b.Property<Guid>("OfferId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("offer_id");
+
+                    b.Property<int>("Version")
+                        .HasColumnType("integer")
+                        .HasColumnName("version");
+
+                    b.Property<string>("Action")
+                        .IsRequired()
+                        .HasMaxLength(16)
+                        .HasColumnType("character varying(16)")
+                        .HasColumnName("action");
+
+                    b.Property<Guid>("AuthorMembershipId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("author_membership_id");
+
+                    b.Property<DateTimeOffset>("OccurredAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("occurred_at");
+
+                    b.Property<string>("Reason")
+                        .HasMaxLength(1000)
+                        .HasColumnType("character varying(1000)")
+                        .HasColumnName("reason");
+
+                    b.Property<int>("Revision")
+                        .HasColumnType("integer")
+                        .HasColumnName("revision");
+
+                    b.HasKey("OrganizationId", "OfferId", "Version");
+
+                    b.HasIndex("OrganizationId", "AuthorMembershipId");
+
+                    b.HasIndex("OrganizationId", "OfferId", "Revision", "Version");
+
+                    b.ToTable("offer_approvals", null, t =>
+                        {
+                            t.HasCheckConstraint("ck_offer_approval_action", "version > revision AND\n((action = 'Rejected' AND reason IS NOT NULL AND btrim(reason) <> '')\n    OR (action IN ('Approved', 'Submitted') AND reason IS NULL))");
+                        });
+                });
+
             modelBuilder.Entity("SmartHire.Infrastructure.Persistence.StoredPipelineRevision", b =>
                 {
                     b.Property<Guid>("OrganizationId")
@@ -3992,6 +4041,22 @@ namespace SmartHire.Infrastructure.Persistence.Migrations
                         .WithMany()
                         .HasForeignKey("OrganizationId", "InterviewId")
                         .HasPrincipalKey("OrganizationId", "Id")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("SmartHire.Infrastructure.Persistence.StoredOfferApproval", b =>
+                {
+                    b.HasOne("SmartHire.Domain.Organizations.Membership", null)
+                        .WithMany()
+                        .HasForeignKey("OrganizationId", "AuthorMembershipId")
+                        .HasPrincipalKey("OrganizationId", "Id")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("SmartHire.Domain.Offers.OfferRevision", null)
+                        .WithMany()
+                        .HasForeignKey("OrganizationId", "OfferId", "Revision")
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();
                 });

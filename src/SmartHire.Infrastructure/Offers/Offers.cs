@@ -9,6 +9,7 @@ using SmartHire.Domain.Applications;
 using SmartHire.Domain.Common;
 using SmartHire.Domain.Identity;
 using SmartHire.Domain.Offers;
+using SmartHire.Domain.Organizations;
 using SmartHire.Infrastructure.Applications;
 using SmartHire.Infrastructure.Identity;
 using SmartHire.Infrastructure.Persistence;
@@ -39,8 +40,10 @@ internal sealed class Offers(SmartHireDbContext database, TimeProvider clock, Au
         var rows = CurrentRevisions(actor, offers);
         var ordered = query.OldestFirst ? rows.OrderBy(row => row.Offer.UpdatedAt) : rows.OrderByDescending(row => row.Offer.UpdatedAt);
         var page = await DatabasePaging.ReadAsync(ordered.ThenBy(row => row.Offer.Id), query.Page, cancellationToken);
+        var now = clock.SubmissionTime();
         return new Result<PagedResult<StaffOfferDetail>>.Success(new(page.Items.Select(row =>
-            ToDetail(row.Offer, row.Revision, actor, row.IsActiveApplication)).ToArray(), page.Page, page.PageSize, page.Total));
+            ToDetail(row.Offer, row.Revision, actor, row.IsActiveApplication, now, row.Approval, row.OwnApproval)).ToArray(),
+            page.Page, page.PageSize, page.Total));
     }
 
     public async Task<Result<StaffOfferDetail>> GetAsync(SessionActor actor, Guid id, CancellationToken cancellationToken)
@@ -52,7 +55,8 @@ internal sealed class Offers(SmartHireDbContext database, TimeProvider clock, Au
 
         var row = await CurrentRevisions(actor, Visible(actor).Where(row => row.Id == id)).SingleOrDefaultAsync(cancellationToken);
         return row is null ? Failure<StaffOfferDetail>("not_found")
-            : new Result<StaffOfferDetail>.Success(ToDetail(row.Offer, row.Revision, actor, row.IsActiveApplication));
+            : new Result<StaffOfferDetail>.Success(ToDetail(row.Offer, row.Revision, actor, row.IsActiveApplication, clock.SubmissionTime(),
+                row.Approval, row.OwnApproval));
     }
 
     public async Task<Result<PagedResult<OfferRevisionDetail>>> ReadVersionsAsync(SessionActor actor, Guid id, PageRequest page,
@@ -70,9 +74,13 @@ internal sealed class Offers(SmartHireDbContext database, TimeProvider clock, Au
         }
 
         var revisions = await DatabasePaging.ReadAsync(Revisions(offer).OrderByDescending(row => row.Revision), page, cancellationToken);
+        var numbers = revisions.Items.Select(row => row.Revision).ToArray();
+        var history = numbers.Length == 0 ? [] : await Approvals(offer).Where(row => numbers.Contains(row.Revision))
+            .OrderBy(row => row.Version).ToArrayAsync(cancellationToken);
+        var byRevision = history.ToLookup(row => row.Revision);
         return new Result<PagedResult<OfferRevisionDetail>>.Success(new(revisions.Items.Select(row => new OfferRevisionDetail(
             row.Revision, row.CompensationMinor, row.Currency, row.Conditions, row.StartDate, row.ExpiresAt, row.CreatedAt, row.AuthorMembershipId,
-            TemplateReference(row))).ToArray(), revisions.Page, revisions.PageSize, revisions.Total));
+            TemplateReference(row), byRevision[row.Revision].Select(ToApproval).ToArray())).ToArray(), revisions.Page, revisions.PageSize, revisions.Total));
     }
 
     public async Task<Result<StaffOfferDetail>> CreateAsync(SessionActor actor, CreateOfferRequest request, Guid key, CancellationToken cancellationToken)
@@ -220,12 +228,104 @@ internal sealed class Offers(SmartHireDbContext database, TimeProvider clock, Au
             return Failure<StaffOfferDetail>("version_conflict");
         }
 
-        return new Result<StaffOfferDetail>.Success(ToDetail(offer, revision, actor, true));
+        return new Result<StaffOfferDetail>.Success(ToDetail(offer, revision, actor, true, now));
+    }
+
+    public Task<Result<StaffOfferDetail>> SubmitAsync(SessionActor actor, Guid id, OfferApprovalRequest request, CancellationToken cancellationToken) =>
+        ApplyApprovalAsync(actor, id, request.Version, OfferApprovalAction.Submitted, null, cancellationToken);
+
+    public Task<Result<StaffOfferDetail>> ApproveAsync(SessionActor actor, Guid id, OfferApprovalRequest request, CancellationToken cancellationToken) =>
+        ApplyApprovalAsync(actor, id, request.Version, OfferApprovalAction.Approved, null, cancellationToken);
+
+    public Task<Result<StaffOfferDetail>> RejectApprovalAsync(SessionActor actor, Guid id, RejectOfferApprovalRequest request,
+        CancellationToken cancellationToken) => ApplyApprovalAsync(actor, id, request.Version, OfferApprovalAction.Rejected,
+        request.Reason.Trim(), cancellationToken);
+
+    private async Task<Result<StaffOfferDetail>> ApplyApprovalAsync(SessionActor actor, Guid id, int version, OfferApprovalAction action,
+        string? reason, CancellationToken cancellationToken)
+    {
+        var isSubmission = action == OfferApprovalAction.Submitted;
+        if (isSubmission ? !CanManage(actor) : !CanApprove(actor))
+        {
+            return Failure<StaffOfferDetail>("forbidden");
+        }
+
+        if (action == OfferApprovalAction.Rejected && (string.IsNullOrWhiteSpace(reason) || reason.Contains('\0')))
+        {
+            return Failure<StaffOfferDetail>("invalid_input");
+        }
+
+        var organization = actor.OrganizationId!.Value;
+        await using var transaction = await database.Database.BeginTransactionAsync(cancellationToken);
+        if (!await LockContextAsync(actor, organization, cancellationToken))
+        {
+            return Failure<StaffOfferDetail>("forbidden");
+        }
+
+        var offer = await Visible(actor).AsTracking().SingleOrDefaultAsync(row => row.Id == id, cancellationToken);
+        if (offer is null)
+        {
+            return Failure<StaffOfferDetail>("not_found");
+        }
+
+        if (offer.Version != version)
+        {
+            return Failure<StaffOfferDetail>("version_conflict");
+        }
+
+        if (!offer.CanApplyApproval(action) || !await VisibleApplications(actor).ActiveApplications()
+            .AnyAsync(row => row.Id == offer.ApplicationId, cancellationToken)
+            || isSubmission && await Approvals(offer).AnyAsync(row => row.Version == offer.Version && row.Action == OfferApprovalAction.Rejected,
+                cancellationToken))
+        {
+            return Failure<StaffOfferDetail>("invalid_transition");
+        }
+
+        var revision = await Revisions(offer).SingleAsync(row => row.Revision == offer.Revision, cancellationToken);
+        if (!isSubmission)
+        {
+            var submission = await Approvals(offer).SingleAsync(row => row.Version == offer.Version && row.Action == OfferApprovalAction.Submitted,
+                cancellationToken);
+            if (await ActorMemberships(actor).AnyAsync(row => row.Id == revision.AuthorMembershipId || row.Id == submission.AuthorMembershipId,
+                cancellationToken))
+            {
+                return Failure<StaffOfferDetail>("forbidden");
+            }
+        }
+
+        var now = clock.SubmissionTime();
+        if (action != OfferApprovalAction.Rejected && !ValidDates(revision.StartDate, revision.ExpiresAt, now))
+        {
+            return Failure<StaffOfferDetail>("invalid_transition");
+        }
+
+        offer.ApplyApproval(action, now);
+        var entry = new StoredOfferApproval(organization, id, offer.Version, offer.Revision, action, actor.MembershipId!.Value, now, reason);
+        database.Add(entry);
+        var code = action switch
+        {
+            OfferApprovalAction.Submitted => "offer_submitted",
+            OfferApprovalAction.Approved => "offer_approved",
+            _ => "offer_approval_rejected"
+        };
+        try
+        {
+            await audit.RecordAsync(code, true, cancellationToken, actor.UserId, actor.SessionId, organization);
+            await transaction.CommitAsync(cancellationToken);
+        }
+        catch (DbUpdateConcurrencyException)
+        {
+            return Failure<StaffOfferDetail>("version_conflict");
+        }
+
+        return new Result<StaffOfferDetail>.Success(ToDetail(offer, revision, actor, true, now, entry));
     }
 
     private IQueryable<CurrentOffer> CurrentRevisions(SessionActor actor, IQueryable<Offer> offers)
     {
         var activeApplications = VisibleApplications(actor).ActiveApplications();
+        var approvals = database.Set<StoredOfferApproval>().AsNoTracking();
+        var ownMemberships = ActorMemberships(actor);
         return from offer in offers
                join revision in database.Set<OfferRevision>().AsNoTracking() on new { offer.OrganizationId, OfferId = offer.Id, offer.Revision }
                    equals new { revision.OrganizationId, revision.OfferId, revision.Revision }
@@ -233,7 +333,12 @@ internal sealed class Offers(SmartHireDbContext database, TimeProvider clock, Au
                {
                    Offer = offer,
                    Revision = revision,
-                   IsActiveApplication = activeApplications.Any(row => row.Id == offer.ApplicationId)
+                   IsActiveApplication = activeApplications.Any(row => row.Id == offer.ApplicationId),
+                   Approval = approvals.FirstOrDefault(row => row.OrganizationId == offer.OrganizationId && row.OfferId == offer.Id
+                       && row.Version == offer.Version),
+                   OwnApproval = offer.Status == OfferStatus.PendingApproval && ownMemberships.Any(member =>
+                       member.Id == revision.AuthorMembershipId || approvals.Any(row => row.OrganizationId == offer.OrganizationId
+                           && row.OfferId == offer.Id && row.Version == offer.Version && row.AuthorMembershipId == member.Id))
                };
     }
 
@@ -250,6 +355,12 @@ internal sealed class Offers(SmartHireDbContext database, TimeProvider clock, Au
     private IQueryable<OfferRevision> Revisions(Offer offer) => database.Set<OfferRevision>().AsNoTracking()
         .Where(row => row.OrganizationId == offer.OrganizationId && row.OfferId == offer.Id && row.Revision <= offer.Revision);
 
+    private IQueryable<StoredOfferApproval> Approvals(Offer offer) => database.Set<StoredOfferApproval>().AsNoTracking()
+        .Where(row => row.OrganizationId == offer.OrganizationId && row.OfferId == offer.Id && row.Version <= offer.Version);
+
+    private IQueryable<Membership> ActorMemberships(SessionActor actor) =>
+        database.Memberships.AsNoTracking().Where(row => row.OrganizationId == actor.OrganizationId && row.UserId == actor.UserId);
+
     private async Task<bool> LockContextAsync(SessionActor actor, Guid organization, CancellationToken cancellationToken) =>
         await database.LockOrganizationAsync(organization, cancellationToken) is not null
         && await database.VacancyMembershipStillActiveAsync(actor, cancellationToken);
@@ -258,14 +369,32 @@ internal sealed class Offers(SmartHireDbContext database, TimeProvider clock, Au
         OfferTemplateReference? template) => new(offer, new Money(terms.CompensationMinor, terms.Currency), terms.Conditions, startDate,
             expiresAt, author, template?.Id, template?.Version);
 
-    private static StaffOfferDetail ToDetail(Offer offer, OfferRevision revision, SessionActor actor, bool activeApplication) =>
+    private static StaffOfferDetail ToDetail(Offer offer, OfferRevision revision, SessionActor actor, bool activeApplication, DateTimeOffset now,
+        StoredOfferApproval? approval = null, bool ownApproval = false) =>
         new(offer.Id, offer.ApplicationId, offer.Version, offer.Revision, offer.Status, revision.CompensationMinor, revision.Currency,
-            revision.Conditions, revision.StartDate, revision.ExpiresAt,
-            CanManage(actor) && activeApplication && offer.Status == OfferStatus.Draft ? ["editDraft"] : [], TemplateReference(revision));
+            revision.Conditions, revision.StartDate, revision.ExpiresAt, Actions(offer, revision, actor, activeApplication, now, approval, ownApproval),
+            TemplateReference(revision), approval is null ? null : ToApproval(approval));
+
+    private static string[] Actions(Offer offer, OfferRevision revision, SessionActor actor, bool activeApplication, DateTimeOffset now,
+        StoredOfferApproval? approval, bool ownApproval)
+    {
+        var validDates = ValidDates(revision.StartDate, revision.ExpiresAt, now);
+        if (activeApplication && CanManage(actor) && offer.Status == OfferStatus.Draft)
+        {
+            return validDates && approval?.Action != OfferApprovalAction.Rejected ? ["editDraft", "submit"] : ["editDraft"];
+        }
+
+        return activeApplication && CanApprove(actor) && !ownApproval && offer.Status == OfferStatus.PendingApproval
+            ? validDates ? ["approve", "rejectApproval"] : ["rejectApproval"]
+            : [];
+    }
+
+    private static OfferApprovalDetail ToApproval(StoredOfferApproval approval) =>
+        new(approval.Version, approval.Revision, approval.Action, approval.AuthorMembershipId, approval.OccurredAt, approval.Reason);
 
     private static StaffOfferDetail DraftReceipt(Guid applicationId, OfferRevision revision) =>
         new(revision.OfferId, applicationId, 1, 1, OfferStatus.Draft, revision.CompensationMinor, revision.Currency,
-            revision.Conditions, revision.StartDate, revision.ExpiresAt, ["editDraft"], TemplateReference(revision));
+            revision.Conditions, revision.StartDate, revision.ExpiresAt, ["editDraft", "submit"], TemplateReference(revision));
 
     private static OfferTemplateReference? TemplateReference(OfferRevision revision) => revision.TemplateId is Guid id
         ? new OfferTemplateReference(id, revision.TemplateVersion!.Value) : null;
@@ -278,6 +407,8 @@ internal sealed class Offers(SmartHireDbContext database, TimeProvider clock, Au
 
     private static bool CanManage(SessionActor actor) => actor.Role == UserRole.Hr && actor.CanReadVacancies();
 
+    private static bool CanApprove(SessionActor actor) => actor.Role == UserRole.HiringManager && actor.CanReadVacancies();
+
     private static Result<T> Failure<T>(string code) => new Result<T>.Failure(code);
 
     private sealed class CurrentOffer
@@ -285,5 +416,7 @@ internal sealed class Offers(SmartHireDbContext database, TimeProvider clock, Au
         public required Offer Offer { get; init; }
         public required OfferRevision Revision { get; init; }
         public bool IsActiveApplication { get; init; }
+        public StoredOfferApproval? Approval { get; init; }
+        public bool OwnApproval { get; init; }
     }
 }

@@ -450,6 +450,21 @@ jq -nc --arg start "$offer_start_date" \
     --request PATCH --data-binary @- "$offer_path" | jq -e '.version == 2 and .revision == 2' >/dev/null
 curl --fail --silent --show-error -H "Authorization: Bearer $manager_token" "$offer_path/versions" |
   jq -e '[.items[].compensationMinor] == [47000000,45000000]' >/dev/null
+curl --fail --silent --show-error -H "Authorization: Bearer $replacement_token" -H 'Content-Type: application/json' \
+  --data-binary '{"version":2}' "$offer_path/submit" |
+  jq -e '.status == "pendingApproval" and .version == 3 and .lastApproval.action == "submitted"' >/dev/null
+curl --fail --silent --show-error -H "Authorization: Bearer $manager_token" -H 'Content-Type: application/json' \
+  --data-binary '{"version":3,"reason":"Synthetic missing condition"}' "$offer_path/reject-approval" |
+  jq -e '.status == "draft" and .version == 4 and .lastApproval.reason == "Synthetic missing condition"' >/dev/null
+jq -nc --arg start "$offer_start_date" \
+  '{version:4,startDate:$start,terms:{compensationMinor:47000000,currency:"KZT",conditions:"Synthetic corrected conditions"}}' |
+  curl --fail --silent --show-error -H "Authorization: Bearer $replacement_token" -H 'Content-Type: application/json' \
+    --request PATCH --data-binary @- "$offer_path" | jq -e '.version == 5 and .revision == 3' >/dev/null
+curl --fail --silent --show-error -H "Authorization: Bearer $replacement_token" -H 'Content-Type: application/json' \
+  --data-binary '{"version":5}' "$offer_path/submit" | jq -e '.status == "pendingApproval" and .version == 6' >/dev/null
+curl --fail --silent --show-error -H "Authorization: Bearer $manager_token" -H 'Content-Type: application/json' \
+  --data-binary '{"version":6}' "$offer_path/approve" |
+  jq -e '.status == "approved" and .version == 7 and .revision == 3 and .lastApproval.action == "approved"' >/dev/null
 code="$(curl --silent --show-error -H "Authorization: Bearer $candidate_token" --output /dev/null --write-out '%{http_code}' "$offer_path")"
 test "$code" = 404
 

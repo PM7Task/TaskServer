@@ -3790,7 +3790,7 @@ public sealed class AccountWorkflowTests
         Assert.Equal(45_000_000, draft.CompensationMinor);
         Assert.Equal(templateReference, draft.Template);
         Assert.Equal(TimeSpan.Zero, draft.ExpiresAt!.Value.Offset);
-        Assert.Equal(["editDraft"], draft.AllowedActions);
+        Assert.Equal(["editDraft", "submit"], draft.AllowedActions);
         Authorize(client, candidate);
         using var hidden = await client.GetAsync(path, cancellation);
         Assert.Equal(HttpStatusCode.NotFound, hidden.StatusCode);
@@ -3835,6 +3835,109 @@ public sealed class AccountWorkflowTests
             message.Headers.Add("Idempotency-Key", key.ToString());
             return await client.SendAsync(message, cancellation);
         }
+    }
+
+    [Fact(SkipUnless = nameof(DatabaseAvailable), Skip = "Requires Docker or a disposable PostgreSQL instance.")]
+    public async Task OfferApprovalLocksTheSubmittedRevisionAndRequiresIndependentDecisions()
+    {
+        var cancellation = TestContext.Current.CancellationToken;
+        await using var postgres = await PostgresTestDatabase.StartAsync(cancellation);
+        using var mailbox = new TestMailbox();
+        await using var host = new WebApplicationFactory<Program>();
+        await using var factory = Configure(host, postgres, mailbox);
+        var password = Password();
+        await PrepareAsync(factory, password, cancellation);
+        using var client = factory.CreateClient();
+        var hr = await LoginAsync(client, "hr@example.invalid", password, cancellation);
+        var manager = await LoginAsync(client, "manager@example.invalid", password, cancellation);
+        var outsider = await LoginAsync(client, "second-hr@example.invalid", password, cancellation);
+        var candidate = await LoginAsync(client, "candidate@example.invalid", password, cancellation);
+        var vacancy = await CreatePublishedVacancyAsync(client, hr, manager, cancellation);
+        Authorize(client, candidate);
+        using var applied = await SubmitApplicationAsync(client, new ApplyForVacancyRequest(vacancy.Id), Guid.NewGuid(), cancellation);
+        var application = await ReadAsync<CandidateApplicationDetail>(applied, cancellation);
+        var start = DateOnly.FromDateTime(DateTime.UtcNow).AddDays(7);
+        var terms = new OfferTermsRequest(42_000_000, "KZT", "Base conditions");
+        Authorize(client, hr);
+        using var create = new HttpRequestMessage(HttpMethod.Post, "/api/v1/offers")
+        {
+            Content = JsonContent.Create(new CreateOfferRequest(application.Id, start, Terms: terms), options: Json)
+        };
+        create.Headers.Add("Idempotency-Key", Guid.NewGuid().ToString());
+        using var created = await client.SendAsync(create, cancellation);
+        var offer = await ReadAsync<StaffOfferDetail>(created, cancellation);
+        Assert.Null(offer.Template);
+        var path = $"/api/v1/offers/{offer.Id}";
+        var submit = $"{path}/submit";
+        var approve = $"{path}/approve";
+        var reject = $"{path}/reject-approval";
+        using var sentForApproval = await client.PostAsJsonAsync(submit, new OfferApprovalRequest(1), Json, cancellation);
+        var pending = await ReadAsync<StaffOfferDetail>(sentForApproval, cancellation);
+        Assert.Equal((OfferStatus.PendingApproval, 2, 1), (pending.Status, pending.Version, pending.Revision));
+        Assert.Equal(OfferApprovalAction.Submitted, pending.LastApproval!.Action);
+        using var blockedEdit = await client.PatchAsJsonAsync(path, new UpdateOfferRequest(2, start), Json, cancellation);
+        Assert.Equal(HttpStatusCode.Conflict, blockedEdit.StatusCode);
+        using var hrApprove = await client.PostAsJsonAsync(approve, new OfferApprovalRequest(2), Json, cancellation);
+        Assert.Equal(HttpStatusCode.Forbidden, hrApprove.StatusCode);
+        Authorize(client, outsider);
+        using var foreign = await client.PostAsJsonAsync(submit, new OfferApprovalRequest(2), Json, cancellation);
+        Assert.Equal(HttpStatusCode.NotFound, foreign.StatusCode);
+
+        await using var scope = factory.Services.CreateAsyncScope();
+        var database = scope.ServiceProvider.GetRequiredService<SmartHireDbContext>();
+        var hrManager = new Membership(Guid.NewGuid(), hr.Context.OrganizationId!.Value, hr.User.Id, UserRole.HiringManager);
+        database.Add(hrManager);
+        await database.SaveChangesAsync(cancellation);
+        var sameUser = await LoginAsync(client, "hr@example.invalid", password, cancellation, hrManager.Id);
+        await AssignManagerAsync(hrManager.Id);
+        Authorize(client, sameUser);
+        using var ownDetail = await client.GetAsync(path, cancellation);
+        Assert.Empty((await ReadAsync<StaffOfferDetail>(ownDetail, cancellation)).AllowedActions);
+        using var selfApproval = await client.PostAsJsonAsync(approve, new OfferApprovalRequest(2), Json, cancellation);
+        Assert.Equal(HttpStatusCode.Forbidden, selfApproval.StatusCode);
+        await AssignManagerAsync(manager.Context.MembershipId!.Value);
+
+        Authorize(client, manager);
+        using var managerDetail = await client.GetAsync(path, cancellation);
+        Assert.Equal(["approve", "rejectApproval"], (await ReadAsync<StaffOfferDetail>(managerDetail, cancellation)).AllowedActions);
+        using var stale = await client.PostAsJsonAsync(approve, new OfferApprovalRequest(1), Json, cancellation);
+        Assert.Equal(HttpStatusCode.Conflict, stale.StatusCode);
+        using var emptyReason = await client.PostAsJsonAsync(reject, new RejectOfferApprovalRequest(2, " "), Json, cancellation);
+        Assert.Equal(HttpStatusCode.BadRequest, emptyReason.StatusCode);
+        using var rejected = await client.PostAsJsonAsync(reject, new RejectOfferApprovalRequest(2, " Adjust compensation "), Json, cancellation);
+        var returned = await ReadAsync<StaffOfferDetail>(rejected, cancellation);
+        Assert.Equal((OfferStatus.Draft, 3, 1), (returned.Status, returned.Version, returned.Revision));
+        Assert.Equal("Adjust compensation", returned.LastApproval!.Reason);
+        Authorize(client, hr);
+        using var unchangedSubmission = await client.PostAsJsonAsync(submit, new OfferApprovalRequest(3), Json, cancellation);
+        Assert.Equal(HttpStatusCode.Conflict, unchangedSubmission.StatusCode);
+        using var adjusted = await client.PatchAsJsonAsync(path, new UpdateOfferRequest(3, start, Terms: terms with { CompensationMinor = 45_000_000 }),
+            Json, cancellation);
+        Assert.Equal(2, (await ReadAsync<StaffOfferDetail>(adjusted, cancellation)).Revision);
+        using var resubmitted = await client.PostAsJsonAsync(submit, new OfferApprovalRequest(4), Json, cancellation);
+        Assert.Equal(5, (await ReadAsync<StaffOfferDetail>(resubmitted, cancellation)).Version);
+        Authorize(client, manager);
+        var decisions = await Task.WhenAll(client.PostAsJsonAsync(approve, new OfferApprovalRequest(5), Json, cancellation),
+            client.PostAsJsonAsync(approve, new OfferApprovalRequest(5), Json, cancellation));
+        using var approved = Assert.Single(decisions, row => row.StatusCode == HttpStatusCode.OK);
+        using var duplicate = Assert.Single(decisions, row => row.StatusCode == HttpStatusCode.Conflict);
+        var final = await ReadAsync<StaffOfferDetail>(approved, cancellation);
+        Assert.Equal((OfferStatus.Approved, 6, 2), (final.Status, final.Version, final.Revision));
+        using var history = await client.GetAsync($"{path}/versions", cancellation);
+        var versions = (await ReadAsync<PagedResult<OfferRevisionDetail>>(history, cancellation)).Items;
+        Assert.Equal([OfferApprovalAction.Submitted, OfferApprovalAction.Approved], versions[0].Approvals.Select(row => row.Action));
+        Assert.Equal([OfferApprovalAction.Submitted, OfferApprovalAction.Rejected], versions[1].Approvals.Select(row => row.Action));
+        Assert.Equal("Adjust compensation", versions[1].Approvals[1].Reason);
+        Authorize(client, hr);
+        using var approvedEdit = await client.PatchAsJsonAsync(path, new UpdateOfferRequest(6, start), Json, cancellation);
+        Assert.Equal(HttpStatusCode.Conflict, approvedEdit.StatusCode);
+        Authorize(client, candidate);
+        using var hidden = await client.GetAsync(path, cancellation);
+        Assert.Equal(HttpStatusCode.NotFound, hidden.StatusCode);
+        Assert.Equal(1, await database.SecurityEvents.CountAsync(row => row.UserId == manager.User.Id && row.Code == "offer_approved", cancellation));
+
+        Task<int> AssignManagerAsync(Guid membershipId) => database.Set<Vacancy>().Where(row => row.Id == vacancy.Id)
+            .ExecuteUpdateAsync(update => update.SetProperty(row => row.HiringManagerMembershipId, membershipId), cancellation);
     }
 
     private sealed class AdvancingClock : TimeProvider

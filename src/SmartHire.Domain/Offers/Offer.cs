@@ -2,6 +2,8 @@ using SmartHire.Domain.Common;
 
 namespace SmartHire.Domain.Offers;
 
+public enum OfferApprovalAction { Submitted, Approved, Rejected }
+
 public sealed class Offer(Guid id, Guid organizationId, Guid applicationId, DateTimeOffset createdAt)
 {
     public Guid Id { get; private set; } = id;
@@ -22,6 +24,30 @@ public sealed class Offer(Guid id, Guid organizationId, Guid applicationId, Date
 
         Version = checked(Version + 1);
         Revision = checked(Revision + 1);
+        UpdatedAt = now;
+    }
+
+    public bool CanApplyApproval(OfferApprovalAction action) => action switch
+    {
+        OfferApprovalAction.Submitted => Status == OfferStatus.Draft,
+        OfferApprovalAction.Approved or OfferApprovalAction.Rejected => Status == OfferStatus.PendingApproval,
+        _ => false
+    };
+
+    public void ApplyApproval(OfferApprovalAction action, DateTimeOffset now)
+    {
+        if (!CanApplyApproval(action))
+        {
+            throw new InvalidOperationException("The approval action is unavailable in the current offer status.");
+        }
+
+        Status = action switch
+        {
+            OfferApprovalAction.Submitted => OfferStatus.PendingApproval,
+            OfferApprovalAction.Approved => OfferStatus.Approved,
+            _ => OfferStatus.Draft
+        };
+        Version = checked(Version + 1);
         UpdatedAt = now;
     }
 }

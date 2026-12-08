@@ -533,3 +533,15 @@ Compose smoke подтвердил создание шаблона, чтение
 Прошли `dotnet build SmartHire.slnx -c Release --no-restore`, `dotnet test SmartHire.slnx -c Release --no-build` (69 тестов, из них 54 интеграционных на PostgreSQL 17.12), `dotnet format SmartHire.slnx --no-restore --verify-no-changes`, `dotnet ef migrations has-pending-model-changes` и `bash -n scripts/smoke-compose.sh`. OpenAPI содержит 144 реализованные операции из плана.
 
 Следующий срез BE-016 — отправка на согласование и решение руководителя.
+
+Compose smoke подтвердил создание и правку черновика, чтение истории руководителем и отказ кандидату. [GitHub Actions](https://github.com/PM7Task/TaskServer/actions/runs/48078617837).
+
+## 8 декабря 2026 года — BE-016, согласование офферов
+
+Назначенный HR передаёт редакцию на согласование. Назначенный руководитель одобряет её или возвращает с причиной. Перед повторной отправкой HR сохраняет новую редакцию. Автор и отправитель заблокированы при принятии решения из другого членства того же аккаунта. Статус и версия меняются в одной транзакции с журналом согласования и аудитом.
+
+Миграция `OfferApprovals` связывает действия с конкретной редакцией. Сценарий `OfferApprovalLocksTheSubmittedRevisionAndRequiresIndependentDecisions` проверяет возврат, повторное согласование, конкурирующие решения, запрет правки после отправки на согласование, самосогласование и изоляцию. Compose smoke проверяет полный цикл возврата и одобрения через HTTP.
+
+Прошли `dotnet build SmartHire.slnx -c Release --no-restore`, `dotnet test SmartHire.slnx -c Release --no-build` (70 тестов, из них 55 интеграционных на PostgreSQL 17.12), `dotnet format SmartHire.slnx --no-restore --verify-no-changes`, `dotnet ef migrations has-pending-model-changes` и `bash -n scripts/smoke-compose.sh`. OpenAPI содержит 147 реализованных операций из плана.
+
+Следующий срез BE-016 — отправка одобренного оффера кандидату и кандидатское представление.

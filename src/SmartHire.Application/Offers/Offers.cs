@@ -22,12 +22,22 @@ public sealed record CreateOfferRequest(Guid ApplicationId, DateOnly StartDate, 
 public sealed record UpdateOfferRequest([Range(1, int.MaxValue)] int Version, DateOnly StartDate, DateTimeOffset? ExpiresAt = null,
     OfferTermsRequest? Terms = null);
 
+[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
+public sealed record OfferApprovalRequest([Range(1, int.MaxValue)] int Version);
+
+[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
+public sealed record RejectOfferApprovalRequest([Range(1, int.MaxValue)] int Version,
+    [Required, StringLength(1000), RegularExpression(@"[^\x00]+")] string Reason);
+
+public sealed record OfferApprovalDetail(int Version, int Revision, OfferApprovalAction Action, Guid AuthorMembershipId, DateTimeOffset OccurredAt,
+    string? Reason);
+
 public sealed record StaffOfferDetail(Guid Id, Guid ApplicationId, int Version, int Revision, OfferStatus Status,
     long CompensationMinor, string Currency, string Conditions, DateOnly StartDate, DateTimeOffset? ExpiresAt,
-    string[] AllowedActions, OfferTemplateReference? Template);
+    string[] AllowedActions, OfferTemplateReference? Template, OfferApprovalDetail? LastApproval = null);
 
 public sealed record OfferRevisionDetail(int Revision, long CompensationMinor, string Currency, string Conditions, DateOnly StartDate,
-    DateTimeOffset? ExpiresAt, DateTimeOffset CreatedAt, Guid AuthorMembershipId, OfferTemplateReference? Template);
+    DateTimeOffset? ExpiresAt, DateTimeOffset CreatedAt, Guid AuthorMembershipId, OfferTemplateReference? Template, OfferApprovalDetail[] Approvals);
 
 public sealed record OfferQuery(PageRequest Page, Guid? ApplicationId, OfferStatus? Status, bool OldestFirst);
 
@@ -38,4 +48,7 @@ public interface IOffers
     Task<Result<PagedResult<OfferRevisionDetail>>> ReadVersionsAsync(SessionActor actor, Guid id, PageRequest page, CancellationToken cancellationToken);
     Task<Result<StaffOfferDetail>> CreateAsync(SessionActor actor, CreateOfferRequest request, Guid key, CancellationToken cancellationToken);
     Task<Result<StaffOfferDetail>> UpdateAsync(SessionActor actor, Guid id, UpdateOfferRequest request, CancellationToken cancellationToken);
+    Task<Result<StaffOfferDetail>> SubmitAsync(SessionActor actor, Guid id, OfferApprovalRequest request, CancellationToken cancellationToken);
+    Task<Result<StaffOfferDetail>> ApproveAsync(SessionActor actor, Guid id, OfferApprovalRequest request, CancellationToken cancellationToken);
+    Task<Result<StaffOfferDetail>> RejectApprovalAsync(SessionActor actor, Guid id, RejectOfferApprovalRequest request, CancellationToken cancellationToken);
 }
