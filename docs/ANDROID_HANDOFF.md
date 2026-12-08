@@ -319,6 +319,12 @@ HR и руководитель используют `GET /api/v1/assessments`, �
 
 Строка `items` содержит `applicationId,candidateId,displayName,assessmentId,assessmentStatus,scores`. В `scores` передаются объекты `{criterionId,score}`. При нескольких попытках берётся последняя по выбранной редакции. Для непроверенной попытки баллы имеют значение `null`, а выставленный ноль возвращается как `0`. Если задания по выбранной редакции нет, `assessmentId` и `assessmentStatus` равны `null`. Максимальный балл каждого критерия указан в `criteria`.
 
+### Шаблоны офферов
+
+HR и администраторы активной организации читают шаблоны через `GET /api/v1/templates/offer` и `GET /api/v1/templates/offer/{id}?version=1`. Без `version` возвращается текущая редакция. Для списка доступны `page`, `pageSize`, `search` и `sort` (`-updatedAt`, `updatedAt`, `name`, `-name`).
+
+Администратор создаёт шаблон через `POST /api/v1/templates/offer` с телом `{name,compensationMinor,currency,conditions}`. Сумма — положительное 64-битное целое в минимальных единицах валюты. В Android используйте `Long`. Валюта передаётся тремя заглавными латинскими буквами. Ответ содержит `id,version,createdAt,draft`. `PATCH /api/v1/templates/offer/{id}` с телом `{version,draft}` сохраняет новую редакцию. `DELETE /api/v1/templates/offer/{id}?version=2` архивирует шаблон. Устаревшая версия возвращает 409 `version_conflict`. Дата выхода будет задаваться при создании оффера на отклик.
+
 ### Входящие уведомления
 
 `GET /api/v1/notifications?page=1&pageSize=20` с токеном возвращает `{items,page,pageSize,total}`. Элемент содержит `id`, `type`, `title`, `body`, `entityType`, `entityId`, `createdAt` и `readAt`. Список отсортирован от новых сообщений к старым и учитывает контекст токена.

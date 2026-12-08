@@ -509,3 +509,15 @@ Compose smoke подтвердил сдачу, проверку и разгра�
 Прошли `dotnet build SmartHire.slnx -c Release --no-restore`, `dotnet test SmartHire.slnx -c Release --no-build` (67 тестов, из них 52 интеграционных на PostgreSQL 17.12), `dotnet format SmartHire.slnx --no-restore --verify-no-changes`, `dotnet ef migrations has-pending-model-changes` и `bash -n scripts/smoke-compose.sh`. OpenAPI содержит 134 реализованные операции из плана.
 
 Следующий этап BE-016 — шаблоны и жизненный цикл офферов.
+
+Compose smoke подтвердил сравнение кандидатов назначенным руководителем и отказ кандидату через HTTP. [GitHub Actions](https://github.com/PM7Task/TaskServer/actions/runs/48004419662).
+
+## 8 декабря 2026 года — BE-016, шаблоны офферов
+
+Реализован каталог `/api/v1/templates/offer`. Администратор создаёт редакции и архивирует шаблоны. HR и администратор читают текущую или указанную редакцию в активной организации. Редакция содержит название, денежную сумму в минимальных единицах, валюту и условия.
+
+Миграция `OfferTemplates` добавляет каталог и его редакции, проверяет денежную сумму и валюту, удерживает историю при архивировании. Интеграционный тест проверяет точность 64-битного целого, валидацию, изоляцию, конкурирующую правку, архив и аудит. Compose smoke проверяет создание, обновление, чтение прежней редакции и отказ кандидату по HTTP.
+
+Прошли `dotnet build SmartHire.slnx -c Release --no-restore`, `dotnet test SmartHire.slnx -c Release --no-build` (68 тестов, из них 53 интеграционных на PostgreSQL 17.12), `dotnet format SmartHire.slnx --no-restore --verify-no-changes`, `dotnet ef migrations has-pending-model-changes` и `bash -n scripts/smoke-compose.sh`. OpenAPI содержит 139 реализованных операций из плана.
+
+Следующий срез BE-016 — черновик оффера для отклика, выбор редакции шаблона и дата выхода.

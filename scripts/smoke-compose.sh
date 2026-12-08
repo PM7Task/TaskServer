@@ -165,6 +165,20 @@ code="$(curl --silent --show-error -H "Authorization: Bearer $candidate_token" -
   --write-out '%{http_code}' "$assessment_templates/$assessment_template")"
 test "$code" = 403
 
+offer_templates="$base/api/v1/templates/offer"
+offer_template_body='{"name":"Synthetic offer","compensationMinor":45000000,"currency":"KZT","conditions":"Base compensation and benefits"}'
+offer_template_id="$(curl --fail --silent --show-error -H "Authorization: Bearer $admin_token" -H 'Content-Type: application/json' \
+  --data-binary "$offer_template_body" "$offer_templates" | jq -er 'select(.version == 1 and .draft.currency == "KZT") | .id')"
+jq -nc --argjson draft "$offer_template_body" '{version:1,draft:($draft | .compensationMinor = 46000000)}' |
+  curl --fail --silent --show-error -H "Authorization: Bearer $admin_token" -H 'Content-Type: application/json' \
+    --request PATCH --data-binary @- "$offer_templates/$offer_template_id" |
+  jq -e '.version == 2 and .draft.compensationMinor == 46000000' >/dev/null
+curl --fail --silent --show-error -H "Authorization: Bearer $hr_token" "$offer_templates/$offer_template_id?version=1" |
+  jq -e '.version == 1 and .draft.compensationMinor == 45000000' >/dev/null
+code="$(curl --silent --show-error -H "Authorization: Bearer $candidate_token" --output /dev/null \
+  --write-out '%{http_code}' "$offer_templates/$offer_template_id")"
+test "$code" = 403
+
 apply_key="$(cat /proc/sys/kernel/random/uuid)"
 application_payload="$(jq -nc --arg id "$vacancy_id" '{vacancyId:$id}')"
 submit_application() {

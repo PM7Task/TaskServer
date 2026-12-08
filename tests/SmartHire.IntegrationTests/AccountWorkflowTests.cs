@@ -17,6 +17,7 @@ using SmartHire.Application.Common;
 using SmartHire.Application.Identity;
 using SmartHire.Application.Interviews;
 using SmartHire.Application.Notifications;
+using SmartHire.Application.Offers;
 using SmartHire.Application.Organizations;
 using SmartHire.Application.Vacancies;
 using SmartHire.Domain.Applications;
@@ -3646,6 +3647,89 @@ public sealed class AccountWorkflowTests
         Assert.True(await database.SecurityEvents.AnyAsync(row => row.UserId == candidate.User.Id && row.Code == "assessment_submitted", cancellation));
         Assert.True(await database.SecurityEvents.AnyAsync(row => row.UserId == manager.User.Id && row.Code == "assessment_reviewed", cancellation));
 
+    }
+
+    [Fact(SkipUnless = nameof(DatabaseAvailable), Skip = "Requires Docker or a disposable PostgreSQL instance.")]
+    public async Task OfferTemplatesPreserveExactCompensationAndTenantScopedRevisions()
+    {
+        var cancellation = TestContext.Current.CancellationToken;
+        await using var postgres = await PostgresTestDatabase.StartAsync(cancellation);
+        using var mailbox = new TestMailbox();
+        await using var host = new WebApplicationFactory<Program>();
+        await using var factory = Configure(host, postgres, mailbox);
+        var password = Password();
+        await PrepareAsync(factory, password, cancellation);
+        using var client = factory.CreateClient();
+        var admin = await LoginAsync(client, "admin@example.invalid", password, cancellation);
+        var hr = await LoginAsync(client, "hr@example.invalid", password, cancellation);
+        var outsider = await LoginAsync(client, "second-hr@example.invalid", password, cancellation);
+        var candidate = await LoginAsync(client, "candidate@example.invalid", password, cancellation);
+        var manager = await LoginAsync(client, "manager@example.invalid", password, cancellation);
+        var interviewer = await LoginAsync(client, "interviewer@example.invalid", password, cancellation);
+        const string path = "/api/v1/templates/offer";
+        var draft = new OfferTemplateDraft(" Engineering % ", 9_007_199_254_740_993L, "KZT", " Base compensation and benefits ");
+        Authorize(client, hr);
+        using var forbiddenWrite = await client.PostAsJsonAsync(path, draft, Json, cancellation);
+        Assert.Equal(HttpStatusCode.Forbidden, forbiddenWrite.StatusCode);
+        Authorize(client, admin);
+        using var invalidMoney = await client.PostAsJsonAsync(path, draft with { CompensationMinor = 0 }, Json, cancellation);
+        Assert.Equal(HttpStatusCode.BadRequest, invalidMoney.StatusCode);
+        using var invalidCurrency = await client.PostAsJsonAsync(path, draft with { Currency = "kzt" }, Json, cancellation);
+        Assert.Equal(HttpStatusCode.BadRequest, invalidCurrency.StatusCode);
+        using var created = await client.PostAsJsonAsync(path, draft, Json, cancellation);
+        Assert.Equal(HttpStatusCode.Created, created.StatusCode);
+        var template = await ReadAsync<OfferTemplateDetail>(created, cancellation);
+        var resource = $"{path}/{template.Id}";
+        Assert.EndsWith(resource, created.Headers.Location?.ToString(), StringComparison.Ordinal);
+        Assert.Equal(1, template.Version);
+        Assert.Equal(draft.CompensationMinor, template.Draft.CompensationMinor);
+        Assert.Equal("Engineering %", template.Draft.Name);
+        Assert.Equal("Base compensation and benefits", template.Draft.Conditions);
+
+        Authorize(client, hr);
+        using var listed = await client.GetAsync($"{path}?search=%25&pageSize=1&sort=name", cancellation);
+        var list = await ReadAsync<PagedResult<OfferTemplateSummary>>(listed, cancellation);
+        Assert.Equal(template.Id, Assert.Single(list.Items).Id);
+        Assert.Equal(1, list.Total);
+        Authorize(client, outsider);
+        using var foreign = await client.GetAsync(resource, cancellation);
+        Assert.Equal(HttpStatusCode.NotFound, foreign.StatusCode);
+        using var foreignList = await client.GetAsync(path, cancellation);
+        Assert.Empty((await ReadAsync<PagedResult<OfferTemplateSummary>>(foreignList, cancellation)).Items);
+        foreach (var actor in new[] { candidate, manager, interviewer })
+        {
+            Authorize(client, actor);
+            using var hidden = await client.GetAsync(resource, cancellation);
+            Assert.Equal(HttpStatusCode.Forbidden, hidden.StatusCode);
+        }
+
+        Authorize(client, admin);
+        var revised = draft with { Conditions = "Revised terms", CompensationMinor = 45_000_000L };
+        var update = new UpdateOfferTemplateRequest(1, revised);
+        var attempts = await Task.WhenAll(client.PatchAsJsonAsync(resource, update, Json, cancellation),
+            client.PatchAsJsonAsync(resource, update, Json, cancellation));
+        using var accepted = Assert.Single(attempts, row => row.StatusCode == HttpStatusCode.OK);
+        using var conflict = Assert.Single(attempts, row => row.StatusCode == HttpStatusCode.Conflict);
+        Assert.Equal(2, (await ReadAsync<OfferTemplateDetail>(accepted, cancellation)).Version);
+        Authorize(client, hr);
+        using var original = await client.GetAsync($"{resource}?version=1", cancellation);
+        Assert.Equal(draft.CompensationMinor, (await ReadAsync<OfferTemplateDetail>(original, cancellation)).Draft.CompensationMinor);
+        using var latest = await client.GetAsync(resource, cancellation);
+        Assert.Equal(revised.Conditions, (await ReadAsync<OfferTemplateDetail>(latest, cancellation)).Draft.Conditions);
+        Authorize(client, admin);
+        using var stale = await client.DeleteAsync($"{resource}?version=1", cancellation);
+        Assert.Equal(HttpStatusCode.Conflict, stale.StatusCode);
+        using var archived = await client.DeleteAsync($"{resource}?version=2", cancellation);
+        Assert.Equal(HttpStatusCode.NoContent, archived.StatusCode);
+        using var unavailable = await client.GetAsync($"{resource}?version=1", cancellation);
+        Assert.Equal(HttpStatusCode.NotFound, unavailable.StatusCode);
+        await using var scope = factory.Services.CreateAsyncScope();
+        var database = scope.ServiceProvider.GetRequiredService<SmartHireDbContext>();
+        var versions = await database.Database.SqlQuery<int>(
+            $"SELECT version AS \"Value\" FROM offer_template_versions WHERE template_id = {template.Id} ORDER BY version").ToArrayAsync(cancellation);
+        Assert.Equal([1, 2], versions);
+        Assert.True(await database.SecurityEvents.AnyAsync(row => row.OrganizationId == admin.Context.OrganizationId && row.UserId == admin.User.Id
+            && row.Code == "offer_template_archived", cancellation));
     }
 
     private sealed class AdvancingClock : TimeProvider
