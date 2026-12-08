@@ -13,6 +13,7 @@ public sealed class AssessmentAssignment(Guid id, Guid organizationId, Guid appl
     public DateTimeOffset DueAt { get; private set; } = dueAt;
     public AssessmentStatus Status { get; private set; } = AssessmentStatus.Assigned;
     public int Version { get; private set; } = 1;
+    public DateTimeOffset? SubmittedAt { get; private set; }
     public DateTimeOffset? CancelledAt { get; private set; }
     public string? CancellationReason { get; private set; }
 
@@ -40,6 +41,29 @@ public sealed class AssessmentAssignment(Guid id, Guid organizationId, Guid appl
         Status = AssessmentStatus.Cancelled;
         CancelledAt = now;
         CancellationReason = reason;
+        Version = checked(Version + 1);
+    }
+
+    public void Submit(DateTimeOffset now)
+    {
+        if (StatusAt(now) != AssessmentStatus.Assigned)
+        {
+            throw new InvalidOperationException("Only an open assignment can be submitted.");
+        }
+
+        Status = AssessmentStatus.Submitted;
+        SubmittedAt = now;
+        Version = checked(Version + 1);
+    }
+
+    public void RecordReview()
+    {
+        if (Status != AssessmentStatus.Submitted)
+        {
+            throw new InvalidOperationException("Only a submitted assignment can be reviewed.");
+        }
+
+        Status = AssessmentStatus.Reviewed;
         Version = checked(Version + 1);
     }
 }

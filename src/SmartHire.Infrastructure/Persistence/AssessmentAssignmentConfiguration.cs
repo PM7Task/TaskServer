@@ -17,6 +17,10 @@ internal sealed class AssessmentAssignmentConfiguration : IEntityTypeConfigurati
             table.HasCheckConstraint("ck_assessment_assignment_deadline", "assigned_at < due_at");
             table.HasCheckConstraint("ck_assessment_assignment_version", "version >= 1");
             table.HasCheckConstraint("ck_assessment_assignment_status", "status IN ('Assigned', 'Submitted', 'Reviewed', 'Expired', 'Cancelled')");
+            table.HasCheckConstraint("ck_assessment_assignment_submission", """
+                (status IN ('Submitted', 'Reviewed') AND submitted_at IS NOT NULL AND assigned_at <= submitted_at AND submitted_at < due_at)
+                OR (status NOT IN ('Submitted', 'Reviewed') AND submitted_at IS NULL)
+                """);
             table.HasCheckConstraint("ck_assessment_assignment_cancellation", """
                 (status = 'Cancelled' AND cancelled_at IS NOT NULL AND assigned_at <= cancelled_at AND cancelled_at < due_at
                     AND cancellation_reason IS NOT NULL AND btrim(cancellation_reason) <> '')
@@ -34,6 +38,7 @@ internal sealed class AssessmentAssignmentConfiguration : IEntityTypeConfigurati
         builder.Property(row => row.DueAt).HasColumnName("due_at");
         builder.Property(row => row.Status).HasColumnName("status").HasConversion<string>().HasMaxLength(16);
         builder.Property(row => row.Version).HasColumnName("version").IsConcurrencyToken();
+        builder.Property(row => row.SubmittedAt).HasColumnName("submitted_at");
         builder.Property(row => row.CancelledAt).HasColumnName("cancelled_at");
         builder.Property(row => row.CancellationReason).HasColumnName("cancellation_reason").HasMaxLength(1000);
         builder.HasOne<CandidateApplication>().WithMany().HasForeignKey(row => new { row.OrganizationId, row.ApplicationId })

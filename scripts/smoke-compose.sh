@@ -436,6 +436,21 @@ curl --fail --silent --show-error -H "Authorization: Bearer $candidate_token" "$
 curl --fail --silent --show-error -H "Authorization: Bearer $replacement_token" -H 'Content-Type: application/json' \
   --data-binary '{"version":1,"reason":"Synthetic cancellation"}' "$assessment_path/cancel" |
   jq -e '.status == "cancelled" and .version == 2' >/dev/null
+submitted_assessment="$(jq -nc --arg application "$interview_application" --arg template "$assessment_template" --arg due "$assessment_due" \
+  '{applicationId:$application,templateId:$template,templateVersion:1,dueAt:$due}' |
+  curl --fail --silent --show-error -H "Authorization: Bearer $replacement_token" -H 'Content-Type: application/json' \
+    --data-binary @- "$base/api/v1/assessments" | jq -er '.assessment.id')"
+submitted_assessment_path="$base/api/v1/assessments/$submitted_assessment"
+jq -nc --arg question "$assessment_question" '{version:1,answers:[{questionId:$question,text:"Synthetic response"}]}' |
+  curl --fail --silent --show-error -H "Authorization: Bearer $candidate_token" -H 'Content-Type: application/json' \
+    --data-binary @- "$submitted_assessment_path/submit" |
+  jq -e '.status == "submitted" and .version == 2 and .submittedAt != null' >/dev/null
+jq -nc --arg criterion "$assessment_criterion" '{version:2,scores:[{criterionId:$criterion,score:7}],comment:"Synthetic review"}' |
+  curl --fail --silent --show-error -H "Authorization: Bearer $manager_token" -H 'Content-Type: application/json' \
+    --data-binary @- "$submitted_assessment_path/review" |
+  jq -e '.assessment.status == "reviewed" and .review.scores[0].score == 7 and .review.scores[0].maxScore == 10' >/dev/null
+curl --fail --silent --show-error -H "Authorization: Bearer $candidate_token" "$submitted_assessment_path" |
+  jq -e '.assessment.status == "reviewed" and .answers[0].text == "Synthetic response" and (has("review") | not)' >/dev/null
 interview_start="$(date -u -d '+23 hours' +%FT%TZ)"
 interview_end="$(date -u -d '+24 hours' +%FT%TZ)"
 schedule_payload="$(jq -nc --arg app "$interview_application" --arg start "$interview_start" --arg end "$interview_end" \

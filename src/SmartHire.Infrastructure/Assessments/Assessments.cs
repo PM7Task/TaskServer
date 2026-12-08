@@ -39,7 +39,8 @@ internal sealed class Assessments(SmartHireDbContext database, TimeProvider cloc
                        assignment.DueAt,
                        Status = assignment.Status == AssessmentStatus.Assigned && assignment.DueAt <= now
                            ? AssessmentStatus.Expired : assignment.Status,
-                       assignment.Version
+                       assignment.Version,
+                       assignment.SubmittedAt
                    };
         if (query.ApplicationId is Guid applicationId)
         {
@@ -59,7 +60,7 @@ internal sealed class Assessments(SmartHireDbContext database, TimeProvider cloc
 
         var ordered = query.LatestDeadlineFirst ? rows.OrderByDescending(row => row.DueAt) : rows.OrderBy(row => row.DueAt);
         var page = await DatabasePaging.ReadAsync(ordered.ThenBy(row => row.Id).Select(row => new AssessmentSummary(row.Id, row.ApplicationId,
-            row.Name, row.Type, row.AssignedAt, row.DueAt, row.Status, row.Version)), query.Page, cancellationToken);
+            row.Name, row.Type, row.AssignedAt, row.DueAt, row.Status, row.Version, row.SubmittedAt)), query.Page, cancellationToken);
         return new Result<PagedResult<AssessmentSummary>>.Success(page);
     }
 
@@ -79,7 +80,7 @@ internal sealed class Assessments(SmartHireDbContext database, TimeProvider cloc
         var template = await PinnedRevisionAsync(assignment, cancellationToken);
         var content = AssessmentTemplates.ReadContent(template);
         return new Result<CandidateAssessmentDetail>.Success(new(ToSummary(assignment, template, clock.SubmissionTime()),
-            content.Instructions, content.Questions));
+            content.Instructions, content.Questions, await ReadAnswersAsync(assignment, cancellationToken)));
     }
 
     public async Task<Result<StaffAssessmentDetail>> GetStaffAsync(SessionActor actor, Guid id, CancellationToken cancellationToken)
@@ -95,7 +96,9 @@ internal sealed class Assessments(SmartHireDbContext database, TimeProvider cloc
             return Failure<StaffAssessmentDetail>("not_found");
         }
 
-        return StaffDetail(assignment, await PinnedRevisionAsync(assignment, cancellationToken));
+        var template = await PinnedRevisionAsync(assignment, cancellationToken);
+        return StaffDetail(assignment, template, await ReadAnswersAsync(assignment, cancellationToken),
+            await ReadReviewAsync(assignment, cancellationToken));
     }
 
     public async Task<Result<StaffAssessmentDetail>> AssignAsync(SessionActor actor, AssignAssessmentRequest request, CancellationToken cancellationToken)
@@ -231,6 +234,205 @@ internal sealed class Assessments(SmartHireDbContext database, TimeProvider cloc
         return new Result<AssessmentSummary>.Success(ToSummary(assignment, template, now));
     }
 
+    public async Task<Result<AssessmentSummary>> SubmitAsync(SessionActor actor, Guid id, SubmitAssessmentRequest request,
+        CancellationToken cancellationToken)
+    {
+        if (!IsCandidate(actor))
+        {
+            return Failure<AssessmentSummary>("forbidden");
+        }
+
+        var visible = Visible(actor).Where(row => row.Id == id);
+        var organization = await visible.Select(row => (Guid?)row.OrganizationId).SingleOrDefaultAsync(cancellationToken);
+        if (!organization.HasValue)
+        {
+            return Failure<AssessmentSummary>("not_found");
+        }
+
+        await using var transaction = await database.Database.BeginTransactionAsync(cancellationToken);
+        if (await database.LockOrganizationAsync(organization.Value, cancellationToken) is null)
+        {
+            return Failure<AssessmentSummary>("not_found");
+        }
+
+        var assignment = await visible.AsTracking().SingleOrDefaultAsync(cancellationToken);
+        if (assignment is null)
+        {
+            return Failure<AssessmentSummary>("not_found");
+        }
+
+        if (assignment.Version != request.Version)
+        {
+            return Failure<AssessmentSummary>("version_conflict");
+        }
+
+        if (assignment.StatusAt(clock.SubmissionTime()) != AssessmentStatus.Assigned
+            || !await VisibleApplications(actor).ActiveApplications().AnyAsync(row =>
+                row.OrganizationId == organization.Value && row.Id == assignment.ApplicationId, cancellationToken))
+        {
+            return Failure<AssessmentSummary>("invalid_transition");
+        }
+
+        var template = await PinnedRevisionAsync(assignment, cancellationToken);
+        var questions = AssessmentTemplates.ReadContent(template).Questions;
+        var answers = ValidateAnswers(assignment, questions, request.Answers);
+        if (answers is null)
+        {
+            return Failure<AssessmentSummary>("invalid_assessment_answers");
+        }
+
+        var now = clock.SubmissionTime();
+        if (assignment.StatusAt(now) != AssessmentStatus.Assigned)
+        {
+            return Failure<AssessmentSummary>("invalid_transition");
+        }
+
+        assignment.Submit(now);
+        database.AddRange(answers);
+        if (!await SaveEventAsync(actor, organization.Value, "assessment_submitted", cancellationToken))
+        {
+            return Failure<AssessmentSummary>("version_conflict");
+        }
+
+        await transaction.CommitAsync(cancellationToken);
+        return new Result<AssessmentSummary>.Success(ToSummary(assignment, template, now));
+    }
+
+    public async Task<Result<StaffAssessmentDetail>> ReviewAsync(SessionActor actor, Guid id, ReviewAssessmentRequest request,
+        CancellationToken cancellationToken)
+    {
+        if (!actor.CanReadVacancies())
+        {
+            return Failure<StaffAssessmentDetail>("forbidden");
+        }
+
+        var comment = request.Comment.Trim();
+        if (comment.Length == 0 || comment.Contains('\0'))
+        {
+            return Failure<StaffAssessmentDetail>("invalid_input");
+        }
+
+        var organization = actor.OrganizationId!.Value;
+        await using var transaction = await database.Database.BeginTransactionAsync(cancellationToken);
+        if (!await LockContextAsync(actor, organization, cancellationToken))
+        {
+            return Failure<StaffAssessmentDetail>("forbidden");
+        }
+
+        var assignment = await Visible(actor).AsTracking().SingleOrDefaultAsync(row => row.Id == id, cancellationToken);
+        if (assignment is null)
+        {
+            return Failure<StaffAssessmentDetail>("not_found");
+        }
+
+        if (assignment.Version != request.Version)
+        {
+            return Failure<StaffAssessmentDetail>("version_conflict");
+        }
+
+        if (assignment.Status != AssessmentStatus.Submitted)
+        {
+            return Failure<StaffAssessmentDetail>("invalid_transition");
+        }
+
+        var template = await PinnedRevisionAsync(assignment, cancellationToken);
+        var criteria = AssessmentTemplates.ReadContent(template).Criteria.ToDictionary(row => row.Id, row => row.MaxScore);
+        if (request.Scores.Length != criteria.Count || request.Scores.Any(row => row is null
+            || !criteria.TryGetValue(row.CriterionId, out var maxScore) || row.Score < 0 || row.Score > maxScore)
+            || request.Scores.Select(row => row.CriterionId).Distinct().Count() != criteria.Count)
+        {
+            return Failure<StaffAssessmentDetail>("invalid_assessment_scores");
+        }
+
+        var scores = request.Scores.OrderBy(row => row.CriterionId).Select(row =>
+            new StoredAssessmentScore(organization, id, row.CriterionId, row.Score, criteria[row.CriterionId])).ToArray();
+        var review = new StoredAssessmentReview(organization, id, actor.MembershipId!.Value, clock.SubmissionTime(), comment);
+        assignment.RecordReview();
+        database.Add(review);
+        database.AddRange(scores);
+        if (!await SaveEventAsync(actor, organization, "assessment_reviewed", cancellationToken))
+        {
+            return Failure<StaffAssessmentDetail>("version_conflict");
+        }
+
+        var answers = await ReadAnswersAsync(assignment, cancellationToken);
+        await transaction.CommitAsync(cancellationToken);
+        return StaffDetail(assignment, template, answers, ToReview(review, scores));
+    }
+
+    private static List<StoredAssessmentAnswer>? ValidateAnswers(AssessmentAssignment assignment, AssessmentQuestion[] questions,
+        AssessmentAnswer[] submitted)
+    {
+        var questionsById = questions.ToDictionary(question => question.Id);
+        var seen = new HashSet<Guid>();
+        var answers = new List<StoredAssessmentAnswer>(submitted.Length);
+        foreach (var answer in submitted)
+        {
+            if (answer is null || !questionsById.TryGetValue(answer.QuestionId, out var question) || !seen.Add(question.Id))
+            {
+                return null;
+            }
+
+            var options = answer.OptionIds ?? [];
+            var text = answer.Text?.Trim();
+            var valid = question.Type switch
+            {
+                AssessmentQuestionType.FreeText => !string.IsNullOrWhiteSpace(text) && !text.Contains('\0') && options.Length == 0,
+                AssessmentQuestionType.SingleChoice => answer.Text is null && options.Length == 1
+                    && question.Options!.Any(option => option.Id == options[0]),
+                AssessmentQuestionType.MultipleChoice => answer.Text is null && options.Length > 0
+                    && options.Distinct().Count() == options.Length
+                    && options.All(id => question.Options!.Any(option => option.Id == id)),
+                _ => false
+            };
+            if (!valid)
+            {
+                return null;
+            }
+
+            answers.Add(new StoredAssessmentAnswer(assignment.OrganizationId, assignment.Id, question.Id, text, options));
+        }
+
+        return questions.Any(question => question.Required && !seen.Contains(question.Id)) ? null : answers;
+    }
+
+    private async Task<bool> SaveEventAsync(SessionActor actor, Guid organization, string code, CancellationToken cancellationToken)
+    {
+        try
+        {
+            await audit.RecordAsync(code, true, cancellationToken, actor.UserId, actor.SessionId, organization);
+            return true;
+        }
+        catch (DbUpdateConcurrencyException)
+        {
+            return false;
+        }
+    }
+
+    private async Task<AssessmentAnswer[]?> ReadAnswersAsync(AssessmentAssignment assignment, CancellationToken cancellationToken) =>
+        assignment.SubmittedAt is null ? null : await database.Set<StoredAssessmentAnswer>().AsNoTracking()
+            .Where(row => row.OrganizationId == assignment.OrganizationId && row.AssignmentId == assignment.Id)
+            .OrderBy(row => row.QuestionId).Select(row => new AssessmentAnswer(row.QuestionId, row.Text, row.OptionIds))
+            .ToArrayAsync(cancellationToken);
+
+    private async Task<AssessmentReview?> ReadReviewAsync(AssessmentAssignment assignment, CancellationToken cancellationToken)
+    {
+        if (assignment.Status != AssessmentStatus.Reviewed)
+        {
+            return null;
+        }
+
+        var review = await database.Set<StoredAssessmentReview>().AsNoTracking()
+            .SingleAsync(row => row.OrganizationId == assignment.OrganizationId && row.AssignmentId == assignment.Id, cancellationToken);
+        var scores = await database.Set<StoredAssessmentScore>().AsNoTracking()
+            .Where(row => row.OrganizationId == assignment.OrganizationId && row.AssignmentId == assignment.Id)
+            .OrderBy(row => row.CriterionId).ToArrayAsync(cancellationToken);
+        return ToReview(review, scores);
+    }
+
+    private static AssessmentReview ToReview(StoredAssessmentReview review, StoredAssessmentScore[] scores) =>
+        new(review.ReviewedAt, review.Comment, scores.Select(row => new AssessmentScore(row.CriterionId, row.Score, row.MaxScore)).ToArray());
+
     private IQueryable<AssessmentAssignment> Visible(SessionActor actor)
     {
         var applications = VisibleApplications(actor);
@@ -251,15 +453,16 @@ internal sealed class Assessments(SmartHireDbContext database, TimeProvider cloc
         await database.LockOrganizationAsync(organization, cancellationToken) is not null
         && await database.VacancyMembershipStillActiveAsync(actor, cancellationToken);
 
-    private Result<StaffAssessmentDetail> StaffDetail(AssessmentAssignment row, StoredAssessmentTemplateVersion template)
+    private Result<StaffAssessmentDetail> StaffDetail(AssessmentAssignment row, StoredAssessmentTemplateVersion template,
+        AssessmentAnswer[]? answers = null, AssessmentReview? review = null)
     {
         var content = AssessmentTemplates.ReadContent(template);
         return new Result<StaffAssessmentDetail>.Success(new(ToSummary(row, template, clock.SubmissionTime()), row.TemplateId,
-            row.TemplateVersion, content.Instructions, content.Questions, content.Criteria, row.CancellationReason));
+            row.TemplateVersion, content.Instructions, content.Questions, content.Criteria, row.CancellationReason, answers, review));
     }
 
     private static AssessmentSummary ToSummary(AssessmentAssignment row, StoredAssessmentTemplateVersion template, DateTimeOffset now) =>
-        new(row.Id, row.ApplicationId, template.Name, template.Type, row.AssignedAt, row.DueAt, row.StatusAt(now), row.Version);
+        new(row.Id, row.ApplicationId, template.Name, template.Type, row.AssignedAt, row.DueAt, row.StatusAt(now), row.Version, row.SubmittedAt);
 
     private static bool IsCandidate(SessionActor actor) => actor.Role == UserRole.Candidate && actor.OrganizationId is null && actor.MembershipId is null;
 

@@ -81,6 +81,30 @@ public sealed class AssessmentsController(IAssessments assessments) : Controller
         return actor is null ? Unauthorized() : ToHttp(await assessments.CancelAsync(actor, id, request, cancellationToken));
     }
 
+    [HttpPost("assessments/{id:guid}/submit")]
+    [RequestSizeLimit(2 * 1024 * 1024)]
+    [ProducesResponseType<AssessmentSummary>(StatusCodes.Status200OK)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status404NotFound)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status409Conflict)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status413PayloadTooLarge)]
+    public async Task<IActionResult> Submit(Guid id, SubmitAssessmentRequest request, CancellationToken cancellationToken)
+    {
+        var actor = JwtAccessTokens.GetActor(User);
+        return actor is null ? Unauthorized() : ToHttp(await assessments.SubmitAsync(actor, id, request, cancellationToken));
+    }
+
+    [HttpPost("assessments/{id:guid}/review")]
+    [RequestSizeLimit(32 * 1024)]
+    [ProducesResponseType<StaffAssessmentDetail>(StatusCodes.Status200OK)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status404NotFound)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status409Conflict)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status413PayloadTooLarge)]
+    public async Task<IActionResult> Review(Guid id, ReviewAssessmentRequest request, CancellationToken cancellationToken)
+    {
+        var actor = JwtAccessTokens.GetActor(User);
+        return actor is null ? Unauthorized() : ToHttp(await assessments.ReviewAsync(actor, id, request, cancellationToken));
+    }
+
     private async Task<IActionResult> ListAsync(PageRequest page, Guid? applicationId, AssessmentStatus? status, string? search, string? sort,
         bool candidateView, CancellationToken cancellationToken)
     {

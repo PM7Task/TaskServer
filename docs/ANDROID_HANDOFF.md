@@ -307,7 +307,11 @@ HTTP 200 возвращает `items` в исходном порядке. У к�
 
 HR и руководитель используют `GET /api/v1/assessments`, кандидат — `GET /api/v1/me/assessments`. Списки принимают `page`, `pageSize`, `applicationId`, `status`, `search` и `sort` (`dueAt` или `-dueAt`). Элемент списка содержит `id,applicationId,title,type,assignedAt,dueAt,status,version`. С момента дедлайна незавершённое задание возвращается как `expired`.
 
-`GET /api/v1/assessments/{id}` возвращает кандидату `{assessment,instructions,questions}`. Назначенным HR и руководителю доступны также `templateId,templateVersion,criteria,cancellationReason`. Назначенный HR отменяет задание до дедлайна через `POST /api/v1/assessments/{id}/cancel` с `{version,reason}`. Ответ содержит поля элемента списка и статус `cancelled`. Сдача ответов, проверка и сравнение остаются в BE-015.
+`GET /api/v1/assessments/{id}` возвращает кандидату `{assessment,instructions,questions,answers}`. Назначенным HR и руководителю доступны также `templateId,templateVersion,criteria,cancellationReason,review`. Назначенный HR отменяет задание до дедлайна через `POST /api/v1/assessments/{id}/cancel` с `{version,reason}`. Ответ содержит поля элемента списка и статус `cancelled`.
+
+Кандидат сдаёт задание через `POST /api/v1/assessments/{id}/submit` с телом `{version,answers}`. Ответ на вопрос имеет `questionId` и `text` для свободного ответа либо `optionIds` для выбора. Каждый обязательный вопрос требует ответа. Для `singleChoice` передайте один UUID варианта, для `multipleChoice` — один или несколько уникальных UUID того же вопроса. Ответ 200 содержит `status: "submitted"`, новую версию и `submittedAt`. До сдачи `submittedAt` и `answers` равны `null`. При просрочке или неподходящем состоянии сервер возвращает 409 `invalid_transition`, при устаревшей версии — 409 `version_conflict`.
+
+Назначенный HR или руководитель проверяет ответы через `POST /api/v1/assessments/{id}/review` с телом `{version,scores,comment}`. Каждый критерий закреплённой редакции требует `{criterionId,score}`, шкала от 0 до `maxScore` включительно. Комментарий обязателен. Ответ 200 переводит задание в `reviewed` и содержит служебный объект `review` с `reviewedAt`, `comment` и `scores` (с `maxScore` в каждом элементе). Кандидату доступны статус и собственные ответы. Этап отклика меняется отдельным действием в воронке.
 
 ### Входящие уведомления
 
