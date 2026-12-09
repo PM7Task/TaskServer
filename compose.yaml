@@ -11,6 +11,7 @@ services:
       Documents__Storage__Bucket: smarthire-documents
       Documents__Storage__AccessKey: ${STORAGE_ACCESS_KEY:?Set a local S3 access key in .env}
       Documents__Storage__SecretKey: ${STORAGE_SECRET_KEY:?Set a local S3 secret key in .env}
+      Documents__Scanner__Host: scanner
     ports:
       - "127.0.0.1:${SMARTHIRE_HTTP_PORT:-5080}:8080"
     depends_on:

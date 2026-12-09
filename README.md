@@ -31,6 +31,8 @@ Invoke-WebRequest http://127.0.0.1:5080/health/ready
 
 Для загрузки резюме без Compose подготовьте приватную S3-совместимую корзину и передайте `Documents__Storage__Endpoint`, `Documents__Storage__Bucket`, `Documents__Storage__AccessKey`, `Documents__Storage__SecretKey` через окружение или user-secrets. При необходимости задайте `Documents__Storage__Region` (по умолчанию `us-east-1`). Используйте HTTPS для удалённого хранилища. При отсутствии настройки или доступа загрузка возвращает 503.
 
+Compose подключает ClamAV по внутренней сети. Для отдельного запуска задайте `Documents__Scanner__Host` и при необходимости `Documents__Scanner__Port` (по умолчанию 3310). Размещайте TCP-порт ClamAV в закрытой сети. Без доступного сканера резюме остаётся в карантине.
+
 ## Проверки
 
 ```powershell

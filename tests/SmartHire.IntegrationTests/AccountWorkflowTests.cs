@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Globalization;
 using System.Net;
 using System.Net.Http.Headers;
@@ -109,7 +110,7 @@ public sealed class AccountWorkflowTests
         Assert.Equal(metadata, Assert.Single(page.Items));
         Assert.Equal(1, page.Total);
         using var download = await client.GetAsync($"/api/v1/documents/{metadata.Id}/download", cancellation);
-        Assert.Equal(HttpStatusCode.NotFound, download.StatusCode);
+        Assert.Equal(HttpStatusCode.Conflict, download.StatusCode);
 
         foreach (var outsider in new[] { otherCandidate, hr, otherHr })
         {
@@ -130,15 +131,17 @@ public sealed class AccountWorkflowTests
         Assert.Equal(HttpStatusCode.ServiceUnavailable, unavailable.StatusCode);
         await using var scope = factory.Services.CreateAsyncScope();
         var database = scope.ServiceProvider.GetRequiredService<SmartHireDbContext>();
-        var audit = await database.SecurityEvents.SingleAsync(row => row.Code == "document_quarantined", cancellation);
-        Assert.Equal(candidate.User.Id, audit.UserId);
-        Assert.Equal(metadata.Id, audit.ResourceId);
+        var auditActor = await database.Database.SqlQuery<Guid>($"""
+            SELECT actor_id AS "Value" FROM document_events
+            WHERE document_id = {metadata.Id} AND code = 'document_quarantined'
+            """).SingleAsync(cancellation);
+        Assert.Equal(candidate.User.Id, auditActor);
     }
 
     private sealed class TestDocumentQuarantine : IDocumentQuarantine
     {
         public bool IsAvailable { get; set; } = true;
-        public Dictionary<Guid, byte[]> Objects { get; } = [];
+        public ConcurrentDictionary<Guid, byte[]> Objects { get; } = [];
 
         public async Task<bool> StoreAsync(Guid key, Stream content, CancellationToken cancellationToken)
         {
@@ -149,9 +152,94 @@ public sealed class AccountWorkflowTests
 
             using var buffer = new MemoryStream();
             await content.CopyToAsync(buffer, cancellationToken);
-            Objects.Add(key, buffer.ToArray());
-            return true;
+            return Objects.TryAdd(key, buffer.ToArray());
         }
+
+        public Task<byte[]?> ReadAsync(Guid key, int size, CancellationToken cancellationToken) =>
+            Task.FromResult<byte[]?>(IsAvailable && Objects.TryGetValue(key, out var content) && content.Length == size ? content : null);
+    }
+
+    [Fact(SkipUnless = nameof(DatabaseAvailable), Skip = "Requires Docker or a disposable PostgreSQL instance.")]
+    public async Task DocumentWorkerUnlocksOnlyCleanBytesAndDownloadChecksOwnerAndIntegrity()
+    {
+        var cancellation = TestContext.Current.CancellationToken;
+        await using var postgres = await PostgresTestDatabase.StartAsync(cancellation);
+        using var mailbox = new TestMailbox();
+        await using var application = new WebApplicationFactory<Program>();
+        await using var configured = Configure(application, postgres, mailbox);
+        var quarantine = new TestDocumentQuarantine();
+        await using var factory = configured.WithWebHostBuilder(builder => builder
+            .ConfigureAppConfiguration((_, config) => config.AddInMemoryCollection(
+                new Dictionary<string, string?> { ["Documents:Scanner:Host"] = "test-scanner" }))
+            .ConfigureServices(services =>
+            {
+                services.AddSingleton<IDocumentQuarantine>(quarantine);
+                services.AddSingleton<IDocumentScanner, TestDocumentScanner>();
+            }));
+        var password = Password();
+        await PrepareAsync(factory, password, cancellation);
+        using var client = factory.CreateClient();
+        var candidate = await LoginAsync(client, "candidate@example.invalid", password, cancellation);
+        var hr = await LoginAsync(client, "hr@example.invalid", password, cancellation);
+        Authorize(client, candidate);
+
+        async Task<Uri> UploadAsync(string fileName, byte[] bytes)
+        {
+            using var content = new MultipartFormDataContent();
+            content.Add(new ByteArrayContent(bytes), "file", fileName);
+            content.Add(new StringContent(candidate.User.Id.ToString()), "ownerId");
+            content.Add(new StringContent("resume"), "purpose");
+            using var uploaded = await client.PostAsync("/api/v1/documents", content, cancellation);
+            Assert.Equal(HttpStatusCode.Created, uploaded.StatusCode);
+            return Assert.IsType<Uri>(uploaded.Headers.Location);
+        }
+
+        var cleanBytes = "%PDF-1.7\nclean fixture\n"u8.ToArray();
+        var rejectedBytes = "%PDF-1.7\nblocked fixture\n"u8.ToArray();
+        var cleanPath = await UploadAsync("clean.pdf", cleanBytes);
+        var blockedPath = await UploadAsync("blocked.pdf", rejectedBytes);
+        async Task WaitForScanAsync(Uri path, DocumentScanStatus expected)
+        {
+            using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
+            deadline.CancelAfter(TimeSpan.FromSeconds(15));
+            while (true)
+            {
+                using var detail = await client.GetAsync(path, deadline.Token);
+                var metadata = await ReadAsync<DocumentMetadata>(detail, deadline.Token);
+                if (metadata.ScanStatus != DocumentScanStatus.Pending)
+                {
+                    Assert.Equal(expected, metadata.ScanStatus);
+                    return;
+                }
+
+                await Task.Delay(TimeSpan.FromMilliseconds(100), deadline.Token);
+            }
+        }
+
+        await WaitForScanAsync(cleanPath, DocumentScanStatus.Clean);
+        await WaitForScanAsync(blockedPath, DocumentScanStatus.Infected);
+        using var blocked = await client.GetAsync($"{blockedPath}/download", cancellation);
+        Assert.Equal(HttpStatusCode.Conflict, blocked.StatusCode);
+        using var download = await client.GetAsync($"{cleanPath}/download", cancellation);
+        Assert.Equal(HttpStatusCode.OK, download.StatusCode);
+        Assert.Equal(cleanBytes, await download.Content.ReadAsByteArrayAsync(cancellation));
+        Assert.Equal("attachment", download.Content.Headers.ContentDisposition?.DispositionType);
+        Assert.True(download.Headers.CacheControl?.NoStore);
+        Authorize(client, hr);
+        using var forbidden = await client.GetAsync($"{cleanPath}/download", cancellation);
+        Assert.Equal(HttpStatusCode.NotFound, forbidden.StatusCode);
+        Authorize(client, candidate);
+        var cleanKey = quarantine.Objects.Single(item => item.Value.SequenceEqual(cleanBytes)).Key;
+        quarantine.Objects[cleanKey] = new byte[cleanBytes.Length];
+        using var corrupted = await client.GetAsync($"{cleanPath}/download", cancellation);
+        Assert.Equal(HttpStatusCode.ServiceUnavailable, corrupted.StatusCode);
+    }
+
+    private sealed class TestDocumentScanner : IDocumentScanner
+    {
+        public Task<DocumentScanStatus> ScanAsync(ReadOnlyMemory<byte> content, CancellationToken cancellationToken) =>
+            Task.FromResult(content.Span.EndsWith("blocked fixture\n"u8)
+                ? DocumentScanStatus.Infected : DocumentScanStatus.Clean);
     }
 
     [Fact(SkipUnless = nameof(DatabaseAvailable), Skip = "Requires Docker or a disposable PostgreSQL instance.")]

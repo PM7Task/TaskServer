@@ -42,7 +42,7 @@ builder.Services.AddOpenApi(options => options.AddDocumentTransformer<AuthOpenAp
     .AddOperationTransformer(InterviewOpenApi.DescribeDetailAsync)
     .AddOperationTransformer(AssessmentOpenApi.DescribeDetailAsync)
     .AddOperationTransformer(OfferOpenApi.DescribeDetailAsync)
-    .AddOperationTransformer(DocumentOpenApi.DescribeUploadAsync)
+    .AddOperationTransformer(DocumentOpenApi.DescribeAsync)
     .AddSchemaTransformer(AuthOpenApiTransformer.DescribeProblemDetails));
 
 await using var app = builder.Build();

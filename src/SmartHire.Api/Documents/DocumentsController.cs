@@ -54,6 +54,30 @@ public sealed class DocumentsController(IDocuments documents) : ControllerBase
         return actor is null ? Unauthorized() : ToHttp(await documents.GetAsync(actor, id, cancellationToken));
     }
 
+    [HttpGet("{id:guid}/download")]
+    [ProducesResponseType<FileContentResult>(StatusCodes.Status200OK, "application/pdf", "image/png", "image/jpeg",
+        "application/vnd.openxmlformats-officedocument.wordprocessingml.document")]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status404NotFound)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status409Conflict)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status503ServiceUnavailable)]
+    public async Task<IActionResult> Download(Guid id, CancellationToken cancellationToken)
+    {
+        var actor = JwtAccessTokens.GetActor(User);
+        if (actor is null)
+        {
+            return Unauthorized();
+        }
+
+        var result = await documents.DownloadAsync(actor, id, cancellationToken);
+        if (result is Result<DocumentDownload>.Success success)
+        {
+            Response.Headers.XContentTypeOptions = "nosniff";
+            return File(success.Value.Content, success.Value.MediaType, success.Value.FileName);
+        }
+
+        return ToHttp(result);
+    }
+
     [HttpGet("/api/v1/me/documents")]
     [ProducesResponseType<PagedResult<DocumentMetadata>>(StatusCodes.Status200OK)]
     [ProducesResponseType<ProblemDetails>(StatusCodes.Status400BadRequest)]
@@ -76,6 +100,7 @@ public sealed class DocumentsController(IDocuments documents) : ControllerBase
         {
             "forbidden" => StatusCodes.Status403Forbidden,
             "not_found" => StatusCodes.Status404NotFound,
+            "document_not_clean" => StatusCodes.Status409Conflict,
             "file_too_large" => StatusCodes.Status413PayloadTooLarge,
             "invalid_media" => StatusCodes.Status415UnsupportedMediaType,
             "service_unavailable" => StatusCodes.Status503ServiceUnavailable,

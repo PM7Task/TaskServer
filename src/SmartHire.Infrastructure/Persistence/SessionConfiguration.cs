@@ -47,7 +47,6 @@ internal sealed class SecurityEventConfiguration : IEntityTypeConfiguration<Stor
         builder.Property(row => row.UserId).HasColumnName("user_id");
         builder.Property(row => row.SessionId).HasColumnName("session_id");
         builder.Property(row => row.OrganizationId).HasColumnName("organization_id");
-        builder.Property(row => row.ResourceId).HasColumnName("resource_id");
         builder.Property(row => row.Code).HasColumnName("code").HasMaxLength(64).IsRequired();
         builder.Property(row => row.Succeeded).HasColumnName("succeeded");
         builder.Property(row => row.TraceId).HasColumnName("trace_id").HasMaxLength(32);

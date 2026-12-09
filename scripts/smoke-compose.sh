@@ -19,7 +19,7 @@ base="http://127.0.0.1:$SMARTHIRE_HTTP_PORT"
 resume_dir="$(mktemp -d)"
 
 cleanup() {
-  rm -f "$resume_dir/resume.pdf"
+  rm -f "$resume_dir/resume.pdf" "$resume_dir/download.pdf"
   rmdir "$resume_dir"
   docker compose down --volumes
 }
@@ -86,7 +86,7 @@ document_id="$(curl --fail --silent --show-error -H "Authorization: Bearer $cand
   -F "file=@$resume_dir/resume.pdf" -F purpose=resume -F "ownerId=$candidate_user" "$base/api/v1/documents" |
   jq -er 'select(.scanStatus == "pending" and .mediaType == "application/pdf" and .purpose == "resume") | .id')"
 curl --fail --silent --show-error -H "Authorization: Bearer $candidate_token" "$base/api/v1/me/documents" |
-  jq -e --arg id "$document_id" '.items | any(.id == $id and .scanStatus == "pending")' >/dev/null
+  jq -e --arg id "$document_id" '.items | any(.id == $id)' >/dev/null
 code="$(curl --silent --show-error --output /dev/null --write-out '%{http_code}' \
   -H "Authorization: Bearer $hr_token" "$base/api/v1/documents/$document_id")"
 test "$code" = 404
@@ -97,7 +97,18 @@ code="$(curl --silent --show-error --output /dev/null --write-out '%{http_code}'
 test "$code" = 403
 curl --fail --silent --show-error --aws-sigv4 'aws:amz:us-east-1:s3' --user "$STORAGE_ACCESS_KEY:$STORAGE_SECRET_KEY" \
   "$storage_bucket/quarantine/$key" | cmp "$resume_dir/resume.pdf" -
-printf 'Verified real HTTP document quarantine and private S3 object\n'
+for _ in {1..90}; do
+  code="$(curl --silent --show-error --output "$resume_dir/download.pdf" --write-out '%{http_code}' \
+    -H "Authorization: Bearer $candidate_token" "$base/api/v1/documents/$document_id/download")"
+  if [[ "$code" == "200" ]]; then
+    break
+  fi
+  test "$code" = 409
+  sleep 2
+done
+test "$code" = 200
+cmp "$resume_dir/resume.pdf" "$resume_dir/download.pdf"
+printf 'Verified real HTTP document quarantine, private S3 object and download after ClamAV scan\n'
 
 vacancy_path="$base/api/v1/vacancies"
 draft="$(jq -nc --arg manager "$manager_membership" '{title:"Smoke vacancy",location:"Almaty",employmentType:"fullTime",

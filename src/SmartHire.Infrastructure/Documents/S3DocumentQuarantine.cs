@@ -15,6 +15,9 @@ public static class DocumentStorageConfiguration
     {
         services.AddScoped<IDocuments, CandidateDocuments>();
         services.AddSingleton<IDocumentQuarantine, S3DocumentQuarantine>();
+        services.AddSingleton<IDocumentScanner, ClamDocumentScanner>();
+        services.AddScoped<DocumentScanProcessor>();
+        services.AddHostedService<DocumentScanWorker>();
         return services;
     }
 }
@@ -79,6 +82,42 @@ internal sealed partial class S3DocumentQuarantine : IDocumentQuarantine, IDispo
     }
 
     public void Dispose() => client?.Dispose();
+
+    public async Task<byte[]?> ReadAsync(Guid key, int size, CancellationToken cancellationToken)
+    {
+        if (client is null)
+        {
+            StorageUnavailable(logger);
+            return null;
+        }
+
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        timeout.CancelAfter(TimeSpan.FromSeconds(15));
+        try
+        {
+            using var response = await client.GetObjectAsync(bucket, $"quarantine/{key:N}", timeout.Token);
+            if (response.ContentLength != size)
+            {
+                return null;
+            }
+
+            var bytes = new byte[size];
+            var stream = response.ResponseStream;
+            if (await stream.ReadAtLeastAsync(bytes, size, throwOnEndOfStream: false, timeout.Token) != size
+                || await stream.ReadAsync(new byte[1], timeout.Token) != 0)
+            {
+                return null;
+            }
+
+            return bytes;
+        }
+        catch (Exception error) when (error is AmazonServiceException or HttpRequestException or IOException
+            || (error is OperationCanceledException && !cancellationToken.IsCancellationRequested))
+        {
+            StorageUnavailable(logger);
+            return null;
+        }
+    }
 
     [LoggerMessage(EventId = 1, Level = LogLevel.Warning, Message = "Document quarantine storage unavailable")]
     private static partial void StorageUnavailable(ILogger logger);

@@ -6,12 +6,16 @@ namespace SmartHire.Api.Documents;
 
 internal static class DocumentOpenApi
 {
-    public static Task DescribeUploadAsync(OpenApiOperation operation, OpenApiOperationTransformerContext context,
+    public static Task DescribeAsync(OpenApiOperation operation, OpenApiOperationTransformerContext context,
         CancellationToken cancellationToken)
     {
-        if (context.Description.ActionDescriptor is ControllerActionDescriptor action
-            && action.ControllerTypeInfo.AsType() == typeof(DocumentsController)
-            && action.ActionName == nameof(DocumentsController.Upload)
+        if (context.Description.ActionDescriptor is not ControllerActionDescriptor action
+            || action.ControllerTypeInfo.AsType() != typeof(DocumentsController))
+        {
+            return Task.CompletedTask;
+        }
+
+        if (action.ActionName == nameof(DocumentsController.Upload)
             && operation.RequestBody?.Content?.TryGetValue("multipart/form-data", out var media) == true
             && media.Schema is OpenApiSchema schema)
         {
@@ -19,6 +23,15 @@ internal static class DocumentOpenApi
             if (schema.Properties?["purpose"] is OpenApiSchema purpose)
             {
                 purpose.Enum = [System.Text.Json.Nodes.JsonValue.Create("resume")!];
+            }
+        }
+
+        if (action.ActionName == nameof(DocumentsController.Download)
+            && operation.Responses?.TryGetValue("200", out var response) == true && response.Content is not null)
+        {
+            foreach (var content in response.Content.Values)
+            {
+                content.Schema = new OpenApiSchema { Type = JsonSchemaType.String, Format = "binary" };
             }
         }
 

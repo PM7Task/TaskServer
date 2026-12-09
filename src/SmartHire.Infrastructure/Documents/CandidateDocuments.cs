@@ -5,13 +5,11 @@ using SmartHire.Application.Documents;
 using SmartHire.Application.Identity;
 using SmartHire.Domain.Identity;
 using SmartHire.Infrastructure.Applications;
-using SmartHire.Infrastructure.Identity;
 using SmartHire.Infrastructure.Persistence;
 
 namespace SmartHire.Infrastructure.Documents;
 
-internal sealed class CandidateDocuments(SmartHireDbContext database, IDocumentQuarantine quarantine,
-    AuthPersistence audit, TimeProvider clock) : IDocuments
+internal sealed class CandidateDocuments(SmartHireDbContext database, IDocumentQuarantine quarantine, TimeProvider clock) : IDocuments
 {
     public async Task<Result<DocumentMetadata>> UploadAsync(SessionActor actor, Guid ownerId, DocumentPurpose purpose,
         string fileName, Stream content, long size, CancellationToken cancellationToken)
@@ -71,7 +69,7 @@ internal sealed class CandidateDocuments(SmartHireDbContext database, IDocumentQ
         }
 
         database.Set<StoredDocument>().Add(document);
-        audit.AddEvent("document_quarantined", true, actor.UserId, actor.SessionId, resourceId: document.Id);
+        database.AddDocumentEvent(document, "document_quarantined", clock.SubmissionTime(), actor.UserId, actor.SessionId);
         await database.SaveChangesAsync(cancellationToken);
         return new Result<DocumentMetadata>.Success(ToMetadata(document));
     }
@@ -84,6 +82,32 @@ internal sealed class CandidateDocuments(SmartHireDbContext database, IDocumentQ
         return document is null
             ? new Result<DocumentMetadata>.Failure("not_found")
             : new Result<DocumentMetadata>.Success(ToMetadata(document));
+    }
+
+    public async Task<Result<DocumentDownload>> DownloadAsync(SessionActor actor, Guid id, CancellationToken cancellationToken)
+    {
+        var document = IsCandidate(actor)
+            ? await OwnedBy(actor.UserId).SingleOrDefaultAsync(row => row.Id == id, cancellationToken)
+            : null;
+        if (document is null)
+        {
+            return new Result<DocumentDownload>.Failure("not_found");
+        }
+
+        if (document.ScanStatus != DocumentScanStatus.Clean)
+        {
+            return new Result<DocumentDownload>.Failure("document_not_clean");
+        }
+
+        var bytes = await document.ReadVerifiedAsync(quarantine, cancellationToken);
+        if (bytes is null)
+        {
+            return new Result<DocumentDownload>.Failure("service_unavailable");
+        }
+
+        database.AddDocumentEvent(document, "document_downloaded", clock.SubmissionTime(), actor.UserId, actor.SessionId);
+        await database.SaveChangesAsync(cancellationToken);
+        return new Result<DocumentDownload>.Success(new(document.FileName, document.MediaType, bytes));
     }
 
     public async Task<Result<PagedResult<DocumentMetadata>>> ListAsync(SessionActor actor, PageRequest page,
@@ -119,6 +143,14 @@ internal sealed class StoredDocument
     public required string Sha256 { get; init; }
     public long Size { get; init; }
     public DocumentPurpose Purpose { get; init; }
-    public DocumentScanStatus ScanStatus { get; init; }
+    public DocumentScanStatus ScanStatus { get; set; }
+    public DateTimeOffset? ScanAttemptedAt { get; set; }
     public DateTimeOffset CreatedAt { get; init; }
+
+    public async Task<byte[]?> ReadVerifiedAsync(IDocumentQuarantine quarantine, CancellationToken cancellationToken)
+    {
+        var bytes = await quarantine.ReadAsync(StorageKey, checked((int)Size), cancellationToken);
+        return bytes is not null && bytes.LongLength == Size
+            && Convert.ToHexString(SHA256.HashData(bytes)).Equals(Sha256, StringComparison.Ordinal) ? bytes : null;
+    }
 }

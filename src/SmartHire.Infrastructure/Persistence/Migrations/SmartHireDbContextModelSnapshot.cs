@@ -1793,7 +1793,13 @@ namespace SmartHire.Infrastructure.Persistence.Migrations
                         .HasColumnType("character varying(32)")
                         .HasColumnName("purpose");
 
+                    b.Property<DateTimeOffset?>("ScanAttemptedAt")
+                        .IsConcurrencyToken()
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("scan_attempted_at");
+
                     b.Property<string>("ScanStatus")
+                        .IsConcurrencyToken()
                         .IsRequired()
                         .HasMaxLength(32)
                         .HasColumnType("character varying(32)")
@@ -1818,16 +1824,61 @@ namespace SmartHire.Infrastructure.Persistence.Migrations
                     b.HasIndex("StorageKey")
                         .IsUnique();
 
+                    b.HasIndex("ScanAttemptedAt", "CreatedAt")
+                        .HasFilter("scan_status = 'Pending'");
+
                     b.HasIndex("OwnerId", "Purpose", "CreatedAt");
 
                     b.ToTable("documents", null, t =>
                         {
                             t.HasCheckConstraint("ck_documents_purpose", "purpose = 'Resume'");
 
-                            t.HasCheckConstraint("ck_documents_scan_status", "scan_status = 'Pending'");
+                            t.HasCheckConstraint("ck_documents_scan_attempt", "scan_attempted_at IS NULL OR scan_attempted_at >= created_at");
+
+                            t.HasCheckConstraint("ck_documents_scan_status", "scan_status IN ('Pending', 'Clean', 'Infected')");
 
                             t.HasCheckConstraint("ck_documents_size", "size BETWEEN 1 AND 10485760");
                         });
+                });
+
+            modelBuilder.Entity("SmartHire.Infrastructure.Documents.StoredDocumentEvent", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uuid")
+                        .HasColumnName("id");
+
+                    b.Property<Guid?>("ActorId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("actor_id");
+
+                    b.Property<string>("Code")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)")
+                        .HasColumnName("code");
+
+                    b.Property<Guid>("DocumentId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("document_id");
+
+                    b.Property<DateTimeOffset>("OccurredAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("occurred_at");
+
+                    b.Property<Guid?>("SessionId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("session_id");
+
+                    b.Property<string>("TraceId")
+                        .HasMaxLength(32)
+                        .HasColumnType("character varying(32)")
+                        .HasColumnName("trace_id");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("DocumentId");
+
+                    b.ToTable("document_events", (string)null);
                 });
 
             modelBuilder.Entity("SmartHire.Infrastructure.Identity.AccountGrant", b =>
@@ -2005,10 +2056,6 @@ namespace SmartHire.Infrastructure.Persistence.Migrations
                     b.Property<Guid?>("OrganizationId")
                         .HasColumnType("uuid")
                         .HasColumnName("organization_id");
-
-                    b.Property<Guid?>("ResourceId")
-                        .HasColumnType("uuid")
-                        .HasColumnName("resource_id");
 
                     b.Property<Guid?>("SessionId")
                         .HasColumnType("uuid")

@@ -20,8 +20,7 @@ internal sealed class AuthPersistence(SmartHireDbContext database, TimeProvider 
         return rows.SingleOrDefault();
     }
 
-    public void AddEvent(string code, bool succeeded, Guid? userId = null, Guid? sessionId = null, Guid? organizationId = null,
-        Guid? resourceId = null)
+    public void AddEvent(string code, bool succeeded, Guid? userId = null, Guid? sessionId = null, Guid? organizationId = null)
     {
         database.SecurityEvents.Add(new StoredSecurityEvent
         {
@@ -29,7 +28,6 @@ internal sealed class AuthPersistence(SmartHireDbContext database, TimeProvider 
             UserId = userId,
             SessionId = sessionId,
             OrganizationId = organizationId,
-            ResourceId = resourceId,
             Code = code,
             Succeeded = succeeded,
             TraceId = Activity.Current?.TraceId.ToString(),
