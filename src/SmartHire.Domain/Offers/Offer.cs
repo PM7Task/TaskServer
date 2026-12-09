@@ -50,6 +50,33 @@ public sealed class Offer(Guid id, Guid organizationId, Guid applicationId, Date
         Version = checked(Version + 1);
         UpdatedAt = now;
     }
+
+    public OfferStatus StatusAt(DateTimeOffset? expiresAt, DateTimeOffset now) =>
+        Status == OfferStatus.Sent && expiresAt <= now ? OfferStatus.Expired : Status;
+
+    public void Send(DateTimeOffset now)
+    {
+        if (Status != OfferStatus.Approved)
+        {
+            throw new InvalidOperationException("Only an approved offer can be sent.");
+        }
+
+        Status = OfferStatus.Sent;
+        Version = checked(Version + 1);
+        UpdatedAt = now;
+    }
+
+    public void Expire(DateTimeOffset? expiresAt, DateTimeOffset now)
+    {
+        if (Status != OfferStatus.Sent || StatusAt(expiresAt, now) != OfferStatus.Expired)
+        {
+            throw new InvalidOperationException("Only a sent offer past its deadline can expire.");
+        }
+
+        Status = OfferStatus.Expired;
+        Version = checked(Version + 1);
+        UpdatedAt = now;
+    }
 }
 
 public sealed class OfferRevision

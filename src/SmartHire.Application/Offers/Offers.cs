@@ -34,7 +34,11 @@ public sealed record OfferApprovalDetail(int Version, int Revision, OfferApprova
 
 public sealed record StaffOfferDetail(Guid Id, Guid ApplicationId, int Version, int Revision, OfferStatus Status,
     long CompensationMinor, string Currency, string Conditions, DateOnly StartDate, DateTimeOffset? ExpiresAt,
-    string[] AllowedActions, OfferTemplateReference? Template, OfferApprovalDetail? LastApproval = null);
+    string[] AllowedActions, OfferTemplateReference? Template, OfferApprovalDetail? LastApproval = null, DateTimeOffset? SentAt = null);
+
+public sealed record CandidateOfferDetail(Guid Id, Guid ApplicationId, int Version, int Revision, OfferStatus Status,
+    long CompensationMinor, string Currency, string Conditions, DateOnly StartDate, DateTimeOffset? ExpiresAt,
+    DateTimeOffset SentAt, string[] AllowedActions);
 
 public sealed record OfferRevisionDetail(int Revision, long CompensationMinor, string Currency, string Conditions, DateOnly StartDate,
     DateTimeOffset? ExpiresAt, DateTimeOffset CreatedAt, Guid AuthorMembershipId, OfferTemplateReference? Template, OfferApprovalDetail[] Approvals);
@@ -51,4 +55,7 @@ public interface IOffers
     Task<Result<StaffOfferDetail>> SubmitAsync(SessionActor actor, Guid id, OfferApprovalRequest request, CancellationToken cancellationToken);
     Task<Result<StaffOfferDetail>> ApproveAsync(SessionActor actor, Guid id, OfferApprovalRequest request, CancellationToken cancellationToken);
     Task<Result<StaffOfferDetail>> RejectApprovalAsync(SessionActor actor, Guid id, RejectOfferApprovalRequest request, CancellationToken cancellationToken);
+    Task<Result<StaffOfferDetail>> SendAsync(SessionActor actor, Guid id, OfferApprovalRequest request, CancellationToken cancellationToken);
+    Task<Result<PagedResult<CandidateOfferDetail>>> ListCandidateAsync(SessionActor actor, OfferQuery query, CancellationToken cancellationToken);
+    Task<Result<CandidateOfferDetail>> GetCandidateAsync(SessionActor actor, Guid id, CancellationToken cancellationToken);
 }

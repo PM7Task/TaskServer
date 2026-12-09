@@ -3940,6 +3940,108 @@ public sealed class AccountWorkflowTests
             .ExecuteUpdateAsync(update => update.SetProperty(row => row.HiringManagerMembershipId, membershipId), cancellation);
     }
 
+    [Fact(SkipUnless = nameof(DatabaseAvailable), Skip = "Requires Docker or a disposable PostgreSQL instance.")]
+    public async Task SentOffersReachOnlyTheirCandidateAndExpireAtTheDeadline()
+    {
+        var cancellation = TestContext.Current.CancellationToken;
+        await using var postgres = await PostgresTestDatabase.StartAsync(cancellation);
+        using var mailbox = new TestMailbox();
+        await using var host = new WebApplicationFactory<Program>();
+        await using var configured = Configure(host, postgres, mailbox);
+        var clock = new AdvancingClock();
+        await using var factory = configured.WithWebHostBuilder(builder =>
+            builder.ConfigureServices(services => services.AddSingleton<TimeProvider>(clock)));
+        var password = Password();
+        await PrepareAsync(factory, password, cancellation);
+        using var client = factory.CreateClient();
+        var hr = await LoginAsync(client, "hr@example.invalid", password, cancellation);
+        var manager = await LoginAsync(client, "manager@example.invalid", password, cancellation);
+        var candidate = await LoginAsync(client, "candidate@example.invalid", password, cancellation);
+        var outside = await LoginAsync(client, "second-hr@example.invalid", password, cancellation);
+        using var registered = await client.PostAsJsonAsync("/api/v1/auth/register",
+            new RegisterRequest("other-offer-recipient@example.invalid", password, "Other offer recipient"), Json, cancellation);
+        var other = await ReadAsync<AuthResponse>(registered, cancellation);
+        var vacancy = await CreatePublishedVacancyAsync(client, hr, manager, cancellation);
+        Authorize(client, candidate);
+        using var applied = await SubmitApplicationAsync(client, new ApplyForVacancyRequest(vacancy.Id), Guid.NewGuid(), cancellation);
+        var application = await ReadAsync<CandidateApplicationDetail>(applied, cancellation);
+        var start = DateOnly.FromDateTime(clock.GetUtcNow().UtcDateTime).AddDays(7);
+        var terms = new OfferTermsRequest(42_000_000, "KZT", "Candidate-visible conditions");
+        var draft = new CreateOfferRequest(application.Id, start, clock.GetUtcNow().AddMinutes(3), Terms: terms);
+        Authorize(client, hr);
+        var offer = await CreateDraftAsync(draft);
+        var path = $"/api/v1/offers/{offer.Id}";
+        using var tooEarly = await client.PostAsJsonAsync($"{path}/send", new OfferApprovalRequest(1), Json, cancellation);
+        Assert.Equal(HttpStatusCode.Conflict, tooEarly.StatusCode);
+        using var submitted = await client.PostAsJsonAsync($"{path}/submit", new OfferApprovalRequest(1), Json, cancellation);
+        Assert.Equal(HttpStatusCode.OK, submitted.StatusCode);
+        Authorize(client, manager);
+        using var approval = await client.PostAsJsonAsync($"{path}/approve", new OfferApprovalRequest(2), Json, cancellation);
+        Assert.Equal(HttpStatusCode.OK, approval.StatusCode);
+        using var managerSend = await client.PostAsJsonAsync($"{path}/send", new OfferApprovalRequest(3), Json, cancellation);
+        Assert.Equal(HttpStatusCode.Forbidden, managerSend.StatusCode);
+        Authorize(client, outside);
+        using var outsideSend = await client.PostAsJsonAsync($"{path}/send", new OfferApprovalRequest(3), Json, cancellation);
+        Assert.Equal(HttpStatusCode.NotFound, outsideSend.StatusCode);
+        Authorize(client, candidate);
+        using var hidden = await client.GetAsync(path, cancellation);
+        Assert.Equal(HttpStatusCode.NotFound, hidden.StatusCode);
+        using var empty = await client.GetAsync("/api/v1/me/offers", cancellation);
+        Assert.Empty((await ReadAsync<PagedResult<CandidateOfferDetail>>(empty, cancellation)).Items);
+
+        Authorize(client, hr);
+        var attempts = await Task.WhenAll(client.PostAsJsonAsync($"{path}/send", new OfferApprovalRequest(3), Json, cancellation),
+            client.PostAsJsonAsync($"{path}/send", new OfferApprovalRequest(3), Json, cancellation));
+        using var delivered = Assert.Single(attempts, row => row.StatusCode == HttpStatusCode.OK);
+        using var duplicate = Assert.Single(attempts, row => row.StatusCode == HttpStatusCode.Conflict);
+        var sent = await ReadAsync<StaffOfferDetail>(delivered, cancellation);
+        Assert.Equal((OfferStatus.Sent, 4, 1), (sent.Status, sent.Version, sent.Revision));
+        var sentAt = Assert.IsType<DateTimeOffset>(sent.SentAt);
+        using var frozen = await client.PatchAsJsonAsync(path, new UpdateOfferRequest(4, start), Json, cancellation);
+        Assert.Equal(HttpStatusCode.Conflict, frozen.StatusCode);
+        Authorize(client, candidate);
+        using var mine = await client.GetAsync($"/api/v1/me/offers?applicationId={application.Id}&status=sent&pageSize=1", cancellation);
+        var item = Assert.Single((await ReadAsync<PagedResult<CandidateOfferDetail>>(mine, cancellation)).Items);
+        Assert.Equal((offer.Id, sentAt, terms.Conditions), (item.Id, item.SentAt, item.Conditions));
+        using var candidateDetail = await client.GetAsync(path, cancellation);
+        Assert.Equal(HttpStatusCode.OK, candidateDetail.StatusCode);
+        var body = await candidateDetail.Content.ReadFromJsonAsync<JsonElement>(cancellation);
+        Assert.Equal(42_000_000, body.GetProperty("compensationMinor").GetInt64());
+        Assert.False(body.TryGetProperty("lastApproval", out _));
+        Assert.False(body.TryGetProperty("template", out _));
+        using var timeline = await client.GetAsync($"{path}/versions", cancellation);
+        Assert.Equal(HttpStatusCode.NotFound, timeline.StatusCode);
+        Authorize(client, other);
+        using var wrongRecipient = await client.GetAsync(path, cancellation);
+        Assert.Equal(HttpStatusCode.NotFound, wrongRecipient.StatusCode);
+        using var foreignList = await client.GetAsync("/api/v1/me/offers", cancellation);
+        Assert.Empty((await ReadAsync<PagedResult<CandidateOfferDetail>>(foreignList, cancellation)).Items);
+
+        clock.Advance(TimeSpan.FromMinutes(4));
+        Authorize(client, candidate);
+        using var expired = await client.GetAsync("/api/v1/me/offers?status=expired", cancellation);
+        Assert.Equal(OfferStatus.Expired, Assert.Single((await ReadAsync<PagedResult<CandidateOfferDetail>>(expired, cancellation)).Items).Status);
+        Authorize(client, hr);
+        using var staffExpired = await client.GetAsync("/api/v1/offers?status=expired", cancellation);
+        Assert.Equal(OfferStatus.Expired, Assert.Single((await ReadAsync<PagedResult<StaffOfferDetail>>(staffExpired, cancellation)).Items).Status);
+        var replacement = await CreateDraftAsync(draft with { ExpiresAt = clock.GetUtcNow().AddHours(1) });
+        Assert.NotEqual(offer.Id, replacement.Id);
+        Authorize(client, candidate);
+        using var saved = await client.GetAsync(path, cancellation);
+        Assert.Equal(5, (await ReadAsync<CandidateOfferDetail>(saved, cancellation)).Version);
+        await using var scope = factory.Services.CreateAsyncScope();
+        var database = scope.ServiceProvider.GetRequiredService<SmartHireDbContext>();
+        Assert.Equal(1, await database.SecurityEvents.CountAsync(row => row.UserId == hr.User.Id && row.Code == "offer_sent", cancellation));
+
+        async Task<StaffOfferDetail> CreateDraftAsync(CreateOfferRequest request)
+        {
+            using var message = new HttpRequestMessage(HttpMethod.Post, "/api/v1/offers") { Content = JsonContent.Create(request, options: Json) };
+            message.Headers.Add("Idempotency-Key", Guid.NewGuid().ToString());
+            using var response = await client.SendAsync(message, cancellation);
+            return await ReadAsync<StaffOfferDetail>(response, cancellation);
+        }
+    }
+
     private sealed class AdvancingClock : TimeProvider
     {
         private long offsetTicks;

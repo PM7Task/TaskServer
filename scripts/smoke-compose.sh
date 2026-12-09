@@ -467,6 +467,13 @@ curl --fail --silent --show-error -H "Authorization: Bearer $manager_token" -H '
   jq -e '.status == "approved" and .version == 7 and .revision == 3 and .lastApproval.action == "approved"' >/dev/null
 code="$(curl --silent --show-error -H "Authorization: Bearer $candidate_token" --output /dev/null --write-out '%{http_code}' "$offer_path")"
 test "$code" = 404
+curl --fail --silent --show-error -H "Authorization: Bearer $replacement_token" -H 'Content-Type: application/json' \
+  --data-binary '{"version":7}' "$offer_path/send" |
+  jq -e '.status == "sent" and .version == 8 and .revision == 3 and .sentAt != null' >/dev/null
+curl --fail --silent --show-error -H "Authorization: Bearer $candidate_token" "$base/api/v1/me/offers?status=sent" |
+  jq -e --arg id "$offer_draft_id" 'any(.items[]; .id == $id and .status == "sent")' >/dev/null
+curl --fail --silent --show-error -H "Authorization: Bearer $candidate_token" "$offer_path" |
+  jq -e '.compensationMinor == 47000000 and .conditions == "Synthetic corrected conditions" and (has("lastApproval") | not)' >/dev/null
 
 assessment_due="$(date -u -d '+2 hours' +%FT%TZ)"
 assessment_id="$(jq -nc --arg application "$interview_application" --arg template "$assessment_template" --arg due "$assessment_due" \

@@ -7,6 +7,7 @@ using SmartHire.Api.Errors;
 using SmartHire.Api.Health;
 using SmartHire.Api.Identity;
 using SmartHire.Api.Interviews;
+using SmartHire.Api.Offers;
 using SmartHire.Application.Identity;
 using SmartHire.Infrastructure.Applications;
 using SmartHire.Infrastructure.Identity;
@@ -37,6 +38,7 @@ builder.Services.AddOpenApi(options => options.AddDocumentTransformer<AuthOpenAp
     .AddOperationTransformer(ApplicationOpenApi.DescribeDetailAsync)
     .AddOperationTransformer(InterviewOpenApi.DescribeDetailAsync)
     .AddOperationTransformer(AssessmentOpenApi.DescribeDetailAsync)
+    .AddOperationTransformer(OfferOpenApi.DescribeDetailAsync)
     .AddSchemaTransformer(AuthOpenApiTransformer.DescribeProblemDetails));
 
 await using var app = builder.Build();

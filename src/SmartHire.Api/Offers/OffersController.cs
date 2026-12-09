@@ -7,6 +7,7 @@ using SmartHire.Api.Organizations;
 using SmartHire.Application.Common;
 using SmartHire.Application.Identity;
 using SmartHire.Application.Offers;
+using SmartHire.Domain.Identity;
 using SmartHire.Domain.Offers;
 
 namespace SmartHire.Api.Offers;
@@ -34,8 +35,29 @@ public sealed class OffersController(IOffers offers) : ControllerBase
     [HttpGet("{id:guid}")]
     [ProducesResponseType<StaffOfferDetail>(StatusCodes.Status200OK)]
     [ProducesResponseType<ProblemDetails>(StatusCodes.Status404NotFound)]
-    public Task<IActionResult> Detail(Guid id, CancellationToken cancellationToken) =>
-        ForActorAsync(actor => offers.GetAsync(actor, id, cancellationToken));
+    public async Task<IActionResult> Detail(Guid id, CancellationToken cancellationToken)
+    {
+        var actor = JwtAccessTokens.GetActor(User);
+        if (actor is null)
+        {
+            return Unauthorized();
+        }
+
+        return actor.Role == UserRole.Candidate
+            ? ToHttp(await offers.GetCandidateAsync(actor, id, cancellationToken))
+            : ToHttp(await offers.GetAsync(actor, id, cancellationToken));
+    }
+
+    [HttpGet("/api/v1/me/offers")]
+    [ProducesResponseType<PagedResult<CandidateOfferDetail>>(StatusCodes.Status200OK)]
+    public Task<IActionResult> MyOffers(CancellationToken cancellationToken,
+        [FromQuery, Range(1, int.MaxValue)] int page = PageRequest.DefaultPage,
+        [FromQuery, Range(1, PageRequest.MaxPageSize)] int pageSize = PageRequest.DefaultPageSize,
+        [FromQuery] Guid? applicationId = null, [FromQuery] OfferStatus? status = null, [FromQuery] string? sort = null) =>
+        sort is null or "-updatedAt" or "updatedAt"
+            ? ForActorAsync(actor => offers.ListCandidateAsync(actor, new OfferQuery(new PageRequest { Page = page, PageSize = pageSize },
+                applicationId, status, sort == "updatedAt"), cancellationToken))
+            : Task.FromResult<IActionResult>(ApiProblemDetails.ForCode(this, StatusCodes.Status400BadRequest, "invalid_sort"));
 
     [HttpGet("{id:guid}/versions")]
     [ProducesResponseType<PagedResult<OfferRevisionDetail>>(StatusCodes.Status200OK)]
@@ -94,6 +116,13 @@ public sealed class OffersController(IOffers offers) : ControllerBase
     [ProducesResponseType<ProblemDetails>(StatusCodes.Status409Conflict)]
     public Task<IActionResult> RejectApproval(Guid id, RejectOfferApprovalRequest request, CancellationToken cancellationToken) =>
         ForActorAsync(actor => offers.RejectApprovalAsync(actor, id, request, cancellationToken));
+
+    [HttpPost("{id:guid}/send")]
+    [ProducesResponseType<StaffOfferDetail>(StatusCodes.Status200OK)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status404NotFound)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status409Conflict)]
+    public Task<IActionResult> Send(Guid id, OfferApprovalRequest request, CancellationToken cancellationToken) =>
+        ForActorAsync(actor => offers.SendAsync(actor, id, request, cancellationToken));
 
     private async Task<IActionResult> ForActorAsync<T>(Func<SessionActor, Task<Result<T>>> run)
     {
