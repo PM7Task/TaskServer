@@ -474,6 +474,25 @@ curl --fail --silent --show-error -H "Authorization: Bearer $candidate_token" "$
   jq -e --arg id "$offer_draft_id" 'any(.items[]; .id == $id and .status == "sent")' >/dev/null
 curl --fail --silent --show-error -H "Authorization: Bearer $candidate_token" "$offer_path" |
   jq -e '.compensationMinor == 47000000 and .conditions == "Synthetic corrected conditions" and (has("lastApproval") | not)' >/dev/null
+response_key="$(cat /proc/sys/kernel/random/uuid)"
+accept_offer() {
+  curl --fail --silent --show-error -H "Authorization: Bearer $candidate_token" -H 'Content-Type: application/json' \
+    -H "Idempotency-Key: $response_key" --data-binary '{"version":8,"decision":"accept"}' "$offer_path/respond"
+}
+offer_receipt="$(accept_offer)"
+jq -e '.status == "accepted" and .version == 9 and .onboardingId != null' <<<"$offer_receipt" >/dev/null
+test "$(accept_offer)" = "$offer_receipt"
+verify_offer_notice() {
+  curl --fail --silent --show-error -H "Authorization: Bearer $replacement_token" "$base/api/v1/notifications" |
+    jq -e --arg id "$interview_application" '[.items[] | select(.entityId == $id and .type == "offerResponded")] | length == 1' >/dev/null
+}
+for attempt in {1..20}; do
+  if verify_offer_notice; then
+    break
+  fi
+  sleep 1
+done
+verify_offer_notice
 
 assessment_due="$(date -u -d '+2 hours' +%FT%TZ)"
 assessment_id="$(jq -nc --arg application "$interview_application" --arg template "$assessment_template" --arg due "$assessment_due" \

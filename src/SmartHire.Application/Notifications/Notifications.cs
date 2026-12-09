@@ -3,7 +3,7 @@ using SmartHire.Application.Identity;
 
 namespace SmartHire.Application.Notifications;
 
-public enum NotificationKind { NewApplication, ApplicationStatusChanged, InterviewReminder }
+public enum NotificationKind { NewApplication, ApplicationStatusChanged, InterviewReminder, OfferResponded }
 
 public sealed record Notification(Guid Id, NotificationKind Type, string Title, string Body, string EntityType, Guid? EntityId,
     DateTimeOffset CreatedAt, DateTimeOffset? ReadAt);

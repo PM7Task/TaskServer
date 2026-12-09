@@ -3,6 +3,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using SmartHire.Infrastructure.Interviews;
+using SmartHire.Infrastructure.Offers;
 
 namespace SmartHire.Infrastructure.Applications;
 
@@ -12,6 +13,7 @@ public static class ApplicationOutboxServices
     {
         services.AddScoped<ApplicationOutboxProcessor>();
         services.AddScoped<InterviewReminderProcessor>();
+        services.AddScoped<OfferResponseNotifier>();
         return services.AddHostedService<ApplicationOutboxWorker>();
     }
 }
@@ -34,7 +36,8 @@ internal sealed partial class ApplicationOutboxWorker(IServiceScopeFactory scope
                 await using var scope = scopes.CreateAsyncScope();
                 var applicationMessage = await scope.ServiceProvider.GetRequiredService<ApplicationOutboxProcessor>().ProcessOneAsync(stoppingToken);
                 var interviewReminder = await scope.ServiceProvider.GetRequiredService<InterviewReminderProcessor>().ProcessOneAsync(stoppingToken);
-                if (applicationMessage || interviewReminder)
+                var offerResponse = await scope.ServiceProvider.GetRequiredService<OfferResponseNotifier>().ProcessOneAsync(stoppingToken);
+                if (applicationMessage || interviewReminder || offerResponse)
                 {
                     continue;
                 }

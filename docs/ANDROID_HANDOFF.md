@@ -347,7 +347,15 @@ HR и администраторы активной организации чи�
 
 Назначенный HR отправляет одобренную редакцию через `POST /api/v1/offers/{id}/send` с `{version}`. Нужен активный отклик с аккаунтом кандидата. Ответ 200 содержит `status: "sent"`, `sentAt` в UTC и новую версию карточки. Редакция и условия сохраняются. Просроченные условия при отправке дают 409 `invalid_transition`.
 
-Кандидат читает свои офферы через `GET /api/v1/me/offers` с параметрами `page`, `pageSize`, `applicationId`, `status` и `sort`. `GET /api/v1/offers/{id}` отдаёт ему `id,applicationId,version,revision,status,compensationMinor,currency,conditions,startDate,expiresAt,sentAt,allowedActions`. Доставка выполняется в личный кабинет. При достижении `expiresAt` статус в списке и карточке становится `expired`. Ответ кандидата относится к следующему срезу.
+Кандидат читает свои офферы через `GET /api/v1/me/offers` с параметрами `page`, `pageSize`, `applicationId`, `status` и `sort`. `GET /api/v1/offers/{id}` отдаёт ему `id,applicationId,version,revision,status,compensationMinor,currency,conditions,startDate,expiresAt,sentAt,allowedActions`. Доставка выполняется в личный кабинет. При достижении `expiresAt` статус в списке и карточке становится `expired`.
+
+### Ответ на оффер
+
+Кандидат вызывает `POST /api/v1/offers/{id}/respond` с заголовком `Idempotency-Key` (UUID) и телом `{version,decision,reason?}`. Поддерживаются `accept` и `decline`. Для отказа требуется причина. Кнопку ответа показывайте при наличии `respond` в `allowedActions`.
+
+Ответ 200 содержит `offerId,version,revision,status,respondedAt,reason,onboardingId`. При принятии `status` равен `accepted`, а `onboardingId` указывает на созданную запись адаптации в статусе `planned`. При отказе статус — `declined`, а идентификатор адаптации равен `null`. Используйте исходный ключ и те же данные при повторе в течение 24 часов. Повтор возвращает прежний результат, изменение payload с тем же ключом — 409 `idempotency_conflict`. Просроченный оффер возвращает 409 `invalid_transition`.
+
+В служебной карточке появляется `response:{decision,respondedAt,reason}`. Назначенный HR получает уведомление `offerResponded` со ссылкой на отклик. Подтверждение выхода и чек-лист адаптации относятся к BE-019.
 
 ### Входящие уведомления
 

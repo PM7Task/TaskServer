@@ -17,7 +17,7 @@ internal sealed record ApplicationOutboxMessage(Guid Id, Guid OrganizationId, Gu
     public DateTimeOffset? DeadLetteredAt { get; set; }
 }
 
-internal enum ApplicationNotificationType { NewApplication, ApplicationStatusChanged, InterviewReminder }
+internal enum ApplicationNotificationType { NewApplication, ApplicationStatusChanged, InterviewReminder, OfferResponded }
 
 internal sealed record StoredApplicationNotification(Guid Id, Guid OrganizationId, Guid ApplicationId, Guid UserId, Guid? MembershipId,
     ApplicationNotificationType Type, ApplicationStage Stage, DateTimeOffset CreatedAt)

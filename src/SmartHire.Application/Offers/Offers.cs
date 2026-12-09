@@ -29,12 +29,21 @@ public sealed record OfferApprovalRequest([Range(1, int.MaxValue)] int Version);
 public sealed record RejectOfferApprovalRequest([Range(1, int.MaxValue)] int Version,
     [Required, StringLength(1000), RegularExpression(@"[^\x00]+")] string Reason);
 
+[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
+public sealed record OfferResponseRequest([Range(1, int.MaxValue)] int Version, [Required] OfferDecision? Decision,
+    [StringLength(1000), RegularExpression(@"[^\x00]+")] string? Reason = null);
+
+public sealed record OfferResponseReceipt(Guid OfferId, int Version, int Revision, OfferStatus Status, DateTimeOffset RespondedAt,
+    string? Reason, Guid? OnboardingId);
+public sealed record OfferResponseDetail(OfferDecision Decision, DateTimeOffset RespondedAt, string? Reason);
+
 public sealed record OfferApprovalDetail(int Version, int Revision, OfferApprovalAction Action, Guid AuthorMembershipId, DateTimeOffset OccurredAt,
     string? Reason);
 
 public sealed record StaffOfferDetail(Guid Id, Guid ApplicationId, int Version, int Revision, OfferStatus Status,
     long CompensationMinor, string Currency, string Conditions, DateOnly StartDate, DateTimeOffset? ExpiresAt,
-    string[] AllowedActions, OfferTemplateReference? Template, OfferApprovalDetail? LastApproval = null, DateTimeOffset? SentAt = null);
+    string[] AllowedActions, OfferTemplateReference? Template, OfferApprovalDetail? LastApproval = null, DateTimeOffset? SentAt = null,
+    OfferResponseDetail? Response = null);
 
 public sealed record CandidateOfferDetail(Guid Id, Guid ApplicationId, int Version, int Revision, OfferStatus Status,
     long CompensationMinor, string Currency, string Conditions, DateOnly StartDate, DateTimeOffset? ExpiresAt,
@@ -58,4 +67,6 @@ public interface IOffers
     Task<Result<StaffOfferDetail>> SendAsync(SessionActor actor, Guid id, OfferApprovalRequest request, CancellationToken cancellationToken);
     Task<Result<PagedResult<CandidateOfferDetail>>> ListCandidateAsync(SessionActor actor, OfferQuery query, CancellationToken cancellationToken);
     Task<Result<CandidateOfferDetail>> GetCandidateAsync(SessionActor actor, Guid id, CancellationToken cancellationToken);
+    Task<Result<OfferResponseReceipt>> RespondAsync(SessionActor actor, Guid id, OfferResponseRequest request, Guid key,
+        CancellationToken cancellationToken);
 }

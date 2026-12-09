@@ -124,6 +124,13 @@ public sealed class OffersController(IOffers offers) : ControllerBase
     public Task<IActionResult> Send(Guid id, OfferApprovalRequest request, CancellationToken cancellationToken) =>
         ForActorAsync(actor => offers.SendAsync(actor, id, request, cancellationToken));
 
+    [HttpPost("{id:guid}/respond")]
+    [ProducesResponseType<OfferResponseReceipt>(StatusCodes.Status200OK)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status404NotFound)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status409Conflict)]
+    public Task<IActionResult> Respond(Guid id, OfferResponseRequest request, [FromHeader(Name = "Idempotency-Key"), Required] Guid? key,
+        CancellationToken cancellationToken) => ForActorAsync(actor => offers.RespondAsync(actor, id, request, key!.Value, cancellationToken));
+
     private async Task<IActionResult> ForActorAsync<T>(Func<SessionActor, Task<Result<T>>> run)
     {
         var actor = JwtAccessTokens.GetActor(User);

@@ -3,6 +3,7 @@ using SmartHire.Domain.Common;
 namespace SmartHire.Domain.Offers;
 
 public enum OfferApprovalAction { Submitted, Approved, Rejected }
+public enum OfferDecision { Accept, Decline }
 
 public sealed class Offer(Guid id, Guid organizationId, Guid applicationId, DateTimeOffset createdAt)
 {
@@ -74,6 +75,23 @@ public sealed class Offer(Guid id, Guid organizationId, Guid applicationId, Date
         }
 
         Status = OfferStatus.Expired;
+        Version = checked(Version + 1);
+        UpdatedAt = now;
+    }
+
+    public void Respond(OfferDecision decision, DateTimeOffset? expiresAt, DateTimeOffset now)
+    {
+        if (StatusAt(expiresAt, now) != OfferStatus.Sent)
+        {
+            throw new InvalidOperationException("Only a current, unexpired offer can receive a response.");
+        }
+
+        Status = decision switch
+        {
+            OfferDecision.Accept => OfferStatus.Accepted,
+            OfferDecision.Decline => OfferStatus.Declined,
+            _ => throw new ArgumentOutOfRangeException(nameof(decision))
+        };
         Version = checked(Version + 1);
         UpdatedAt = now;
     }

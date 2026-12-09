@@ -26,6 +26,7 @@ using SmartHire.Domain.Candidates;
 using SmartHire.Domain.Identity;
 using SmartHire.Domain.Interviews;
 using SmartHire.Domain.Offers;
+using SmartHire.Domain.Onboarding;
 using SmartHire.Domain.Organizations;
 using SmartHire.Domain.Vacancies;
 using SmartHire.Infrastructure.Identity;
@@ -4039,6 +4040,118 @@ public sealed class AccountWorkflowTests
             message.Headers.Add("Idempotency-Key", Guid.NewGuid().ToString());
             using var response = await client.SendAsync(message, cancellation);
             return await ReadAsync<StaffOfferDetail>(response, cancellation);
+        }
+    }
+
+    [Fact(SkipUnless = nameof(DatabaseAvailable), Skip = "Requires Docker or a disposable PostgreSQL instance.")]
+    public async Task OfferResponsesAreIdempotentAndOnlyAcceptanceCreatesOnboarding()
+    {
+        var cancellation = TestContext.Current.CancellationToken;
+        await using var postgres = await PostgresTestDatabase.StartAsync(cancellation);
+        using var mailbox = new TestMailbox();
+        await using var host = new WebApplicationFactory<Program>();
+        await using var configured = Configure(host, postgres, mailbox);
+        var clock = new AdvancingClock();
+        await using var factory = configured.WithWebHostBuilder(builder =>
+            builder.ConfigureServices(services => services.AddSingleton<TimeProvider>(clock)));
+        var password = Password();
+        await PrepareAsync(factory, password, cancellation);
+        using var client = factory.CreateClient();
+        var candidate = await LoginAsync(client, "candidate@example.invalid", password, cancellation);
+        var hr = await LoginAsync(client, "hr@example.invalid", password, cancellation);
+        var manager = await LoginAsync(client, "manager@example.invalid", password, cancellation);
+        using var registration = await client.PostAsJsonAsync("/api/v1/auth/register",
+            new RegisterRequest("other-response@example.invalid", password, "Another candidate"), Json, cancellation);
+        var other = await ReadAsync<AuthResponse>(registration, cancellation);
+        var vacancy = await CreatePublishedVacancyAsync(client, hr, manager, cancellation);
+        Authorize(client, candidate);
+        using var applied = await SubmitApplicationAsync(client, new ApplyForVacancyRequest(vacancy.Id), Guid.NewGuid(), cancellation);
+        var application = await ReadAsync<CandidateApplicationDetail>(applied, cancellation);
+        var start = DateOnly.FromDateTime(clock.GetUtcNow().UtcDateTime).AddDays(7);
+        await using var scope = factory.Services.CreateAsyncScope();
+        var database = scope.ServiceProvider.GetRequiredService<SmartHireDbContext>();
+        var expired = await SendOfferAsync(clock.GetUtcNow().AddMinutes(2));
+        clock.Advance(TimeSpan.FromMinutes(3));
+        Authorize(client, candidate);
+        using var late = await ReplyAsync(expired.Id, new OfferResponseRequest(expired.Version, OfferDecision.Accept), Guid.NewGuid());
+        Assert.Equal("invalid_transition", (await late.Content.ReadFromJsonAsync<JsonElement>(cancellation)).GetProperty("code").GetString());
+
+        var first = await SendOfferAsync(null);
+        Authorize(client, candidate);
+        using var noReason = await ReplyAsync(first.Id, new OfferResponseRequest(first.Version, OfferDecision.Decline), Guid.NewGuid());
+        Assert.Equal(HttpStatusCode.BadRequest, noReason.StatusCode);
+        using var declined = await ReplyAsync(first.Id, new OfferResponseRequest(first.Version, OfferDecision.Decline, " Different timing "), Guid.NewGuid());
+        var declinedReceipt = await ReadAsync<OfferResponseReceipt>(declined, cancellation);
+        Assert.Equal(OfferStatus.Declined, declinedReceipt.Status);
+        Assert.Equal("Different timing", declinedReceipt.Reason);
+        Assert.Null(declinedReceipt.OnboardingId);
+        Assert.Empty(await database.Set<Onboarding>().AsNoTracking().ToArrayAsync(cancellation));
+        Authorize(client, hr);
+        using var declinedDetail = await client.GetAsync($"/api/v1/offers/{first.Id}", cancellation);
+        Assert.Equal("Different timing", (await ReadAsync<StaffOfferDetail>(declinedDetail, cancellation)).Response!.Reason);
+
+        var second = await SendOfferAsync(null);
+        var response = new OfferResponseRequest(second.Version, OfferDecision.Accept);
+        var key = Guid.NewGuid();
+        Authorize(client, other);
+        using var forbidden = await ReplyAsync(second.Id, response, key);
+        Assert.Equal(HttpStatusCode.NotFound, forbidden.StatusCode);
+        Authorize(client, hr);
+        using var hrResponse = await ReplyAsync(second.Id, response, key);
+        Assert.Equal(HttpStatusCode.Forbidden, hrResponse.StatusCode);
+        Authorize(client, candidate);
+        using var stale = await ReplyAsync(second.Id, response with { Version = second.Version - 1 }, key);
+        Assert.Equal(HttpStatusCode.Conflict, stale.StatusCode);
+        var replies = await Task.WhenAll(ReplyAsync(second.Id, response, key), ReplyAsync(second.Id, response, key));
+        using var accepted = replies[0];
+        using var replayed = replies[1];
+        var receipt = await ReadAsync<OfferResponseReceipt>(accepted, cancellation);
+        Assert.Equal(receipt, await ReadAsync<OfferResponseReceipt>(replayed, cancellation));
+        Assert.Equal((OfferStatus.Accepted, second.Version + 1, second.Revision), (receipt.Status, receipt.Version, receipt.Revision));
+        var onboarding = Assert.Single(await database.Set<Onboarding>().AsNoTracking().ToArrayAsync(cancellation));
+        Assert.Equal(receipt.OnboardingId, onboarding.Id);
+        Assert.Equal((second.Id, application.Id, start, OnboardingStatus.Planned),
+            (onboarding.OfferId, onboarding.ApplicationId, onboarding.StartDate, onboarding.Status));
+        using var conflict = await ReplyAsync(second.Id, response with { Decision = OfferDecision.Decline, Reason = "Changed response" }, key);
+        Assert.Equal("idempotency_conflict", (await conflict.Content.ReadFromJsonAsync<JsonElement>(cancellation)).GetProperty("code").GetString());
+        using var auditScope = await client.GetAsync($"/api/v1/applications/{application.Id}", cancellation);
+        Assert.Equal(ApplicationStage.New, (await ReadAsync<CandidateApplicationDetail>(auditScope, cancellation)).CanonicalStage);
+        Assert.Equal(1, await database.SecurityEvents.CountAsync(row => row.UserId == candidate.User.Id && row.Code == "offer_accepted", cancellation));
+        var pending = await database.Database.SqlQuery<int>($"""
+            SELECT count(*)::int AS "Value" FROM offer_responses WHERE offer_id = {second.Id} AND notified_at IS NULL
+            """).SingleAsync(cancellation);
+        Assert.Equal(1, pending);
+
+        async Task<StaffOfferDetail> SendOfferAsync(DateTimeOffset? expiresAt)
+        {
+            var terms = new OfferTermsRequest(45_000_000, "KZT", "Employment conditions");
+            Authorize(client, hr);
+            using var create = new HttpRequestMessage(HttpMethod.Post, "/api/v1/offers")
+            {
+                Content = JsonContent.Create(new CreateOfferRequest(application.Id, start, expiresAt, Terms: terms), options: Json)
+            };
+            create.Headers.Add("Idempotency-Key", Guid.NewGuid().ToString());
+            using var created = await client.SendAsync(create, cancellation);
+            var offer = await ReadAsync<StaffOfferDetail>(created, cancellation);
+            var path = $"/api/v1/offers/{offer.Id}";
+            using var submitted = await client.PostAsJsonAsync($"{path}/submit", new OfferApprovalRequest(1), Json, cancellation);
+            Assert.Equal(HttpStatusCode.OK, submitted.StatusCode);
+            Authorize(client, manager);
+            using var approved = await client.PostAsJsonAsync($"{path}/approve", new OfferApprovalRequest(2), Json, cancellation);
+            Assert.Equal(HttpStatusCode.OK, approved.StatusCode);
+            Authorize(client, hr);
+            using var sent = await client.PostAsJsonAsync($"{path}/send", new OfferApprovalRequest(3), Json, cancellation);
+            return await ReadAsync<StaffOfferDetail>(sent, cancellation);
+        }
+
+        async Task<HttpResponseMessage> ReplyAsync(Guid id, OfferResponseRequest payload, Guid idempotencyKey)
+        {
+            using var message = new HttpRequestMessage(HttpMethod.Post, $"/api/v1/offers/{id}/respond")
+            {
+                Content = JsonContent.Create(payload, options: Json)
+            };
+            message.Headers.Add("Idempotency-Key", idempotencyKey.ToString());
+            return await client.SendAsync(message, cancellation);
         }
     }
 
