@@ -7,11 +7,17 @@ services:
       ASPNETCORE_ENVIRONMENT: Development
       ConnectionStrings__Postgres: ${SMARTHIRE_POSTGRES_CONNECTION:?Set the API connection string in .env}
       Auth__SigningKey: ${AUTH_SIGNING_KEY:-}
+      Documents__Storage__Endpoint: http://storage:7070
+      Documents__Storage__Bucket: smarthire-documents
+      Documents__Storage__AccessKey: ${STORAGE_ACCESS_KEY:?Set a local S3 access key in .env}
+      Documents__Storage__SecretKey: ${STORAGE_SECRET_KEY:?Set a local S3 secret key in .env}
     ports:
       - "127.0.0.1:${SMARTHIRE_HTTP_PORT:-5080}:8080"
     depends_on:
       postgres:
         condition: service_healthy
+      storage-init:
+        condition: service_completed_successfully
 
   postgres:
     image: postgres:17.12-alpine
@@ -52,6 +58,28 @@ services:
     image: clamav/clamav:1.5.5
     volumes:
       - scanner_signatures:/var/lib/clamav
+
+  storage-init:
+    image: curlimages/curl:8.23.0
+    depends_on:
+      - storage
+    environment:
+      STORAGE_ACCESS_KEY: ${STORAGE_ACCESS_KEY:?Set a local S3 access key in .env}
+      STORAGE_SECRET_KEY: ${STORAGE_SECRET_KEY:?Set a local S3 secret key in .env}
+    entrypoint: ["/bin/sh", "-ec"]
+    command:
+      - |
+        signed_curl() {
+          curl --silent --show-error --retry 15 --retry-connrefused --retry-delay 1 --max-time 10 \
+            --aws-sigv4 'aws:amz:us-east-1:s3' --user "$$STORAGE_ACCESS_KEY:$$STORAGE_SECRET_KEY" "$$@"
+        }
+        bucket=http://storage:7070/smarthire-documents
+        code="$$(signed_curl --head --output /dev/null --write-out '%{http_code}' "$$bucket")"
+        case "$$code" in
+          200) ;;
+          404) signed_curl --fail --request PUT "$$bucket" ;;
+          *) printf 'S3 bucket check failed with HTTP %s\n' "$$code" >&2; exit 1 ;;
+        esac
 
 volumes:
   postgres_data:

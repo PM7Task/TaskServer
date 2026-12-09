@@ -24,6 +24,7 @@ public sealed class StoredSecurityEvent
     public Guid? UserId { get; init; }
     public Guid? SessionId { get; init; }
     public Guid? OrganizationId { get; init; }
+    public Guid? ResourceId { get; init; }
     public required string Code { get; init; }
     public bool Succeeded { get; init; }
     public string? TraceId { get; init; }

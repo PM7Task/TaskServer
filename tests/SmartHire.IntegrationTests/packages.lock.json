@@ -47,6 +47,20 @@
           "xunit.v3.mtp-v1": "[3.2.2]"
         }
       },
+      "AWSSDK.Core": {
+        "type": "Transitive",
+        "resolved": "4.1.2",
+        "contentHash": "AGRWhHs2x2m8f7DdghQ28whJ8zPFljwpFFJgNkKzuN3g2aXy3CuFZay/ewGuTSYkEL1lk+U5XgOIvMqaOW++Ag==",
+        "dependencies": {
+          "AWSSDK.Extensions.Numerics": "[4.1.0, 5.0.0)",
+          "System.IO.Hashing": "11.0.0"
+        }
+      },
+      "AWSSDK.Extensions.Numerics": {
+        "type": "Transitive",
+        "resolved": "4.1.0",
+        "contentHash": "hhoiXT1aUyVgIiQbQoqG3L1EEneqXDh2GKyH5izUlO6Rzi9GAAi8S6mlLiVwow23+EGg77zHjdmUi+ia3RSUTg=="
+      },
       "BouncyCastle.Cryptography": {
         "type": "Transitive",
         "resolved": "2.7.0",
@@ -639,6 +653,11 @@
           "Microsoft.IdentityModel.Tokens": "8.19.2"
         }
       },
+      "System.IO.Hashing": {
+        "type": "Transitive",
+        "resolved": "11.0.0",
+        "contentHash": "U+Bv2qCYt6eONi+arSP0QIp4uTO6os6uceBsqiAwruZ+Wo2HrRhO/0tj38M9URJtS+4DhAtT3ka2TGNFYsnhyQ=="
+      },
       "Testcontainers": {
         "type": "Transitive",
         "resolved": "4.17.0",
@@ -740,10 +759,20 @@
       "smarthire.infrastructure": {
         "type": "Project",
         "dependencies": {
+          "AWSSDK.S3": "[4.1.4.1, )",
           "Microsoft.AspNetCore.Identity.EntityFrameworkCore": "[10.0.15, )",
           "Microsoft.Extensions.Hosting.Abstractions": "[10.0.15, )",
           "Npgsql.EntityFrameworkCore.PostgreSQL": "[10.0.4, )",
           "SmartHire.Application": "[1.0.0, )"
+        }
+      },
+      "AWSSDK.S3": {
+        "type": "CentralTransitive",
+        "requested": "[4.1.4.1, )",
+        "resolved": "4.1.4.1",
+        "contentHash": "7BE9TbQuynQL9JZmqjGQFVSBT7cIIfcD/Da9Sa89aapFlNSfgS1i65wE9MQ4FGlKHjPFxp5n9AN+tPZSHQDXvw==",
+        "dependencies": {
+          "AWSSDK.Core": "[4.1.2, 5.0.0)"
         }
       },
       "Microsoft.AspNetCore.Authentication.JwtBearer": {

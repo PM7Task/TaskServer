@@ -363,6 +363,20 @@ HR и администраторы активной организации чи�
 
 `POST /api/v1/offers/{id}/withdraw` принимает `{version,reason}` и возвращает карточку со статусом `withdrawn`. Причина обязательна и доступна в служебной карточке как `withdrawalReason`. Оффер, который уже получил ответ или истёк, возвращает 409 `invalid_transition`. В служебной истории `/offers/{id}/versions` поле `sentAt` показывает, какие редакции были отправлены.
 
+## Приватная загрузка резюме (BE-017)
+
+Кандидат отправляет `POST /api/v1/documents` с JWT и полями `file`, `purpose=resume`, `ownerId`. Последнее поле содержит `user.id` из ответа `GET /api/v1/me`. Поддерживаются PDF, DOCX, JPEG и PNG размером до 10 МиБ включительно. Формат определяется по расширению и содержимому.
+
+```bash
+curl -H "Authorization: Bearer $ACCESS_TOKEN" \
+  -F "file=@resume.pdf" -F "purpose=resume" -F "ownerId=$USER_ID" \
+  "$BASE_URL/api/v1/documents"
+```
+
+Ответ 201 содержит `id,fileName,mediaType,size,scanStatus,createdAt,purpose` и заголовок `Location`. `size` измеряется в байтах. Владелец читает карточку по `GET /api/v1/documents/{id}` и список по `GET /api/v1/me/documents?page=1&pageSize=20`. Чужая карточка возвращает 404, попытка загрузить файл за другого пользователя или из служебного контекста — 403. Превышение лимита даёт 413, отклонённое расширение или сигнатура — 415, недоступность хранилища — 503.
+
+Текущая версия возвращает `scanStatus: "pending"` для всех файлов. Скачивание и удаление появятся после подключения сканера и проверки жизненного цикла. Используйте синтетические файлы для проверки этого среза.
+
 ### Входящие уведомления
 
 `GET /api/v1/notifications?page=1&pageSize=20` с токеном возвращает `{items,page,pageSize,total}`. Элемент содержит `id`, `type`, `title`, `body`, `entityType`, `entityId`, `createdAt` и `readAt`. Список отсортирован от новых сообщений к старым и учитывает контекст токена.

@@ -18,7 +18,7 @@ dotnet run --project src/SmartHire.Api --no-build --urls http://127.0.0.1:5080
 ## Запуск PostgreSQL и зависимостей
 
 1. Скопируйте `.env.example` в `.env`. Заполните локальные пароли и ключи. Для API в Compose укажите `Host=postgres` в строке подключения.
-2. Выполните `docker compose config --quiet` и `docker compose up -d --build`. Compose публикует API и PostgreSQL на loopback. Redis, S3-хранилище и ClamAV доступны в сети Compose.
+2. Выполните `docker compose config --quiet` и `docker compose up -d --build`. Compose публикует API и PostgreSQL на loopback. Redis, S3-хранилище и ClamAV доступны в сети Compose. Одноразовый сервис `storage-init` создаёт приватную корзину `smarthire-documents` перед стартом API.
 3. Передайте в терминал `ConnectionStrings__Postgres` для той же БД с `Host=127.0.0.1`. Примените миграции отдельной командой на предназначенной для проекта базе.
 
 ```powershell
@@ -28,6 +28,8 @@ Invoke-WebRequest http://127.0.0.1:5080/health/ready
 ```
 
 Для локального запуска API без Compose используется та же переменная окружения. Состояние схемы описано в [документации PostgreSQL](docs/database-schema.md).
+
+Для загрузки резюме без Compose подготовьте приватную S3-совместимую корзину и передайте `Documents__Storage__Endpoint`, `Documents__Storage__Bucket`, `Documents__Storage__AccessKey`, `Documents__Storage__SecretKey` через окружение или user-secrets. При необходимости задайте `Documents__Storage__Region` (по умолчанию `us-east-1`). Используйте HTTPS для удалённого хранилища. При отсутствии настройки или доступа загрузка возвращает 503.
 
 ## Проверки
 

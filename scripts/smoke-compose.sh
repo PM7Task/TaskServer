@@ -16,8 +16,11 @@ export STORAGE_SECRET_KEY="$(openssl rand -hex 24)"
 export AUTH_SIGNING_KEY="$(openssl rand -base64 48)"
 demo_password="Aa1!$(openssl rand -hex 24)"
 base="http://127.0.0.1:$SMARTHIRE_HTTP_PORT"
+resume_dir="$(mktemp -d)"
 
 cleanup() {
+  rm -f "$resume_dir/resume.pdf"
+  rmdir "$resume_dir"
   docker compose down --volumes
 }
 trap cleanup EXIT
@@ -58,7 +61,9 @@ for pair in candidate:candidate hr:hr manager:hiringManager interviewer:intervie
        else .total == 0 end)' >/dev/null
   printf 'Verified real HTTP login and /me for %s\n' "$role"
   case "$role" in
-    candidate) candidate_token="$token" ;;
+    candidate)
+      candidate_token="$token"
+      candidate_user="$(jq -er '.user.id' <<<"$session")" ;;
     hr) hr_token="$token" ;;
     hiringManager)
       manager_token="$token"
@@ -72,6 +77,27 @@ for pair in candidate:candidate hr:hr manager:hiringManager interviewer:intervie
       organization="$(jq -er '.context.organizationId' <<<"$session")" ;;
   esac
 done
+
+storage_container="$(docker compose ps -q storage)"
+storage_ip="$(docker inspect --format '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' "$storage_container")"
+storage_bucket="http://$storage_ip:7070/smarthire-documents"
+printf '%%PDF-1.7\n%%%%EOF\n' >"$resume_dir/resume.pdf"
+document_id="$(curl --fail --silent --show-error -H "Authorization: Bearer $candidate_token" \
+  -F "file=@$resume_dir/resume.pdf" -F purpose=resume -F "ownerId=$candidate_user" "$base/api/v1/documents" |
+  jq -er 'select(.scanStatus == "pending" and .mediaType == "application/pdf" and .purpose == "resume") | .id')"
+curl --fail --silent --show-error -H "Authorization: Bearer $candidate_token" "$base/api/v1/me/documents" |
+  jq -e --arg id "$document_id" '.items | any(.id == $id and .scanStatus == "pending")' >/dev/null
+code="$(curl --silent --show-error --output /dev/null --write-out '%{http_code}' \
+  -H "Authorization: Bearer $hr_token" "$base/api/v1/documents/$document_id")"
+test "$code" = 404
+key="$(docker compose exec -T postgres psql -U smarthire -d smarthire -Atq \
+  -c "SELECT replace(storage_key::text, '-', '') FROM documents WHERE id = '$document_id'::uuid")"
+test -n "$key"
+code="$(curl --silent --show-error --output /dev/null --write-out '%{http_code}' "$storage_bucket/quarantine/$key")"
+test "$code" = 403
+curl --fail --silent --show-error --aws-sigv4 'aws:amz:us-east-1:s3' --user "$STORAGE_ACCESS_KEY:$STORAGE_SECRET_KEY" \
+  "$storage_bucket/quarantine/$key" | cmp "$resume_dir/resume.pdf" -
+printf 'Verified real HTTP document quarantine and private S3 object\n'
 
 vacancy_path="$base/api/v1/vacancies"
 draft="$(jq -nc --arg manager "$manager_membership" '{title:"Smoke vacancy",location:"Almaty",employmentType:"fullTime",

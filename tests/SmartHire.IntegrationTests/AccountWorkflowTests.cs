@@ -14,6 +14,7 @@ using SmartHire.Application.Applications;
 using SmartHire.Application.Assessments;
 using SmartHire.Application.Candidates;
 using SmartHire.Application.Common;
+using SmartHire.Application.Documents;
 using SmartHire.Application.Identity;
 using SmartHire.Application.Interviews;
 using SmartHire.Application.Notifications;
@@ -43,6 +44,115 @@ public sealed class AccountWorkflowTests
     };
 
     public static bool DatabaseAvailable => PostgresTestDatabase.IsAvailable;
+
+    [Fact(SkipUnless = nameof(DatabaseAvailable), Skip = "Requires Docker or a disposable PostgreSQL instance.")]
+    public async Task CandidateResumesStayInQuarantineAndMetadataIsVisibleOnlyToTheirOwner()
+    {
+        var cancellation = TestContext.Current.CancellationToken;
+        await using var postgres = await PostgresTestDatabase.StartAsync(cancellation);
+        using var mailbox = new TestMailbox();
+        await using var application = new WebApplicationFactory<Program>();
+        await using var configured = Configure(application, postgres, mailbox);
+        var quarantine = new TestDocumentQuarantine();
+        await using var factory = configured.WithWebHostBuilder(builder => builder.ConfigureServices(services =>
+            services.AddSingleton<IDocumentQuarantine>(quarantine)));
+        var password = Password();
+        await PrepareAsync(factory, password, cancellation);
+        using var client = factory.CreateClient();
+        var candidate = await LoginAsync(client, "candidate@example.invalid", password, cancellation);
+        var hr = await LoginAsync(client, "hr@example.invalid", password, cancellation);
+        var otherHr = await LoginAsync(client, "second-hr@example.invalid", password, cancellation);
+        Authorize(client, null);
+        using var registration = await client.PostAsJsonAsync("/api/v1/auth/register",
+            new RegisterRequest("other-document-owner@example.invalid", password, "Other candidate"), Json, cancellation);
+        var otherCandidate = await ReadAsync<AuthResponse>(registration, cancellation);
+        var pdf = "%PDF-1.7\n%%EOF\n"u8.ToArray();
+
+        async Task<HttpResponseMessage> UploadAsync(Guid ownerId, string fileName, byte[] bytes, string purpose = "resume")
+        {
+            using var content = new MultipartFormDataContent();
+            content.Add(new ByteArrayContent(bytes), "file", fileName);
+            content.Add(new StringContent(ownerId.ToString()), "ownerId");
+            content.Add(new StringContent(purpose), "purpose");
+            return await client.PostAsync("/api/v1/documents", content, cancellation);
+        }
+
+        using var unauthenticated = await UploadAsync(candidate.User.Id, "resume.pdf", pdf);
+        Assert.Equal(HttpStatusCode.Unauthorized, unauthenticated.StatusCode);
+        Authorize(client, candidate);
+        using var wrongOwner = await UploadAsync(otherCandidate.User.Id, "resume.pdf", pdf);
+        using var wrongFormat = await UploadAsync(candidate.User.Id, "resume.docx", pdf);
+        using var wrongPurpose = await UploadAsync(candidate.User.Id, "resume.pdf", pdf, "identity");
+        var oversized = new byte[IDocuments.MaxFileSize + 1];
+        using var tooLarge = await UploadAsync(candidate.User.Id, "resume.pdf", oversized);
+        Assert.Equal(HttpStatusCode.Forbidden, wrongOwner.StatusCode);
+        Assert.Equal(HttpStatusCode.UnsupportedMediaType, wrongFormat.StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, wrongPurpose.StatusCode);
+        Assert.Equal(HttpStatusCode.RequestEntityTooLarge, tooLarge.StatusCode);
+        Assert.Empty(quarantine.Objects);
+
+        using var uploaded = await UploadAsync(candidate.User.Id, "resume.pdf", pdf);
+        Assert.Equal(HttpStatusCode.Created, uploaded.StatusCode);
+        var metadata = await ReadAsync<DocumentMetadata>(uploaded, cancellation);
+        Assert.Equal(DocumentScanStatus.Pending, metadata.ScanStatus);
+        Assert.Equal("application/pdf", metadata.MediaType);
+        Assert.Equal(pdf.LongLength, metadata.Size);
+        var item = Assert.Single(quarantine.Objects);
+        Assert.NotEqual(metadata.Id, item.Key);
+        Assert.Equal(pdf, item.Value);
+        var location = Assert.IsType<Uri>(uploaded.Headers.Location);
+        using var detail = await client.GetAsync(location, cancellation);
+        Assert.Equal(metadata, await ReadAsync<DocumentMetadata>(detail, cancellation));
+        Assert.True(detail.Headers.CacheControl?.NoStore);
+        using var list = await client.GetAsync("/api/v1/me/documents?pageSize=1", cancellation);
+        var page = await ReadAsync<PagedResult<DocumentMetadata>>(list, cancellation);
+        Assert.Equal(metadata, Assert.Single(page.Items));
+        Assert.Equal(1, page.Total);
+        using var download = await client.GetAsync($"/api/v1/documents/{metadata.Id}/download", cancellation);
+        Assert.Equal(HttpStatusCode.NotFound, download.StatusCode);
+
+        foreach (var outsider in new[] { otherCandidate, hr, otherHr })
+        {
+            Authorize(client, outsider);
+            using var hidden = await client.GetAsync(location, cancellation);
+            Assert.Equal(HttpStatusCode.NotFound, hidden.StatusCode);
+        }
+
+        using var staffUpload = await UploadAsync(otherHr.User.Id, "resume.pdf", pdf);
+        Assert.Equal(HttpStatusCode.Forbidden, staffUpload.StatusCode);
+        Authorize(client, otherCandidate);
+        using var otherList = await client.GetAsync("/api/v1/me/documents", cancellation);
+        Assert.Empty((await ReadAsync<PagedResult<DocumentMetadata>>(otherList, cancellation)).Items);
+
+        quarantine.IsAvailable = false;
+        Authorize(client, candidate);
+        using var unavailable = await UploadAsync(candidate.User.Id, "resume.pdf", pdf);
+        Assert.Equal(HttpStatusCode.ServiceUnavailable, unavailable.StatusCode);
+        await using var scope = factory.Services.CreateAsyncScope();
+        var database = scope.ServiceProvider.GetRequiredService<SmartHireDbContext>();
+        var audit = await database.SecurityEvents.SingleAsync(row => row.Code == "document_quarantined", cancellation);
+        Assert.Equal(candidate.User.Id, audit.UserId);
+        Assert.Equal(metadata.Id, audit.ResourceId);
+    }
+
+    private sealed class TestDocumentQuarantine : IDocumentQuarantine
+    {
+        public bool IsAvailable { get; set; } = true;
+        public Dictionary<Guid, byte[]> Objects { get; } = [];
+
+        public async Task<bool> StoreAsync(Guid key, Stream content, CancellationToken cancellationToken)
+        {
+            if (!IsAvailable)
+            {
+                return false;
+            }
+
+            using var buffer = new MemoryStream();
+            await content.CopyToAsync(buffer, cancellationToken);
+            Objects.Add(key, buffer.ToArray());
+            return true;
+        }
+    }
 
     [Fact(SkipUnless = nameof(DatabaseAvailable), Skip = "Requires Docker or a disposable PostgreSQL instance.")]
     public async Task InvitationMeAndAuditRespectRoleAndTenantBoundaries()

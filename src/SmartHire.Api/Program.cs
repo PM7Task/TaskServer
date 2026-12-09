@@ -3,6 +3,7 @@ using System.Text.Json.Serialization;
 using Microsoft.AspNetCore.Identity;
 using SmartHire.Api.Applications;
 using SmartHire.Api.Assessments;
+using SmartHire.Api.Documents;
 using SmartHire.Api.Errors;
 using SmartHire.Api.Health;
 using SmartHire.Api.Identity;
@@ -10,6 +11,7 @@ using SmartHire.Api.Interviews;
 using SmartHire.Api.Offers;
 using SmartHire.Application.Identity;
 using SmartHire.Infrastructure.Applications;
+using SmartHire.Infrastructure.Documents;
 using SmartHire.Infrastructure.Identity;
 using SmartHire.Infrastructure.Persistence;
 
@@ -17,6 +19,7 @@ var seedDemo = args is ["--seed-demo"];
 var builder = WebApplication.CreateBuilder(seedDemo ? [] : args);
 builder.Services.AddSmartHirePostgres(builder.Configuration);
 builder.Services.AddSmartHireIdentity();
+builder.Services.AddSmartHireDocuments();
 builder.Services.AddSingleton(provider => new ConsentPolicy(provider.GetRequiredService<IConfiguration>()
     .GetSection("ConsentPolicies").Get<Dictionary<string, string>>() ?? []));
 new IdentityBuilder(typeof(SmartHireUser), builder.Services).AddDefaultTokenProviders();
@@ -39,6 +42,7 @@ builder.Services.AddOpenApi(options => options.AddDocumentTransformer<AuthOpenAp
     .AddOperationTransformer(InterviewOpenApi.DescribeDetailAsync)
     .AddOperationTransformer(AssessmentOpenApi.DescribeDetailAsync)
     .AddOperationTransformer(OfferOpenApi.DescribeDetailAsync)
+    .AddOperationTransformer(DocumentOpenApi.DescribeUploadAsync)
     .AddSchemaTransformer(AuthOpenApiTransformer.DescribeProblemDetails));
 
 await using var app = builder.Build();
