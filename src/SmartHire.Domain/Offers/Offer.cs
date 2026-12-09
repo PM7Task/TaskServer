@@ -15,6 +15,7 @@ public sealed class Offer(Guid id, Guid organizationId, Guid applicationId, Date
     public int Revision { get; private set; } = 1;
     public DateTimeOffset CreatedAt { get; private set; } = createdAt;
     public DateTimeOffset UpdatedAt { get; private set; } = createdAt;
+    public string? WithdrawalReason { get; private set; }
 
     public void ReviseDraft(DateTimeOffset now)
     {
@@ -23,6 +24,41 @@ public sealed class Offer(Guid id, Guid organizationId, Guid applicationId, Date
             throw new InvalidOperationException("Only a draft can be edited.");
         }
 
+        StartRevision(now);
+    }
+
+    public bool CanRevise(DateTimeOffset? expiresAt, DateTimeOffset now) =>
+        StatusAt(expiresAt, now) is OfferStatus.Approved or OfferStatus.Sent;
+
+    public void Revise(DateTimeOffset? expiresAt, DateTimeOffset now)
+    {
+        if (!CanRevise(expiresAt, now))
+        {
+            throw new InvalidOperationException("Only an approved or current sent offer can be revised.");
+        }
+
+        Status = OfferStatus.Draft;
+        StartRevision(now);
+    }
+
+    public bool CanWithdraw(DateTimeOffset? expiresAt, DateTimeOffset now) =>
+        StatusAt(expiresAt, now) is OfferStatus.Draft or OfferStatus.PendingApproval or OfferStatus.Approved or OfferStatus.Sent;
+
+    public void Withdraw(string reason, DateTimeOffset? expiresAt, DateTimeOffset now)
+    {
+        if (!CanWithdraw(expiresAt, now) || string.IsNullOrWhiteSpace(reason))
+        {
+            throw new InvalidOperationException("Only an open offer can be withdrawn with a reason.");
+        }
+
+        Status = OfferStatus.Withdrawn;
+        WithdrawalReason = reason;
+        Version = checked(Version + 1);
+        UpdatedAt = now;
+    }
+
+    private void StartRevision(DateTimeOffset now)
+    {
         Version = checked(Version + 1);
         Revision = checked(Revision + 1);
         UpdatedAt = now;

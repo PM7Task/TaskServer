@@ -108,9 +108,13 @@ internal sealed class Offers(SmartHireDbContext database, TimeProvider clock, Au
         var history = numbers.Length == 0 ? [] : await Approvals(offer).Where(row => numbers.Contains(row.Revision))
             .OrderBy(row => row.Version).ToArrayAsync(cancellationToken);
         var byRevision = history.ToLookup(row => row.Revision);
+        var deliveries = numbers.Length == 0 ? new Dictionary<int, DateTimeOffset?>() : await database.Set<StoredOfferDelivery>().AsNoTracking()
+            .Where(row => row.OrganizationId == offer.OrganizationId && row.OfferId == offer.Id && numbers.Contains(row.Revision))
+            .ToDictionaryAsync(row => row.Revision, row => (DateTimeOffset?)row.SentAt, cancellationToken);
         return new Result<PagedResult<OfferRevisionDetail>>.Success(new(revisions.Items.Select(row => new OfferRevisionDetail(
             row.Revision, row.CompensationMinor, row.Currency, row.Conditions, row.StartDate, row.ExpiresAt, row.CreatedAt, row.AuthorMembershipId,
-            TemplateReference(row), byRevision[row.Revision].Select(ToApproval).ToArray())).ToArray(), revisions.Page, revisions.PageSize, revisions.Total));
+            TemplateReference(row), byRevision[row.Revision].Select(ToApproval).ToArray(), deliveries.GetValueOrDefault(row.Revision))).ToArray(),
+            revisions.Page, revisions.PageSize, revisions.Total));
     }
 
     public async Task<Result<StaffOfferDetail>> CreateAsync(SessionActor actor, CreateOfferRequest request, Guid key, CancellationToken cancellationToken)
@@ -220,7 +224,13 @@ internal sealed class Offers(SmartHireDbContext database, TimeProvider clock, Au
         return new Result<StaffOfferDetail>.Success(DraftReceipt(application.Id, revision));
     }
 
-    public async Task<Result<StaffOfferDetail>> UpdateAsync(SessionActor actor, Guid id, UpdateOfferRequest request,
+    public Task<Result<StaffOfferDetail>> UpdateAsync(SessionActor actor, Guid id, UpdateOfferRequest request, CancellationToken cancellationToken) =>
+        EditAsync(actor, id, request, reopenApproval: false, cancellationToken);
+
+    public Task<Result<StaffOfferDetail>> ReviseAsync(SessionActor actor, Guid id, UpdateOfferRequest request, CancellationToken cancellationToken) =>
+        EditAsync(actor, id, request, reopenApproval: true, cancellationToken);
+
+    private async Task<Result<StaffOfferDetail>> EditAsync(SessionActor actor, Guid id, UpdateOfferRequest request, bool reopenApproval,
         CancellationToken cancellationToken)
     {
         if (!CanManage(actor))
@@ -246,8 +256,7 @@ internal sealed class Offers(SmartHireDbContext database, TimeProvider clock, Au
             return Failure<StaffOfferDetail>("version_conflict");
         }
 
-        if (offer.Status != OfferStatus.Draft || !await VisibleApplications(actor).ActiveApplications().AnyAsync(row => row.Id == offer.ApplicationId,
-            cancellationToken))
+        if (!await VisibleApplications(actor).ActiveApplications().AnyAsync(row => row.Id == offer.ApplicationId, cancellationToken))
         {
             return Failure<StaffOfferDetail>("invalid_transition");
         }
@@ -255,18 +264,31 @@ internal sealed class Offers(SmartHireDbContext database, TimeProvider clock, Au
         var current = await Revisions(offer).SingleAsync(row => row.Revision == offer.Revision, cancellationToken);
         var expiresAt = NormalizeTime(request.ExpiresAt);
         var now = clock.SubmissionTime();
+        if (reopenApproval ? !offer.CanRevise(current.ExpiresAt, now) : offer.Status != OfferStatus.Draft)
+        {
+            return Failure<StaffOfferDetail>("invalid_transition");
+        }
+
         if (!ValidDates(request.StartDate, expiresAt, now))
         {
             return Failure<StaffOfferDetail>("invalid_input");
         }
 
         var terms = request.Terms ?? new OfferTermsRequest(current.CompensationMinor, current.Currency, current.Conditions);
-        offer.ReviseDraft(now);
+        if (reopenApproval)
+        {
+            offer.Revise(current.ExpiresAt, now);
+        }
+        else
+        {
+            offer.ReviseDraft(now);
+        }
         var revision = NewRevision(offer, request.StartDate, expiresAt, terms, actor.MembershipId!.Value, TemplateReference(current));
         database.Add(revision);
         try
         {
-            await audit.RecordAsync("offer_draft_revised", true, cancellationToken, actor.UserId, actor.SessionId, organization);
+            await audit.RecordAsync(reopenApproval ? "offer_revised" : "offer_draft_revised", true, cancellationToken,
+                actor.UserId, actor.SessionId, organization);
             await transaction.CommitAsync(cancellationToken);
         }
         catch (DbUpdateConcurrencyException)
@@ -275,6 +297,58 @@ internal sealed class Offers(SmartHireDbContext database, TimeProvider clock, Au
         }
 
         return new Result<StaffOfferDetail>.Success(ToDetail(offer, revision, actor, true, now));
+    }
+
+    public async Task<Result<StaffOfferDetail>> WithdrawAsync(SessionActor actor, Guid id, WithdrawOfferRequest request,
+        CancellationToken cancellationToken)
+    {
+        if (!CanManage(actor))
+        {
+            return Failure<StaffOfferDetail>("forbidden");
+        }
+
+        var reason = request.Reason.Trim();
+        if (reason.Length == 0 || reason.Contains('\0'))
+        {
+            return Failure<StaffOfferDetail>("invalid_input");
+        }
+
+        var organization = actor.OrganizationId!.Value;
+        await using var transaction = await database.Database.BeginTransactionAsync(cancellationToken);
+        if (!await LockContextAsync(actor, organization, cancellationToken))
+        {
+            return Failure<StaffOfferDetail>("forbidden");
+        }
+
+        var row = await CurrentRevisions(actor, Visible(actor).Where(offer => offer.Id == id)).AsTracking().SingleOrDefaultAsync(cancellationToken);
+        if (row is null)
+        {
+            return Failure<StaffOfferDetail>("not_found");
+        }
+
+        if (row.Offer.Version != request.Version)
+        {
+            return Failure<StaffOfferDetail>("version_conflict");
+        }
+
+        var now = clock.SubmissionTime();
+        if (!row.Offer.CanWithdraw(row.Revision.ExpiresAt, now))
+        {
+            return Failure<StaffOfferDetail>("invalid_transition");
+        }
+
+        row.Offer.Withdraw(reason, row.Revision.ExpiresAt, now);
+        try
+        {
+            await audit.RecordAsync("offer_withdrawn", true, cancellationToken, actor.UserId, actor.SessionId, organization);
+            await transaction.CommitAsync(cancellationToken);
+        }
+        catch (DbUpdateConcurrencyException)
+        {
+            return Failure<StaffOfferDetail>("version_conflict");
+        }
+
+        return new Result<StaffOfferDetail>.Success(ToDetail(row.Offer, row.Revision, actor, row.IsActiveApplication, now, row.Approval, sentAt: row.SentAt));
     }
 
     public Task<Result<StaffOfferDetail>> SubmitAsync(SessionActor actor, Guid id, OfferApprovalRequest request, CancellationToken cancellationToken) =>
@@ -488,7 +562,7 @@ internal sealed class Offers(SmartHireDbContext database, TimeProvider clock, Au
         }
 
         now = clock.SubmissionTime();
-        if (!row.IsActiveApplication || row.Offer.StatusAt(row.Revision.ExpiresAt, now) != OfferStatus.Sent)
+        if (!row.IsActiveApplication || row.Revision.Revision != row.Offer.Revision || row.Offer.StatusAt(row.Revision.ExpiresAt, now) != OfferStatus.Sent)
         {
             return Failure<OfferResponseReceipt>("invalid_transition");
         }
@@ -556,21 +630,23 @@ internal sealed class Offers(SmartHireDbContext database, TimeProvider clock, Au
                     where candidate.UserId == actor.UserId
                     select application;
         var active = owned.ActiveApplications();
+        var deliveries = database.Set<StoredOfferDelivery>().AsNoTracking().Where(row => row.RecipientUserId == actor.UserId);
         return from offer in database.Set<Offer>().AsNoTracking()
+               join delivery in deliveries on new { offer.OrganizationId, OfferId = offer.Id } equals new { delivery.OrganizationId, delivery.OfferId }
                join revision in database.Set<OfferRevision>().AsNoTracking()
-                   on new { offer.OrganizationId, OfferId = offer.Id, offer.Revision }
+                   on new { delivery.OrganizationId, delivery.OfferId, delivery.Revision }
                    equals new { revision.OrganizationId, revision.OfferId, revision.Revision }
-               join delivery in database.Set<StoredOfferDelivery>().AsNoTracking().Where(row => row.RecipientUserId == actor.UserId)
-                   on new { offer.OrganizationId, OfferId = offer.Id, offer.Revision }
-                   equals new { delivery.OrganizationId, delivery.OfferId, delivery.Revision }
-               where (offer.Status == OfferStatus.Sent || offer.Status == OfferStatus.Expired || offer.Status == OfferStatus.Declined
+               where (delivery.Revision < offer.Revision || offer.Status == OfferStatus.Sent || offer.Status == OfferStatus.Expired || offer.Status == OfferStatus.Declined
                     || offer.Status == OfferStatus.Accepted || offer.Status == OfferStatus.Withdrawn)
                    && owned.Any(row => row.Id == offer.ApplicationId && row.OrganizationId == offer.OrganizationId)
+                   && !deliveries.Any(newer => newer.OrganizationId == delivery.OrganizationId && newer.OfferId == delivery.OfferId
+                       && newer.Revision > delivery.Revision)
                select new CurrentOffer
                {
                    Offer = offer,
                    Revision = revision,
                    SentAt = delivery.SentAt,
+                   SentVersion = delivery.Version,
                    IsActiveApplication = active.Any(row => row.Id == offer.ApplicationId && row.OrganizationId == offer.OrganizationId)
                };
     }
@@ -578,11 +654,12 @@ internal sealed class Offers(SmartHireDbContext database, TimeProvider clock, Au
     private static IQueryable<CurrentOffer> FilterStatus(IQueryable<CurrentOffer> rows, OfferStatus? status, DateTimeOffset now) => status switch
     {
         null => rows,
-        OfferStatus.Expired => rows.Where(row => row.Offer.Status == OfferStatus.Expired
-            || row.Offer.Status == OfferStatus.Sent && row.Revision.ExpiresAt <= now),
-        OfferStatus.Sent => rows.Where(row => row.Offer.Status == OfferStatus.Sent
+        OfferStatus.Withdrawn => rows.Where(row => row.Offer.Status == OfferStatus.Withdrawn || row.Offer.Revision != row.Revision.Revision),
+        OfferStatus.Expired => rows.Where(row => row.Offer.Revision == row.Revision.Revision && (row.Offer.Status == OfferStatus.Expired
+            || row.Offer.Status == OfferStatus.Sent && row.Revision.ExpiresAt <= now)),
+        OfferStatus.Sent => rows.Where(row => row.Offer.Revision == row.Revision.Revision && row.Offer.Status == OfferStatus.Sent
             && (row.Revision.ExpiresAt == null || row.Revision.ExpiresAt > now)),
-        _ => rows.Where(row => row.Offer.Status == status)
+        _ => rows.Where(row => row.Offer.Revision == row.Revision.Revision && row.Offer.Status == status)
     };
 
     private IQueryable<CandidateApplication> VisibleApplications(SessionActor actor) =>
@@ -617,12 +694,16 @@ internal sealed class Offers(SmartHireDbContext database, TimeProvider clock, Au
         new(offer.Id, offer.ApplicationId, offer.Version, offer.Revision, offer.StatusAt(revision.ExpiresAt, now), revision.CompensationMinor, revision.Currency,
             revision.Conditions, revision.StartDate, revision.ExpiresAt, Actions(offer, revision, actor, activeApplication, now, approval, ownApproval),
             TemplateReference(revision), approval is null ? null : ToApproval(approval), sentAt,
-            response is null ? null : new OfferResponseDetail(response.Decision, response.RespondedAt, response.Reason));
+            response is null ? null : new OfferResponseDetail(response.Decision, response.RespondedAt, response.Reason), offer.WithdrawalReason);
 
-    private static CandidateOfferDetail ToCandidate(CurrentOffer row, DateTimeOffset now) =>
-        new(row.Offer.Id, row.Offer.ApplicationId, row.Offer.Version, row.Offer.Revision, row.Offer.StatusAt(row.Revision.ExpiresAt, now),
+    private static CandidateOfferDetail ToCandidate(CurrentOffer row, DateTimeOffset now)
+    {
+        var current = row.Offer.Revision == row.Revision.Revision;
+        var status = current ? row.Offer.StatusAt(row.Revision.ExpiresAt, now) : OfferStatus.Withdrawn;
+        return new(row.Offer.Id, row.Offer.ApplicationId, current ? row.Offer.Version : row.SentVersion, row.Revision.Revision, status,
             row.Revision.CompensationMinor, row.Revision.Currency, row.Revision.Conditions, row.Revision.StartDate, row.Revision.ExpiresAt,
-            row.SentAt!.Value, row.IsActiveApplication && row.Offer.StatusAt(row.Revision.ExpiresAt, now) == OfferStatus.Sent ? ["respond"] : []);
+            row.SentAt!.Value, row.IsActiveApplication && status == OfferStatus.Sent ? ["respond"] : []);
+    }
 
     private static Result<OfferResponseReceipt> Receipt(StoredOfferResponse row, Guid? onboardingId) =>
         new Result<OfferResponseReceipt>.Success(new(row.OfferId, row.Version, row.Revision,
@@ -632,14 +713,22 @@ internal sealed class Offers(SmartHireDbContext database, TimeProvider clock, Au
         StoredOfferApproval? approval, bool ownApproval)
     {
         var validDates = ValidDates(revision.StartDate, revision.ExpiresAt, now);
-        if (activeApplication && CanManage(actor) && offer.Status == OfferStatus.Draft)
+        if (CanManage(actor))
         {
-            return validDates && approval?.Action != OfferApprovalAction.Rejected ? ["editDraft", "submit"] : ["editDraft"];
-        }
+            if (!activeApplication)
+            {
+                return offer.CanWithdraw(revision.ExpiresAt, now) ? ["withdraw"] : [];
+            }
 
-        if (activeApplication && validDates && CanManage(actor) && offer.Status == OfferStatus.Approved)
-        {
-            return ["send"];
+            return offer.StatusAt(revision.ExpiresAt, now) switch
+            {
+                OfferStatus.Draft => validDates && approval?.Action != OfferApprovalAction.Rejected
+                    ? ["editDraft", "submit", "withdraw"] : ["editDraft", "withdraw"],
+                OfferStatus.PendingApproval => ["withdraw"],
+                OfferStatus.Approved => validDates ? ["send", "revise", "withdraw"] : ["revise", "withdraw"],
+                OfferStatus.Sent => ["revise", "withdraw"],
+                _ => []
+            };
         }
 
         return activeApplication && CanApprove(actor) && !ownApproval && offer.Status == OfferStatus.PendingApproval
@@ -652,7 +741,7 @@ internal sealed class Offers(SmartHireDbContext database, TimeProvider clock, Au
 
     private static StaffOfferDetail DraftReceipt(Guid applicationId, OfferRevision revision) =>
         new(revision.OfferId, applicationId, 1, 1, OfferStatus.Draft, revision.CompensationMinor, revision.Currency,
-            revision.Conditions, revision.StartDate, revision.ExpiresAt, ["editDraft", "submit"], TemplateReference(revision));
+            revision.Conditions, revision.StartDate, revision.ExpiresAt, ["editDraft", "submit", "withdraw"], TemplateReference(revision));
 
     private static OfferTemplateReference? TemplateReference(OfferRevision revision) => revision.TemplateId is Guid id
         ? new OfferTemplateReference(id, revision.TemplateVersion!.Value) : null;
@@ -679,6 +768,7 @@ internal sealed class Offers(SmartHireDbContext database, TimeProvider clock, Au
         public StoredOfferApproval? Approval { get; init; }
         public bool OwnApproval { get; init; }
         public DateTimeOffset? SentAt { get; init; }
+        public int SentVersion { get; init; }
         public StoredOfferResponse? Response { get; init; }
     }
 }

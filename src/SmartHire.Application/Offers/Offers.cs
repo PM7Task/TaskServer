@@ -30,6 +30,10 @@ public sealed record RejectOfferApprovalRequest([Range(1, int.MaxValue)] int Ver
     [Required, StringLength(1000), RegularExpression(@"[^\x00]+")] string Reason);
 
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
+public sealed record WithdrawOfferRequest([Range(1, int.MaxValue)] int Version,
+    [Required, StringLength(1000), RegularExpression(@"[^\x00]+")] string Reason);
+
+[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed record OfferResponseRequest([Range(1, int.MaxValue)] int Version, [Required] OfferDecision? Decision,
     [StringLength(1000), RegularExpression(@"[^\x00]+")] string? Reason = null);
 
@@ -43,14 +47,15 @@ public sealed record OfferApprovalDetail(int Version, int Revision, OfferApprova
 public sealed record StaffOfferDetail(Guid Id, Guid ApplicationId, int Version, int Revision, OfferStatus Status,
     long CompensationMinor, string Currency, string Conditions, DateOnly StartDate, DateTimeOffset? ExpiresAt,
     string[] AllowedActions, OfferTemplateReference? Template, OfferApprovalDetail? LastApproval = null, DateTimeOffset? SentAt = null,
-    OfferResponseDetail? Response = null);
+    OfferResponseDetail? Response = null, string? WithdrawalReason = null);
 
 public sealed record CandidateOfferDetail(Guid Id, Guid ApplicationId, int Version, int Revision, OfferStatus Status,
     long CompensationMinor, string Currency, string Conditions, DateOnly StartDate, DateTimeOffset? ExpiresAt,
     DateTimeOffset SentAt, string[] AllowedActions);
 
 public sealed record OfferRevisionDetail(int Revision, long CompensationMinor, string Currency, string Conditions, DateOnly StartDate,
-    DateTimeOffset? ExpiresAt, DateTimeOffset CreatedAt, Guid AuthorMembershipId, OfferTemplateReference? Template, OfferApprovalDetail[] Approvals);
+    DateTimeOffset? ExpiresAt, DateTimeOffset CreatedAt, Guid AuthorMembershipId, OfferTemplateReference? Template, OfferApprovalDetail[] Approvals,
+    DateTimeOffset? SentAt = null);
 
 public sealed record OfferQuery(PageRequest Page, Guid? ApplicationId, OfferStatus? Status, bool OldestFirst);
 
@@ -69,4 +74,6 @@ public interface IOffers
     Task<Result<CandidateOfferDetail>> GetCandidateAsync(SessionActor actor, Guid id, CancellationToken cancellationToken);
     Task<Result<OfferResponseReceipt>> RespondAsync(SessionActor actor, Guid id, OfferResponseRequest request, Guid key,
         CancellationToken cancellationToken);
+    Task<Result<StaffOfferDetail>> ReviseAsync(SessionActor actor, Guid id, UpdateOfferRequest request, CancellationToken cancellationToken);
+    Task<Result<StaffOfferDetail>> WithdrawAsync(SessionActor actor, Guid id, WithdrawOfferRequest request, CancellationToken cancellationToken);
 }

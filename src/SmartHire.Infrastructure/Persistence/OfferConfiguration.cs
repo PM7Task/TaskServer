@@ -21,6 +21,10 @@ internal static class OfferConfiguration
             table.HasCheckConstraint("ck_offer_updated", "created_at <= updated_at");
             table.HasCheckConstraint("ck_offer_status",
                 "status IN ('Draft', 'PendingApproval', 'Approved', 'Sent', 'Accepted', 'Declined', 'Expired', 'Withdrawn')");
+            table.HasCheckConstraint("ck_offer_withdrawal", """
+                (status = 'Withdrawn' AND withdrawal_reason IS NOT NULL AND btrim(withdrawal_reason) <> '')
+                OR (status <> 'Withdrawn' AND withdrawal_reason IS NULL)
+                """);
         });
         offer.HasKey(row => row.Id);
         offer.Property(row => row.Id).HasColumnName("id").ValueGeneratedNever();
@@ -31,6 +35,7 @@ internal static class OfferConfiguration
         offer.Property(row => row.Revision).HasColumnName("revision");
         offer.Property(row => row.CreatedAt).HasColumnName("created_at");
         offer.Property(row => row.UpdatedAt).HasColumnName("updated_at");
+        offer.Property(row => row.WithdrawalReason).HasColumnName("withdrawal_reason").HasMaxLength(1000);
         offer.HasOne<CandidateApplication>().WithMany().HasForeignKey(row => new { row.OrganizationId, row.ApplicationId })
             .HasPrincipalKey(row => new { row.OrganizationId, row.Id }).OnDelete(DeleteBehavior.Restrict);
         offer.HasIndex(row => new { row.OrganizationId, row.ApplicationId }).IsUnique().HasDatabaseName(CurrentOfferIndex)

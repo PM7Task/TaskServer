@@ -124,6 +124,22 @@ public sealed class OffersController(IOffers offers) : ControllerBase
     public Task<IActionResult> Send(Guid id, OfferApprovalRequest request, CancellationToken cancellationToken) =>
         ForActorAsync(actor => offers.SendAsync(actor, id, request, cancellationToken));
 
+    [HttpPost("{id:guid}/revise")]
+    [RequestSizeLimit(64 * 1024)]
+    [ProducesResponseType<StaffOfferDetail>(StatusCodes.Status200OK)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status404NotFound)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status409Conflict)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status413PayloadTooLarge)]
+    public Task<IActionResult> Revise(Guid id, UpdateOfferRequest request, CancellationToken cancellationToken) =>
+        ForActorAsync(actor => offers.ReviseAsync(actor, id, request, cancellationToken));
+
+    [HttpPost("{id:guid}/withdraw")]
+    [ProducesResponseType<StaffOfferDetail>(StatusCodes.Status200OK)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status404NotFound)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status409Conflict)]
+    public Task<IActionResult> Withdraw(Guid id, WithdrawOfferRequest request, CancellationToken cancellationToken) =>
+        ForActorAsync(actor => offers.WithdrawAsync(actor, id, request, cancellationToken));
+
     [HttpPost("{id:guid}/respond")]
     [ProducesResponseType<OfferResponseReceipt>(StatusCodes.Status200OK)]
     [ProducesResponseType<ProblemDetails>(StatusCodes.Status404NotFound)]

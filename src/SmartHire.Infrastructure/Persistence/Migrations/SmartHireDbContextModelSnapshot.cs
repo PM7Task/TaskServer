@@ -962,6 +962,11 @@ namespace SmartHire.Infrastructure.Persistence.Migrations
                         .HasColumnType("integer")
                         .HasColumnName("version");
 
+                    b.Property<string>("WithdrawalReason")
+                        .HasMaxLength(1000)
+                        .HasColumnType("character varying(1000)")
+                        .HasColumnName("withdrawal_reason");
+
                     b.HasKey("Id");
 
                     b.HasIndex("OrganizationId", "ApplicationId")
@@ -978,6 +983,8 @@ namespace SmartHire.Infrastructure.Persistence.Migrations
                             t.HasCheckConstraint("ck_offer_updated", "created_at <= updated_at");
 
                             t.HasCheckConstraint("ck_offer_version", "revision >= 1 AND version >= revision");
+
+                            t.HasCheckConstraint("ck_offer_withdrawal", "(status = 'Withdrawn' AND withdrawal_reason IS NOT NULL AND btrim(withdrawal_reason) <> '')\nOR (status <> 'Withdrawn' AND withdrawal_reason IS NULL)");
                         });
                 });
 
