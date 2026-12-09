@@ -17,6 +17,7 @@ public static class DocumentStorageConfiguration
         services.AddSingleton<IDocumentQuarantine, S3DocumentQuarantine>();
         services.AddSingleton<IDocumentScanner, ClamDocumentScanner>();
         services.AddScoped<DocumentScanProcessor>();
+        services.AddScoped<DocumentDeletionProcessor>();
         services.AddHostedService<DocumentScanWorker>();
         return services;
     }
@@ -116,6 +117,29 @@ internal sealed partial class S3DocumentQuarantine : IDocumentQuarantine, IDispo
         {
             StorageUnavailable(logger);
             return null;
+        }
+    }
+
+    public async Task<bool> DeleteAsync(Guid key, CancellationToken cancellationToken)
+    {
+        if (client is null)
+        {
+            StorageUnavailable(logger);
+            return false;
+        }
+
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        timeout.CancelAfter(TimeSpan.FromSeconds(15));
+        try
+        {
+            await client.DeleteObjectAsync(bucket, $"quarantine/{key:N}", timeout.Token);
+            return true;
+        }
+        catch (Exception error) when (error is AmazonServiceException or HttpRequestException
+            || (error is OperationCanceledException && !cancellationToken.IsCancellationRequested))
+        {
+            StorageUnavailable(logger);
+            return false;
         }
     }
 

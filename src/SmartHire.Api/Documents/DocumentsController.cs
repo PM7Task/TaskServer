@@ -78,6 +78,21 @@ public sealed class DocumentsController(IDocuments documents) : ControllerBase
         return ToHttp(result);
     }
 
+    [HttpDelete("{id:guid}")]
+    [ProducesResponseType(StatusCodes.Status204NoContent)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status404NotFound)]
+    public async Task<IActionResult> Delete(Guid id, CancellationToken cancellationToken)
+    {
+        var actor = JwtAccessTokens.GetActor(User);
+        if (actor is null)
+        {
+            return Unauthorized();
+        }
+
+        var result = await documents.DeleteAsync(actor, id, cancellationToken);
+        return result is Result<bool>.Success ? NoContent() : ToHttp(result);
+    }
+
     [HttpGet("/api/v1/me/documents")]
     [ProducesResponseType<PagedResult<DocumentMetadata>>(StatusCodes.Status200OK)]
     [ProducesResponseType<ProblemDetails>(StatusCodes.Status400BadRequest)]

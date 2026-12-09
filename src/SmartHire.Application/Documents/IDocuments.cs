@@ -20,6 +20,7 @@ public interface IDocuments
         string fileName, Stream content, long size, CancellationToken cancellationToken);
     Task<Result<DocumentMetadata>> GetAsync(SessionActor actor, Guid id, CancellationToken cancellationToken);
     Task<Result<DocumentDownload>> DownloadAsync(SessionActor actor, Guid id, CancellationToken cancellationToken);
+    Task<Result<bool>> DeleteAsync(SessionActor actor, Guid id, CancellationToken cancellationToken);
     Task<Result<PagedResult<DocumentMetadata>>> ListAsync(SessionActor actor, PageRequest page,
         CancellationToken cancellationToken);
 }
@@ -28,6 +29,7 @@ public interface IDocumentQuarantine
 {
     Task<bool> StoreAsync(Guid key, Stream content, CancellationToken cancellationToken);
     Task<byte[]?> ReadAsync(Guid key, int size, CancellationToken cancellationToken);
+    Task<bool> DeleteAsync(Guid key, CancellationToken cancellationToken);
 }
 
 public interface IDocumentScanner

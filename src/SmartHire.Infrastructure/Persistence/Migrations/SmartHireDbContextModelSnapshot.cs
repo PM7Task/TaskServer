@@ -1841,6 +1841,28 @@ namespace SmartHire.Infrastructure.Persistence.Migrations
                         });
                 });
 
+            modelBuilder.Entity("SmartHire.Infrastructure.Documents.StoredDocumentDeletion", b =>
+                {
+                    b.Property<Guid>("DocumentId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("document_id");
+
+                    b.Property<DateTimeOffset>("NextAttemptAt")
+                        .IsConcurrencyToken()
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("next_attempt_at");
+
+                    b.Property<Guid>("StorageKey")
+                        .HasColumnType("uuid")
+                        .HasColumnName("storage_key");
+
+                    b.HasKey("DocumentId");
+
+                    b.HasIndex("NextAttemptAt");
+
+                    b.ToTable("document_deletions", (string)null);
+                });
+
             modelBuilder.Entity("SmartHire.Infrastructure.Documents.StoredDocumentEvent", b =>
                 {
                     b.Property<Guid>("Id")

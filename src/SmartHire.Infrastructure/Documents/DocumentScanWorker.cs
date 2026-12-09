@@ -53,8 +53,9 @@ internal sealed partial class DocumentScanWorker(IServiceScopeFactory scopes, Ti
 {
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
-        if (string.IsNullOrWhiteSpace(configuration["Documents:Scanner:Host"])
-            || string.IsNullOrWhiteSpace(configuration.GetConnectionString("Postgres")))
+        var scannerEnabled = !string.IsNullOrWhiteSpace(configuration["Documents:Scanner:Host"]);
+        var storageConfigured = !string.IsNullOrWhiteSpace(configuration["Documents:Storage:Endpoint"]);
+        if ((!scannerEnabled && !storageConfigured) || string.IsNullOrWhiteSpace(configuration.GetConnectionString("Postgres")))
         {
             return;
         }
@@ -64,7 +65,8 @@ internal sealed partial class DocumentScanWorker(IServiceScopeFactory scopes, Ti
             try
             {
                 await using var scope = scopes.CreateAsyncScope();
-                if (await scope.ServiceProvider.GetRequiredService<DocumentScanProcessor>().ProcessOneAsync(stoppingToken))
+                if (await scope.ServiceProvider.GetRequiredService<DocumentDeletionProcessor>().ProcessOneAsync(stoppingToken)
+                    || (scannerEnabled && await scope.ServiceProvider.GetRequiredService<DocumentScanProcessor>().ProcessOneAsync(stoppingToken)))
                 {
                     continue;
                 }

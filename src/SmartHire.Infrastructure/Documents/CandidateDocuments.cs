@@ -62,12 +62,23 @@ internal sealed class CandidateDocuments(SmartHireDbContext database, IDocumentQ
             CreatedAt = clock.SubmissionTime()
         };
 
+        // A failed or interrupted upload can leave a private object without committed metadata.
+        var cleanup = new StoredDocumentDeletion
+        {
+            DocumentId = document.Id,
+            StorageKey = document.StorageKey,
+            NextAttemptAt = document.CreatedAt.AddHours(1)
+        };
+        database.Set<StoredDocumentDeletion>().Add(cleanup);
+        await database.SaveChangesAsync(cancellationToken);
+
         validated.Position = 0;
         if (!await quarantine.StoreAsync(document.StorageKey, validated, cancellationToken))
         {
             return new Result<DocumentMetadata>.Failure("service_unavailable");
         }
 
+        database.Remove(cleanup);
         database.Set<StoredDocument>().Add(document);
         database.AddDocumentEvent(document, "document_quarantined", clock.SubmissionTime(), actor.UserId, actor.SessionId);
         await database.SaveChangesAsync(cancellationToken);
@@ -105,9 +116,44 @@ internal sealed class CandidateDocuments(SmartHireDbContext database, IDocumentQ
             return new Result<DocumentDownload>.Failure("service_unavailable");
         }
 
+        if (!await OwnedBy(actor.UserId).AnyAsync(row => row.Id == id, cancellationToken))
+        {
+            return new Result<DocumentDownload>.Failure("not_found");
+        }
+
         database.AddDocumentEvent(document, "document_downloaded", clock.SubmissionTime(), actor.UserId, actor.SessionId);
         await database.SaveChangesAsync(cancellationToken);
         return new Result<DocumentDownload>.Success(new(document.FileName, document.MediaType, bytes));
+    }
+
+    public async Task<Result<bool>> DeleteAsync(SessionActor actor, Guid id, CancellationToken cancellationToken)
+    {
+        if (!IsCandidate(actor))
+        {
+            return new Result<bool>.Failure("not_found");
+        }
+
+        while (true)
+        {
+            var document = await database.Set<StoredDocument>().SingleOrDefaultAsync(row =>
+                row.Id == id && row.OwnerId == actor.UserId && row.Purpose == DocumentPurpose.Resume, cancellationToken);
+            if (document is null)
+            {
+                return new Result<bool>.Failure("not_found");
+            }
+
+            database.ScheduleDeletion(document, "document_deletion_requested", clock.SubmissionTime(), actor.UserId, actor.SessionId);
+            try
+            {
+                await database.SaveChangesAsync(cancellationToken);
+                return new Result<bool>.Success(true);
+            }
+            catch (DbUpdateConcurrencyException)
+            {
+                // The worker can update a scan result while a candidate is deleting the document.
+                database.ChangeTracker.Clear();
+            }
+        }
     }
 
     public async Task<Result<PagedResult<DocumentMetadata>>> ListAsync(SessionActor actor, PageRequest page,

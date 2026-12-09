@@ -109,6 +109,27 @@ done
 test "$code" = 200
 cmp "$resume_dir/resume.pdf" "$resume_dir/download.pdf"
 printf 'Verified real HTTP document quarantine, private S3 object and download after ClamAV scan\n'
+code="$(curl --silent --show-error --output /dev/null --write-out '%{http_code}' -X DELETE \
+  -H "Authorization: Bearer $hr_token" "$base/api/v1/documents/$document_id")"
+test "$code" = 404
+code="$(curl --silent --show-error --output /dev/null --write-out '%{http_code}' -X DELETE \
+  -H "Authorization: Bearer $candidate_token" "$base/api/v1/documents/$document_id")"
+test "$code" = 204
+code="$(curl --silent --show-error --output /dev/null --write-out '%{http_code}' \
+  -H "Authorization: Bearer $candidate_token" "$base/api/v1/documents/$document_id/download")"
+test "$code" = 404
+for _ in {1..20}; do
+  code="$(curl --silent --show-error --output /dev/null --write-out '%{http_code}' \
+    --aws-sigv4 'aws:amz:us-east-1:s3' --user "$STORAGE_ACCESS_KEY:$STORAGE_SECRET_KEY" \
+    "$storage_bucket/quarantine/$key")"
+  if [[ "$code" == "404" ]]; then
+    break
+  fi
+  test "$code" = 200
+  sleep 1
+done
+test "$code" = 404
+printf 'Verified document removal and background deletion from S3\n'
 
 vacancy_path="$base/api/v1/vacancies"
 draft="$(jq -nc --arg manager "$manager_membership" '{title:"Smoke vacancy",location:"Almaty",employmentType:"fullTime",

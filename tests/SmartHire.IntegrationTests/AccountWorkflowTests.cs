@@ -141,6 +141,8 @@ public sealed class AccountWorkflowTests
     private sealed class TestDocumentQuarantine : IDocumentQuarantine
     {
         public bool IsAvailable { get; set; } = true;
+        public bool CanDelete { get; set; } = true;
+        public TaskCompletionSource FailedDelete { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public ConcurrentDictionary<Guid, byte[]> Objects { get; } = [];
 
         public async Task<bool> StoreAsync(Guid key, Stream content, CancellationToken cancellationToken)
@@ -157,6 +159,18 @@ public sealed class AccountWorkflowTests
 
         public Task<byte[]?> ReadAsync(Guid key, int size, CancellationToken cancellationToken) =>
             Task.FromResult<byte[]?>(IsAvailable && Objects.TryGetValue(key, out var content) && content.Length == size ? content : null);
+
+        public Task<bool> DeleteAsync(Guid key, CancellationToken cancellationToken)
+        {
+            if (!CanDelete)
+            {
+                FailedDelete.TrySetResult();
+                return Task.FromResult(false);
+            }
+
+            Objects.TryRemove(key, out _);
+            return Task.FromResult(true);
+        }
     }
 
     [Fact(SkipUnless = nameof(DatabaseAvailable), Skip = "Requires Docker or a disposable PostgreSQL instance.")]
@@ -169,8 +183,11 @@ public sealed class AccountWorkflowTests
         await using var configured = Configure(application, postgres, mailbox);
         var quarantine = new TestDocumentQuarantine();
         await using var factory = configured.WithWebHostBuilder(builder => builder
-            .ConfigureAppConfiguration((_, config) => config.AddInMemoryCollection(
-                new Dictionary<string, string?> { ["Documents:Scanner:Host"] = "test-scanner" }))
+            .ConfigureAppConfiguration((_, config) => config.AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                ["Documents:Scanner:Host"] = "test-scanner",
+                ["Documents:ResumeRetentionDays"] = "90"
+            }))
             .ConfigureServices(services =>
             {
                 services.AddSingleton<IDocumentQuarantine>(quarantine);
@@ -228,11 +245,44 @@ public sealed class AccountWorkflowTests
         Authorize(client, hr);
         using var forbidden = await client.GetAsync($"{cleanPath}/download", cancellation);
         Assert.Equal(HttpStatusCode.NotFound, forbidden.StatusCode);
+        using var forbiddenDelete = await client.DeleteAsync(cleanPath, cancellation);
+        Assert.Equal(HttpStatusCode.NotFound, forbiddenDelete.StatusCode);
         Authorize(client, candidate);
         var cleanKey = quarantine.Objects.Single(item => item.Value.SequenceEqual(cleanBytes)).Key;
         quarantine.Objects[cleanKey] = new byte[cleanBytes.Length];
         using var corrupted = await client.GetAsync($"{cleanPath}/download", cancellation);
         Assert.Equal(HttpStatusCode.ServiceUnavailable, corrupted.StatusCode);
+
+        quarantine.CanDelete = false;
+        using var deleted = await client.DeleteAsync(cleanPath, cancellation);
+        Assert.Equal(HttpStatusCode.NoContent, deleted.StatusCode);
+        using var removed = await client.GetAsync(cleanPath, cancellation);
+        Assert.Equal(HttpStatusCode.NotFound, removed.StatusCode);
+        Assert.Contains(cleanKey, quarantine.Objects.Keys);
+
+        var blockedKey = quarantine.Objects.Single(item => item.Value.SequenceEqual(rejectedBytes)).Key;
+        var cleanId = Guid.Parse(cleanPath.Segments[^1]);
+        var blockedId = Guid.Parse(blockedPath.Segments[^1]);
+        await using var scope = factory.Services.CreateAsyncScope();
+        var database = scope.ServiceProvider.GetRequiredService<SmartHireDbContext>();
+        using var deleteDeadline = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
+        deleteDeadline.CancelAfter(TimeSpan.FromSeconds(15));
+        await quarantine.FailedDelete.Task.WaitAsync(deleteDeadline.Token);
+        await database.Database.ExecuteSqlInterpolatedAsync($"""
+            UPDATE documents SET created_at = now() - interval '91 days' WHERE id = {blockedId}
+            """, cancellation);
+        quarantine.CanDelete = true;
+        while (quarantine.Objects.ContainsKey(cleanKey) || quarantine.Objects.ContainsKey(blockedKey))
+        {
+            await database.Database.ExecuteSqlInterpolatedAsync($"""
+                UPDATE document_deletions SET next_attempt_at = now() WHERE document_id = {cleanId}
+                    AND next_attempt_at > now() + interval '30 seconds'
+                """, deleteDeadline.Token);
+            await Task.Delay(TimeSpan.FromMilliseconds(200), deleteDeadline.Token);
+        }
+
+        using var expired = await client.GetAsync(blockedPath, cancellation);
+        Assert.Equal(HttpStatusCode.NotFound, expired.StatusCode);
     }
 
     private sealed class TestDocumentScanner : IDocumentScanner

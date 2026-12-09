@@ -51,3 +51,16 @@ internal sealed class DocumentEventConfiguration : IEntityTypeConfiguration<Stor
         builder.HasIndex(row => row.DocumentId);
     }
 }
+
+internal sealed class DocumentDeletionConfiguration : IEntityTypeConfiguration<StoredDocumentDeletion>
+{
+    public void Configure(EntityTypeBuilder<StoredDocumentDeletion> builder)
+    {
+        builder.ToTable("document_deletions");
+        builder.HasKey(row => row.DocumentId);
+        builder.Property(row => row.DocumentId).HasColumnName("document_id").ValueGeneratedNever();
+        builder.Property(row => row.StorageKey).HasColumnName("storage_key");
+        builder.Property(row => row.NextAttemptAt).HasColumnName("next_attempt_at").IsConcurrencyToken();
+        builder.HasIndex(row => row.NextAttemptAt);
+    }
+}

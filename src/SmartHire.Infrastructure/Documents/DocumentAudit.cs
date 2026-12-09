@@ -17,6 +17,16 @@ internal static class DocumentAudit
             TraceId = Activity.Current?.TraceId.ToString(),
             OccurredAt = occurredAt
         });
+
+    public static void AddDeletionCompletedEvent(this SmartHireDbContext database, Guid documentId, DateTimeOffset occurredAt) =>
+        database.Set<StoredDocumentEvent>().Add(new StoredDocumentEvent
+        {
+            Id = Guid.NewGuid(),
+            DocumentId = documentId,
+            Code = "document_object_deleted",
+            TraceId = Activity.Current?.TraceId.ToString(),
+            OccurredAt = occurredAt
+        });
 }
 
 internal sealed class StoredDocumentEvent
