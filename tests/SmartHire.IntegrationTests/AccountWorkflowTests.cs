@@ -15,6 +15,7 @@ using SmartHire.Application.Applications;
 using SmartHire.Application.Assessments;
 using SmartHire.Application.Candidates;
 using SmartHire.Application.Common;
+using SmartHire.Application.Communications;
 using SmartHire.Application.Documents;
 using SmartHire.Application.Identity;
 using SmartHire.Application.Interviews;
@@ -45,6 +46,69 @@ public sealed class AccountWorkflowTests
     };
 
     public static bool DatabaseAvailable => PostgresTestDatabase.IsAvailable;
+
+    [Fact(SkipUnless = nameof(DatabaseAvailable), Skip = "Requires Docker or a disposable PostgreSQL instance.")]
+    public async Task MessageTemplatesPreserveVersionsAndRejectUnknownPlaceholdersAcrossTenantBoundaries()
+    {
+        var cancellation = TestContext.Current.CancellationToken;
+        await using var postgres = await PostgresTestDatabase.StartAsync(cancellation);
+        using var mailbox = new TestMailbox();
+        await using var application = new WebApplicationFactory<Program>();
+        await using var factory = Configure(application, postgres, mailbox);
+        var password = Password();
+        await PrepareAsync(factory, password, cancellation);
+        using var client = factory.CreateClient();
+        var admin = await LoginAsync(client, "admin@example.invalid", password, cancellation);
+        var hr = await LoginAsync(client, "hr@example.invalid", password, cancellation);
+        var outsider = await LoginAsync(client, "second-hr@example.invalid", password, cancellation);
+        var candidate = await LoginAsync(client, "candidate@example.invalid", password, cancellation);
+        const string path = "/api/v1/templates/message";
+        var draft = new MessageTemplateDraft("Screening invitation", "Hello {{candidateName}}",
+            "{{organizationName}} would like to discuss {{vacancyTitle}}.");
+        Authorize(client, admin);
+        using var unknown = await client.PostAsJsonAsync(path, draft with { Body = "{{candidateEmail}}" }, Json, cancellation);
+        using var unclosed = await client.PostAsJsonAsync(path, draft with { Subject = "{{candidateName" }, Json, cancellation);
+        using var multiline = await client.PostAsJsonAsync(path, draft with { Subject = "Hello\nnext line" }, Json, cancellation);
+        Assert.Equal(HttpStatusCode.BadRequest, unknown.StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, unclosed.StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, multiline.StatusCode);
+        using var created = await client.PostAsJsonAsync(path, draft, Json, cancellation);
+        Assert.Equal(HttpStatusCode.Created, created.StatusCode);
+        var first = await ReadAsync<MessageTemplateDetail>(created, cancellation);
+        Assert.Equal(1, first.Version);
+        Assert.Equal(draft, first.Draft);
+        var detailPath = $"{path}/{first.Id}";
+        var revised = draft with { Subject = "Interview for {{vacancyTitle}}" };
+        using var updated = await client.PatchAsJsonAsync(detailPath, new UpdateMessageTemplateRequest(1, revised), Json, cancellation);
+        Assert.Equal(2, (await ReadAsync<MessageTemplateDetail>(updated, cancellation)).Version);
+        using var stale = await client.PatchAsJsonAsync(detailPath, new UpdateMessageTemplateRequest(1, draft), Json, cancellation);
+        Assert.Equal(HttpStatusCode.Conflict, stale.StatusCode);
+
+        Authorize(client, hr);
+        using var history = await client.GetAsync($"{detailPath}?version=1", cancellation);
+        Assert.Equal(first, await ReadAsync<MessageTemplateDetail>(history, cancellation));
+        using var list = await client.GetAsync($"{path}?pageSize=1&search=screening&sort=updatedAt", cancellation);
+        Assert.Equal(first.Id, Assert.Single((await ReadAsync<PagedResult<MessageTemplateSummary>>(list, cancellation)).Items).Id);
+        using var staffWrite = await client.PostAsJsonAsync(path, draft, Json, cancellation);
+        Assert.Equal(HttpStatusCode.Forbidden, staffWrite.StatusCode);
+        Authorize(client, outsider);
+        using var hidden = await client.GetAsync(detailPath, cancellation);
+        Assert.Equal(HttpStatusCode.NotFound, hidden.StatusCode);
+        using var foreignList = await client.GetAsync(path, cancellation);
+        Assert.Empty((await ReadAsync<PagedResult<MessageTemplateSummary>>(foreignList, cancellation)).Items);
+        Authorize(client, candidate);
+        using var denied = await client.GetAsync(path, cancellation);
+        Assert.Equal(HttpStatusCode.Forbidden, denied.StatusCode);
+        Authorize(client, admin);
+        using var archived = await client.DeleteAsync($"{detailPath}?version=2", cancellation);
+        Assert.Equal(HttpStatusCode.NoContent, archived.StatusCode);
+        using var archiveDetail = await client.GetAsync(detailPath, cancellation);
+        Assert.Equal(HttpStatusCode.NotFound, archiveDetail.StatusCode);
+        await using var scope = factory.Services.CreateAsyncScope();
+        var database = scope.ServiceProvider.GetRequiredService<SmartHireDbContext>();
+        Assert.Equal(3, await database.SecurityEvents.CountAsync(row => row.OrganizationId == admin.Context.OrganizationId
+            && row.Code.StartsWith("message_template_"), cancellation));
+    }
 
     [Fact(SkipUnless = nameof(DatabaseAvailable), Skip = "Requires Docker or a disposable PostgreSQL instance.")]
     public async Task CandidateResumesStayInQuarantineAndMetadataIsVisibleOnlyToTheirOwner()

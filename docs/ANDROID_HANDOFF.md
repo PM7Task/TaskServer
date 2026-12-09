@@ -379,6 +379,14 @@ curl -H "Authorization: Bearer $ACCESS_TOKEN" \
 
 `DELETE /api/v1/documents/{id}` возвращает 204 владельцу после удаления метаданных из личного кабинета и постановки объекта в очередь удаления. Следующие запросы карточки или скачивания возвращают 404. Срок автоматического удаления задаётся при развёртывании.
 
+## Шаблоны сообщений (BE-018)
+
+HR и администратор читают шаблоны своей организации через `GET /api/v1/templates/message` и `GET /api/v1/templates/message/{id}?version=1`. Без `version` возвращается текущая редакция. Список принимает `page`, `pageSize`, `search` и `sort` (`-updatedAt` по умолчанию или `updatedAt`).
+
+Администратор создаёт шаблон с полями `name,subject,body`. Ответ 201 содержит `id,version,createdAt,draft`. `PATCH /api/v1/templates/message/{id}` принимает `{version,draft}` и сохраняет новую редакцию. `DELETE /api/v1/templates/message/{id}?version=2` архивирует шаблон и возвращает 204. Конфликт версий даёт 409 `version_conflict`.
+
+Тема занимает одну строку. В теме и теле разрешены переменные `{{candidateName}}`, `{{vacancyTitle}}` и `{{organizationName}}`. Неизвестная или незакрытая переменная даёт 400. Отправка сообщений по этим шаблонам появится в следующих срезах BE-018.
+
 ### Входящие уведомления
 
 `GET /api/v1/notifications?page=1&pageSize=20` с токеном возвращает `{items,page,pageSize,total}`. Элемент содержит `id`, `type`, `title`, `body`, `entityType`, `entityId`, `createdAt` и `readAt`. Список отсортирован от новых сообщений к старым и учитывает контекст токена.

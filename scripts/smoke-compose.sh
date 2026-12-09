@@ -131,6 +131,18 @@ done
 test "$code" = 404
 printf 'Verified document removal and background deletion from S3\n'
 
+message_template_path="$base/api/v1/templates/message"
+message_draft='{"name":"Initial contact","subject":"Hello {{candidateName}}","body":"We would like to discuss {{vacancyTitle}}."}'
+message_template="$(curl --fail --silent --show-error -H "Authorization: Bearer $admin_token" \
+  -H 'Content-Type: application/json' --data-binary "$message_draft" "$message_template_path")"
+message_template_id="$(jq -er 'select(.version == 1) | .id' <<<"$message_template")"
+curl --fail --silent --show-error -H "Authorization: Bearer $hr_token" \
+  "$message_template_path/$message_template_id?version=1" | jq -e '.draft.subject == "Hello {{candidateName}}"' >/dev/null
+code="$(curl --silent --show-error --output /dev/null --write-out '%{http_code}' \
+  -H "Authorization: Bearer $candidate_token" "$message_template_path/$message_template_id")"
+test "$code" = 403
+printf 'Verified real HTTP message template creation and role access\n'
+
 vacancy_path="$base/api/v1/vacancies"
 draft="$(jq -nc --arg manager "$manager_membership" '{title:"Smoke vacancy",location:"Almaty",employmentType:"fullTime",
   hiringManagerMembershipId:$manager,content:{description:"Synthetic listing",requirements:[],responsibilities:[],criteria:[]}}' |
