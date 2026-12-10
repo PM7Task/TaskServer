@@ -45,13 +45,20 @@ internal sealed class MessageTemplates(SmartHireDbContext database, TimeProvider
             return new Result<MessageTemplateDetail>.Failure("forbidden");
         }
 
-        var revisions = from template in Active(actor.OrganizationId!.Value).AsNoTracking()
+        var match = await FindRevisionAsync(database, actor.OrganizationId!.Value, id, version, cancellationToken);
+        return match is null ? new Result<MessageTemplateDetail>.Failure("not_found") : Detail(match);
+    }
+
+    internal static Task<MessageTemplateVersion?> FindRevisionAsync(SmartHireDbContext database, Guid organizationId, Guid id,
+        int? version, CancellationToken cancellationToken)
+    {
+        var revisions = from template in database.Set<MessageTemplate>().AsNoTracking()
                         join revision in database.Set<MessageTemplateVersion>().AsNoTracking()
                             on new { template.OrganizationId, TemplateId = template.Id } equals new { revision.OrganizationId, revision.TemplateId }
-                        where template.Id == id && revision.Version == (version ?? template.Version)
+                        where template.OrganizationId == organizationId && template.ArchivedAt == null
+                            && template.Id == id && revision.Version == (version ?? template.Version)
                         select revision;
-        var match = await revisions.SingleOrDefaultAsync(cancellationToken);
-        return match is null ? new Result<MessageTemplateDetail>.Failure("not_found") : Detail(match);
+        return revisions.SingleOrDefaultAsync(cancellationToken);
     }
 
     public Task<Result<MessageTemplateDetail>> CreateAsync(SessionActor actor, MessageTemplateDraft request, CancellationToken cancellationToken) =>

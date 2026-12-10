@@ -54,6 +54,7 @@ public static class IdentityConfiguration
         services.AddScoped<ICandidateComparison, CandidateComparison>();
         services.AddScoped<IOfferTemplates, OfferTemplates>();
         services.AddScoped<IMessageTemplates, MessageTemplates>();
+        services.AddScoped<IApplicationMessages, ApplicationMessages>();
         services.AddScoped<IOffers, Offers.Offers>();
         services.AddScoped<INotificationInbox, NotificationInbox>();
         services.AddScoped<IAccountProfile, AccountProfile>();

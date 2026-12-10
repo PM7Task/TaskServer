@@ -48,6 +48,97 @@ public sealed class AccountWorkflowTests
     public static bool DatabaseAvailable => PostgresTestDatabase.IsAvailable;
 
     [Fact(SkipUnless = nameof(DatabaseAvailable), Skip = "Requires Docker or a disposable PostgreSQL instance.")]
+    public async Task ApplicationMessagesRenderOnceAndKeepRepliesInsideTheApplication()
+    {
+        var cancellation = TestContext.Current.CancellationToken;
+        await using var postgres = await PostgresTestDatabase.StartAsync(cancellation);
+        using var mailbox = new TestMailbox();
+        await using var application = new WebApplicationFactory<Program>();
+        await using var factory = Configure(application, postgres, mailbox);
+        var password = Password();
+        await PrepareAsync(factory, password, cancellation);
+        using var client = factory.CreateClient();
+        var hr = await LoginAsync(client, "hr@example.invalid", password, cancellation);
+        var foreignHr = await LoginAsync(client, "second-hr@example.invalid", password, cancellation);
+        var manager = await LoginAsync(client, "manager@example.invalid", password, cancellation);
+        var admin = await LoginAsync(client, "admin@example.invalid", password, cancellation);
+        var outsider = await LoginAsync(client, "candidate@example.invalid", password, cancellation);
+        Authorize(client, null);
+        const string name = "Name {{vacancyTitle}} <b>";
+        using var registration = await client.PostAsJsonAsync("/api/v1/auth/register",
+            new RegisterRequest("message-owner@example.invalid", password, name), Json, cancellation);
+        var candidate = await ReadAsync<AuthResponse>(registration, cancellation);
+        var vacancy = await CreatePublishedVacancyAsync(client, hr, manager, cancellation);
+        Authorize(client, candidate);
+        using var submission = await SubmitApplicationAsync(client, new ApplyForVacancyRequest(vacancy.Id), Guid.NewGuid(), cancellation);
+        var applicationId = (await ReadAsync<CandidateApplicationDetail>(submission, cancellation)).Id;
+        var path = $"/api/v1/applications/{applicationId}/messages";
+        Authorize(client, admin);
+        const string templates = "/api/v1/templates/message";
+        var draft = new MessageTemplateDraft("Contact", "Hello {{candidateName}}", "Role: {{vacancyTitle}}\nOrganization: {{organizationName}}");
+        using var templateResponse = await client.PostAsJsonAsync(templates, draft, Json, cancellation);
+        var template = await ReadAsync<MessageTemplateDetail>(templateResponse, cancellation);
+        Authorize(client, hr);
+        var request = new SendApplicationMessageRequest(new(template.Id, 1), null, null);
+        using var wrongVersion = await client.PostAsJsonAsync(path, request with { Template = new(template.Id, 2) }, Json, cancellation);
+        Assert.Equal(HttpStatusCode.NotFound, wrongVersion.StatusCode);
+        using var mixed = await client.PostAsJsonAsync(path, request with { Body = "Ignored text" }, Json, cancellation);
+        Assert.Equal(HttpStatusCode.BadRequest, mixed.StatusCode);
+        using var sent = await client.PostAsJsonAsync(path, request, Json, cancellation);
+        Assert.Equal(HttpStatusCode.Created, sent.StatusCode);
+        var message = await ReadAsync<ApplicationMessage>(sent, cancellation);
+        Assert.Equal($"Hello {name}", message.Subject);
+        Assert.StartsWith($"Role: {vacancy.Title}\nOrganization: ", message.Body);
+        var deliveryPath = $"/api/v1/messages/{message.Id}/delivery";
+        var replyPath = $"/api/v1/messages/{message.Id}/reply";
+        using var delivery = await client.GetAsync(deliveryPath, cancellation);
+        Assert.Equal(new(message.Id, "inApp", "delivered", message.CreatedAt),
+            await ReadAsync<ApplicationMessageDelivery>(delivery, cancellation));
+        using var sameDirection = await client.PostAsJsonAsync(replyPath, new ReplyToMessageRequest("Same direction"), Json, cancellation);
+        Assert.Equal(HttpStatusCode.Conflict, sameDirection.StatusCode);
+        Authorize(client, admin);
+        using var archived = await client.DeleteAsync($"{templates}/{template.Id}?version=1", cancellation);
+        Assert.Equal(HttpStatusCode.NoContent, archived.StatusCode);
+
+        Authorize(client, outsider);
+        using var outsidersInbox = await client.GetAsync("/api/v1/me/messages", cancellation);
+        Assert.Empty((await ReadAsync<PagedResult<ApplicationMessage>>(outsidersInbox, cancellation)).Items);
+        using var outsidersReply = await client.PostAsJsonAsync(replyPath, new ReplyToMessageRequest("Outsider"), Json, cancellation);
+        Assert.Equal(HttpStatusCode.NotFound, outsidersReply.StatusCode);
+        Authorize(client, foreignHr);
+        using var foreignList = await client.GetAsync(path, cancellation);
+        using var foreignDelivery = await client.GetAsync(deliveryPath, cancellation);
+        Assert.Equal(HttpStatusCode.NotFound, foreignList.StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, foreignDelivery.StatusCode);
+        Authorize(client, manager);
+        using var managerList = await client.GetAsync(path, cancellation);
+        Assert.Equal(HttpStatusCode.Forbidden, managerList.StatusCode);
+
+        Authorize(client, candidate);
+        using var inbox = await client.GetAsync("/api/v1/me/messages?search=hello", cancellation);
+        Assert.Equal(message, Assert.Single((await ReadAsync<PagedResult<ApplicationMessage>>(inbox, cancellation)).Items));
+        const string answer = "Thank you. I am available.";
+        using var reply = await client.PostAsJsonAsync(replyPath, new ReplyToMessageRequest(answer), Json, cancellation);
+        Assert.Equal(HttpStatusCode.Created, reply.StatusCode);
+        var response = await ReadAsync<ApplicationMessage>(reply, cancellation);
+        Assert.Equal(message.Id, response.ReplyToId);
+        Assert.Equal(ApplicationMessageDirection.ToRecruiter, response.Direction);
+        Assert.Equal(answer, response.Body);
+        Authorize(client, hr);
+        using var thread = await client.GetAsync($"{path}?sort=createdAt", cancellation);
+        Assert.Equal(new[] { message, response }, (await ReadAsync<PagedResult<ApplicationMessage>>(thread, cancellation)).Items);
+        using var follow = await client.PostAsJsonAsync($"/api/v1/messages/{response.Id}/reply",
+            new ReplyToMessageRequest("See you there."), Json, cancellation);
+        Assert.Equal(ApplicationMessageDirection.ToCandidate, (await ReadAsync<ApplicationMessage>(follow, cancellation)).Direction);
+        await using var scope = factory.Services.CreateAsyncScope();
+        var database = scope.ServiceProvider.GetRequiredService<SmartHireDbContext>();
+        var sender = await database.Database.SqlQuery<Guid>($"""
+            SELECT sender_membership_id AS "Value" FROM application_messages WHERE id = {message.Id}
+            """).SingleAsync(cancellation);
+        Assert.Equal(hr.Context.MembershipId, sender);
+    }
+
+    [Fact(SkipUnless = nameof(DatabaseAvailable), Skip = "Requires Docker or a disposable PostgreSQL instance.")]
     public async Task MessageTemplatesPreserveVersionsAndRejectUnknownPlaceholdersAcrossTenantBoundaries()
     {
         var cancellation = TestContext.Current.CancellationToken;

@@ -1845,6 +1845,86 @@ namespace SmartHire.Infrastructure.Persistence.Migrations
                         });
                 });
 
+            modelBuilder.Entity("SmartHire.Infrastructure.Communications.StoredApplicationMessage", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uuid")
+                        .HasColumnName("id");
+
+                    b.Property<Guid>("ApplicationId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("application_id");
+
+                    b.Property<string>("Body")
+                        .IsRequired()
+                        .HasMaxLength(8000)
+                        .HasColumnType("character varying(8000)")
+                        .HasColumnName("body");
+
+                    b.Property<Guid>("CandidateUserId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("candidate_user_id");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("created_at");
+
+                    b.Property<string>("Direction")
+                        .IsRequired()
+                        .HasMaxLength(32)
+                        .HasColumnType("character varying(32)")
+                        .HasColumnName("direction");
+
+                    b.Property<Guid>("OrganizationId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("organization_id");
+
+                    b.Property<Guid?>("ReplyToId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("reply_to_id");
+
+                    b.Property<Guid?>("SenderMembershipId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("sender_membership_id");
+
+                    b.Property<string>("Subject")
+                        .IsRequired()
+                        .HasMaxLength(250)
+                        .HasColumnType("character varying(250)")
+                        .HasColumnName("subject");
+
+                    b.Property<Guid?>("TemplateId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("template_id");
+
+                    b.Property<int?>("TemplateVersion")
+                        .HasColumnType("integer")
+                        .HasColumnName("template_version");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("CandidateUserId", "CreatedAt");
+
+                    b.HasIndex("OrganizationId", "SenderMembershipId");
+
+                    b.HasIndex("OrganizationId", "ApplicationId", "CreatedAt");
+
+                    b.HasIndex("OrganizationId", "TemplateId", "TemplateVersion");
+
+                    b.HasIndex("OrganizationId", "ApplicationId", "CandidateUserId", "ReplyToId");
+
+                    b.ToTable("application_messages", null, t =>
+                        {
+                            t.HasCheckConstraint("ck_application_messages_direction", "(direction = 'ToCandidate' AND sender_membership_id IS NOT NULL) OR (direction = 'ToRecruiter' AND sender_membership_id IS NULL)");
+
+                            t.HasCheckConstraint("ck_application_messages_reply", "direction <> 'ToRecruiter' OR reply_to_id IS NOT NULL");
+
+                            t.HasCheckConstraint("ck_application_messages_template", "num_nonnulls(template_id, template_version) IN (0, 2) AND (template_id IS NULL OR (reply_to_id IS NULL AND direction = 'ToCandidate'))");
+
+                            t.HasCheckConstraint("ck_application_messages_text", "btrim(subject) <> '' AND btrim(body) <> ''");
+                        });
+                });
+
             modelBuilder.Entity("SmartHire.Infrastructure.Documents.StoredDocument", b =>
                 {
                     b.Property<Guid>("Id")
@@ -4134,6 +4214,39 @@ namespace SmartHire.Infrastructure.Persistence.Migrations
                         .HasPrincipalKey("OrganizationId", "Id")
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();
+                });
+
+            modelBuilder.Entity("SmartHire.Infrastructure.Communications.StoredApplicationMessage", b =>
+                {
+                    b.HasOne("SmartHire.Infrastructure.Identity.SmartHireUser", null)
+                        .WithMany()
+                        .HasForeignKey("CandidateUserId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("SmartHire.Domain.Applications.CandidateApplication", null)
+                        .WithMany()
+                        .HasForeignKey("OrganizationId", "ApplicationId")
+                        .HasPrincipalKey("OrganizationId", "Id")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("SmartHire.Domain.Organizations.Membership", null)
+                        .WithMany()
+                        .HasForeignKey("OrganizationId", "SenderMembershipId")
+                        .HasPrincipalKey("OrganizationId", "Id")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.HasOne("SmartHire.Domain.Communications.MessageTemplateVersion", null)
+                        .WithMany()
+                        .HasForeignKey("OrganizationId", "TemplateId", "TemplateVersion")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.HasOne("SmartHire.Infrastructure.Communications.StoredApplicationMessage", null)
+                        .WithMany()
+                        .HasForeignKey("OrganizationId", "ApplicationId", "CandidateUserId", "ReplyToId")
+                        .HasPrincipalKey("OrganizationId", "ApplicationId", "CandidateUserId", "Id")
+                        .OnDelete(DeleteBehavior.Restrict);
                 });
 
             modelBuilder.Entity("SmartHire.Infrastructure.Documents.StoredDocument", b =>

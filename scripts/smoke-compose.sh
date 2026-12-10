@@ -259,6 +259,23 @@ application="$(submit_application)"
 application_id="$(jq -er 'select(.canonicalStage == "new" and .version == 1) | .id' <<<"$application")"
 submit_application | jq -e --arg id "$application_id" '.id == $id and .version == 1' >/dev/null
 application_path="$base/api/v1/applications/$application_id"
+message_id="$(jq -nc --arg id "$message_template_id" '{template:{id:$id,version:1}}' |
+  curl --fail --silent --show-error -H "Authorization: Bearer $replacement_token" -H 'Content-Type: application/json' \
+    --data-binary @- "$application_path/messages" |
+  jq -er 'select(.direction == "toCandidate" and .body == "We would like to discuss Smoke vacancy.") | .id')"
+curl --fail --silent --show-error -H "Authorization: Bearer $candidate_token" "$base/api/v1/me/messages" |
+  jq -e --arg id "$message_id" '.items | any(.id == $id)' >/dev/null
+curl --fail --silent --show-error -H "Authorization: Bearer $replacement_token" "$base/api/v1/messages/$message_id/delivery" |
+  jq -e '.channel == "inApp" and .status == "delivered"' >/dev/null
+code="$(curl --silent --show-error -H "Authorization: Bearer $hr_token" --output /dev/null \
+  --write-out '%{http_code}' "$application_path/messages")"
+test "$code" = 404
+reply_id="$(curl --fail --silent --show-error -H "Authorization: Bearer $candidate_token" -H 'Content-Type: application/json' \
+  --data-binary '{"body":"Thank you for reaching out."}' "$base/api/v1/messages/$message_id/reply" |
+  jq -er --arg id "$message_id" 'select(.replyToId == $id and .direction == "toRecruiter") | .id')"
+curl --fail --silent --show-error -H "Authorization: Bearer $replacement_token" "$application_path/messages" |
+  jq -e --arg id "$reply_id" '.items | any(.id == $id and .body == "Thank you for reaching out.")' >/dev/null
+printf 'Verified real HTTP delivery and candidate reply for the assigned recruiter\n'
 curl --fail --silent --show-error -H "Authorization: Bearer $candidate_token" "$base/api/v1/me/applications" |
   jq -e --arg id "$application_id" '.total == 1 and .items[0].id == $id' >/dev/null
 curl --fail --silent --show-error -H "Authorization: Bearer $candidate_token" -H 'Content-Type: application/json' \

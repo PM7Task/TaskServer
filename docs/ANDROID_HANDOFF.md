@@ -385,7 +385,15 @@ HR и администратор читают шаблоны своей орга
 
 Администратор создаёт шаблон с полями `name,subject,body`. Ответ 201 содержит `id,version,createdAt,draft`. `PATCH /api/v1/templates/message/{id}` принимает `{version,draft}` и сохраняет новую редакцию. `DELETE /api/v1/templates/message/{id}?version=2` архивирует шаблон и возвращает 204. Конфликт версий даёт 409 `version_conflict`.
 
-Тема занимает одну строку. В теме и теле разрешены переменные `{{candidateName}}`, `{{vacancyTitle}}` и `{{organizationName}}`. Неизвестная или незакрытая переменная даёт 400. Отправка сообщений по этим шаблонам появится в следующих срезах BE-018.
+Тема занимает одну строку. В теме и теле разрешены переменные `{{candidateName}}`, `{{vacancyTitle}}` и `{{organizationName}}`. Неизвестная или незакрытая переменная даёт 400.
+
+## Переписка по отклику (BE-018)
+
+Назначенный HR отправляет `POST /api/v1/applications/{id}/messages` с JWT. Тело содержит `{template:{id,version}}` или `{subject,body}`. Сервер заполняет шаблон данными отклика и сохраняет текст. Отображайте `subject` и `body` как обычный текст. Если у кандидата ещё нет аккаунта, сервер возвращает 409 `candidate_account_required`.
+
+Кандидат читает свои сообщения через `GET /api/v1/me/messages`, назначенный HR — через `GET /api/v1/applications/{id}/messages`. Списки принимают `page`, `pageSize`, `search` и `sort` (`-createdAt` по умолчанию или `createdAt`). DTO сообщения содержит `id,applicationId,replyToId,direction,subject,body,createdAt`. Значения направления — `toCandidate` и `toRecruiter`.
+
+`POST /api/v1/messages/{id}/reply` принимает `{body}`. Кандидат отвечает на `toCandidate`, назначенный HR — на `toRecruiter`. Ответ на своё направление возвращает 409 `invalid_message_direction`. Создание и ответ возвращают 201. `GET /api/v1/messages/{id}/delivery` возвращает `{messageId,channel:"inApp",status:"delivered",deliveredAt}` после сохранения сообщения в кабинете. Статус означает доступность в кабинете. Для скрытого объекта API возвращает 404.
 
 ### Входящие уведомления
 
