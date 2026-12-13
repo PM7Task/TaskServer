@@ -21,6 +21,7 @@ using SmartHire.Application.Identity;
 using SmartHire.Application.Interviews;
 using SmartHire.Application.Notifications;
 using SmartHire.Application.Offers;
+using SmartHire.Application.Onboarding;
 using SmartHire.Application.Organizations;
 using SmartHire.Application.Vacancies;
 using SmartHire.Domain.Applications;
@@ -4735,6 +4736,7 @@ public sealed class AccountWorkflowTests
         var candidate = await LoginAsync(client, "candidate@example.invalid", password, cancellation);
         var hr = await LoginAsync(client, "hr@example.invalid", password, cancellation);
         var manager = await LoginAsync(client, "manager@example.invalid", password, cancellation);
+        var foreign = await LoginAsync(client, "second-hr@example.invalid", password, cancellation);
         using var registration = await client.PostAsJsonAsync("/api/v1/auth/register",
             new RegisterRequest("other-response@example.invalid", password, "Another candidate"), Json, cancellation);
         var other = await ReadAsync<AuthResponse>(registration, cancellation);
@@ -4796,6 +4798,26 @@ public sealed class AccountWorkflowTests
             SELECT count(*)::int AS "Value" FROM offer_responses WHERE offer_id = {second.Id} AND notified_at IS NULL
             """).SingleAsync(cancellation);
         Assert.Equal(1, pending);
+
+        using var myOnboarding = await client.GetAsync("/api/v1/me/onboarding?status=planned&pageSize=1", cancellation);
+        var candidateOnboarding = Assert.Single((await ReadAsync<PagedResult<CandidateOnboarding>>(myOnboarding, cancellation)).Items);
+        Assert.Equal((onboarding.Id, application.Id, start), (candidateOnboarding.Id, candidateOnboarding.ApplicationId, candidateOnboarding.StartDate));
+        Assert.DoesNotContain("offerId", await myOnboarding.Content.ReadAsStringAsync(cancellation), StringComparison.Ordinal);
+        using var staffDenied = await client.GetAsync($"/api/v1/onboardings/{onboarding.Id}", cancellation);
+        Assert.Equal(HttpStatusCode.Forbidden, staffDenied.StatusCode);
+        Authorize(client, other);
+        using var stranger = await client.GetAsync("/api/v1/me/onboarding", cancellation);
+        Assert.Empty((await ReadAsync<PagedResult<CandidateOnboarding>>(stranger, cancellation)).Items);
+        Authorize(client, foreign);
+        using var hidden = await client.GetAsync($"/api/v1/onboardings/{onboarding.Id}", cancellation);
+        Assert.Equal(HttpStatusCode.NotFound, hidden.StatusCode);
+        Authorize(client, hr);
+        using var staffList = await client.GetAsync("/api/v1/onboardings?search=intake&status=planned&sort=startDate", cancellation);
+        Assert.Equal(onboarding.Id, Assert.Single((await ReadAsync<PagedResult<StaffOnboarding>>(staffList, cancellation)).Items).Id);
+        Authorize(client, manager);
+        using var staffCard = await client.GetAsync($"/api/v1/onboardings/{onboarding.Id}", cancellation);
+        var card = await ReadAsync<StaffOnboarding>(staffCard, cancellation);
+        Assert.Equal((onboarding.Id, second.Id, 1), (card.Id, card.OfferId, card.Version));
 
         async Task<StaffOfferDetail> SendOfferAsync(DateTimeOffset? expiresAt)
         {

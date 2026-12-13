@@ -627,6 +627,12 @@ accept_offer() {
 }
 offer_receipt="$(accept_offer)"
 jq -e '.status == "accepted" and .version == 13 and .revision == 4 and .onboardingId != null' <<<"$offer_receipt" >/dev/null
+accepted_onboarding="$(jq -er '.onboardingId' <<<"$offer_receipt")"
+curl --fail --silent --show-error -H "Authorization: Bearer $candidate_token" "$base/api/v1/me/onboarding?status=planned" |
+  jq -e --arg id "$accepted_onboarding" '.items | any(.id == $id and .status == "planned" and (has("offerId") | not))' >/dev/null
+curl --fail --silent --show-error -H "Authorization: Bearer $replacement_token" "$base/api/v1/onboardings/$accepted_onboarding" |
+  jq -e --arg id "$accepted_onboarding" '.id == $id and .status == "planned" and .version == 1' >/dev/null
+printf 'Verified accepted-offer onboarding in candidate and recruiter views\n'
 test "$(accept_offer)" = "$offer_receipt"
 code="$(curl --silent --show-error -H "Authorization: Bearer $replacement_token" -H 'Content-Type: application/json' \
   --data-binary '{"version":13,"reason":"Synthetic late withdrawal"}' --output /dev/null --write-out '%{http_code}' "$offer_path/withdraw")"

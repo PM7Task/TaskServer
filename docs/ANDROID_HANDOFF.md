@@ -421,6 +421,12 @@ HR и администратор читают шаблоны своей орга
 
 `GET /api/v1/messages/{id}/delivery` сохраняет статус личного кабинета. Для HR дополнительно приходит `email:{status,sentAt}`, если была запрошена отправка. Статусы — `pending`, `sent`, `failed`. `sent` означает принятие SMTP-сервером или запись в локальную папку в разработке. Кандидат продолжает получать прежний ответ личного кабинета.
 
+## Адаптация после принятия оффера (BE-019)
+
+Кандидат читает `GET /api/v1/me/onboarding`. В строке `id,applicationId,vacancyTitle,startDate,status,createdAt`. UUID адаптации также возвращается в результате принятия оффера. Дата выхода передаётся в формате `YYYY-MM-DD`.
+
+Назначенные HR и руководитель используют `GET /api/v1/onboardings` и `GET /api/v1/onboardings/{id}`. Служебный ответ добавляет `offerId` и `version`. Оба списка принимают `page`, `pageSize`, `status`, `search` по названию вакансии и `sort` (`startDate` по умолчанию, `-startDate` для обратного порядка). На этом этапе сервер создаёт адаптацию со статусом `planned`.
+
 ### Входящие уведомления
 
 `GET /api/v1/notifications?page=1&pageSize=20` с токеном возвращает `{items,page,pageSize,total}`. Элемент содержит `id`, `type`, `title`, `body`, `entityType`, `entityId`, `createdAt` и `readAt`. Список отсортирован от новых сообщений к старым и учитывает контекст токена.
