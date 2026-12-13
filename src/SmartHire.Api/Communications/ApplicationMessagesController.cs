@@ -22,12 +22,12 @@ public sealed class ApplicationMessagesController(IApplicationMessages messages)
     [HttpGet("applications/{id:guid}/messages")]
     [ProducesResponseType<PagedResult<ApplicationMessage>>(StatusCodes.Status200OK)]
     [ProducesResponseType<ProblemDetails>(StatusCodes.Status404NotFound)]
-    public Task<IActionResult> List(Guid id, [FromQuery] MessageListQuery query, CancellationToken cancellationToken) =>
+    public Task<IActionResult> List(Guid id, [FromQuery] CommunicationListQuery query, CancellationToken cancellationToken) =>
         PageAsync(query, (actor, page) => messages.ListAsync(actor, id, page, cancellationToken));
 
     [HttpGet("me/messages")]
     [ProducesResponseType<PagedResult<ApplicationMessage>>(StatusCodes.Status200OK)]
-    public Task<IActionResult> Mine([FromQuery] MessageListQuery query, CancellationToken cancellationToken) =>
+    public Task<IActionResult> Mine([FromQuery] CommunicationListQuery query, CancellationToken cancellationToken) =>
         PageAsync(query, (actor, page) => messages.MineAsync(actor, page, cancellationToken));
 
     [HttpPost("applications/{id:guid}/messages")]
@@ -54,8 +54,8 @@ public sealed class ApplicationMessagesController(IApplicationMessages messages)
     public Task<IActionResult> Delivery(Guid id, CancellationToken cancellationToken) =>
         ForActorAsync(actor => messages.GetDeliveryAsync(actor, id, cancellationToken));
 
-    private Task<IActionResult> PageAsync(MessageListQuery query,
-        Func<SessionActor, ApplicationMessageQuery, Task<Result<PagedResult<ApplicationMessage>>>> run) =>
+    private Task<IActionResult> PageAsync(CommunicationListQuery query,
+        Func<SessionActor, CommunicationQuery, Task<Result<PagedResult<ApplicationMessage>>>> run) =>
         query.Sort is null or "createdAt" or "-createdAt"
             ? ForActorAsync(actor => run(actor, new(new PageRequest { Page = query.Page, PageSize = query.PageSize },
                 query.Search, query.Sort == "createdAt")))
@@ -78,7 +78,7 @@ public sealed class ApplicationMessagesController(IApplicationMessages messages)
     }
 }
 
-public sealed class MessageListQuery
+public sealed class CommunicationListQuery
 {
     [Range(1, int.MaxValue)]
     public int Page { get; init; } = PageRequest.DefaultPage;

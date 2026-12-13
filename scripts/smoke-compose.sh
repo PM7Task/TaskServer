@@ -276,6 +276,17 @@ reply_id="$(curl --fail --silent --show-error -H "Authorization: Bearer $candida
 curl --fail --silent --show-error -H "Authorization: Bearer $replacement_token" "$application_path/messages" |
   jq -e --arg id "$reply_id" '.items | any(.id == $id and .body == "Thank you for reaching out.")' >/dev/null
 printf 'Verified real HTTP delivery and candidate reply for the assigned recruiter\n'
+comment_id="$(jq -nc --arg id "$manager_membership" '{body:"Internal review note.",mentionMembershipIds:[$id]}' |
+  curl --fail --silent --show-error -H "Authorization: Bearer $replacement_token" -H 'Content-Type: application/json' \
+    --data-binary @- "$application_path/comments" | jq -er '.id')"
+curl --fail --silent --show-error -H "Authorization: Bearer $manager_token" "$application_path/comments" |
+  jq -e --arg id "$comment_id" '.items | any(.id == $id and .body == "Internal review note.")' >/dev/null
+curl --fail --silent --show-error -H "Authorization: Bearer $manager_token" "$base/api/v1/notifications" |
+  jq -e --arg id "$application_id" '.items | any(.type == "applicationCommentMentioned" and .entityId == $id)' >/dev/null
+code="$(curl --silent --show-error -H "Authorization: Bearer $candidate_token" --output /dev/null \
+  --write-out '%{http_code}' "$application_path/comments")"
+test "$code" = 403
+printf 'Verified internal comments, staff mention and candidate denial\n'
 curl --fail --silent --show-error -H "Authorization: Bearer $candidate_token" "$base/api/v1/me/applications" |
   jq -e --arg id "$application_id" '.total == 1 and .items[0].id == $id' >/dev/null
 curl --fail --silent --show-error -H "Authorization: Bearer $candidate_token" -H 'Content-Type: application/json' \

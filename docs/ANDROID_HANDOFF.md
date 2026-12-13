@@ -395,6 +395,12 @@ HR и администратор читают шаблоны своей орга
 
 `POST /api/v1/messages/{id}/reply` принимает `{body}`. Кандидат отвечает на `toCandidate`, назначенный HR — на `toRecruiter`. Ответ на своё направление возвращает 409 `invalid_message_direction`. Создание и ответ возвращают 201. `GET /api/v1/messages/{id}/delivery` возвращает `{messageId,channel:"inApp",status:"delivered",deliveredAt}` после сохранения сообщения в кабинете. Статус означает доступность в кабинете. Для скрытого объекта API возвращает 404.
 
+### Внутренние комментарии
+
+Назначенные HR и руководитель читают и создают комментарии через `GET/POST /api/v1/applications/{id}/comments`. Список принимает `page`, `pageSize`, `search` и `sort` (`-createdAt` или `createdAt`). Для создания передайте `{body,mentionMembershipIds?}`. В ответе 201 приходят `id,applicationId,authorMembershipId,body,mentionMembershipIds,createdAt`. Отображайте тело как обычный текст.
+
+Для упоминания передайте UUID активного членства назначенного HR или руководителя. Повтор одного UUID считается одним упоминанием. Недоступное членство даёт 400 `invalid_mention`. Другой упомянутый участник получает `applicationCommentMentioned` в `GET /api/v1/notifications` с `entityType: "application"` и UUID отклика. Кандидат получает 403 на маршруте комментариев.
+
 ### Входящие уведомления
 
 `GET /api/v1/notifications?page=1&pageSize=20` с токеном возвращает `{items,page,pageSize,total}`. Элемент содержит `id`, `type`, `title`, `body`, `entityType`, `entityId`, `createdAt` и `readAt`. Список отсортирован от новых сообщений к старым и учитывает контекст токена.

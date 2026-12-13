@@ -35,8 +35,10 @@ internal sealed class NotificationInbox(SmartHireDbContext database, InterviewSc
                 && database.Memberships.Any(member => member.Id == actor.MembershipId && member.OrganizationId == actor.OrganizationId
                     && member.UserId == actor.UserId && member.IsActive && member.Role == actor.Role && member.DepartmentId == actor.DepartmentId));
             var assigned = database.ApplicationsForVacancies(database.VacanciesVisibleTo(actor));
-            applications = actor.Role == UserRole.Hr
-                ? rows.Where(row => (row.Type == ApplicationNotificationType.NewApplication || row.Type == ApplicationNotificationType.OfferResponded)
+            applications = actor.CanReadVacancies()
+                ? rows.Where(row => (row.Type == ApplicationNotificationType.ApplicationCommentMentioned
+                    || (actor.Role == UserRole.Hr
+                        && (row.Type == ApplicationNotificationType.NewApplication || row.Type == ApplicationNotificationType.OfferResponded)))
                     && assigned.Any(application => application.Id == row.ApplicationId && application.OrganizationId == row.OrganizationId))
                 : rows.Where(row => false);
         }
@@ -67,6 +69,9 @@ internal sealed class NotificationInbox(SmartHireDbContext database, InterviewSc
             "Open the application to see its current status.", "application", row.ApplicationId, row.CreatedAt, row.ReadAt),
         ApplicationNotificationType.OfferResponded => new(row.Id, NotificationKind.OfferResponded, "Offer response received",
             "Open the application to see the candidate's response.", "application", row.ApplicationId, row.CreatedAt, row.ReadAt),
+        ApplicationNotificationType.ApplicationCommentMentioned => new(row.Id, NotificationKind.ApplicationCommentMentioned,
+            "Mentioned in an application comment", "Open the application to read the internal comment.", "application",
+            row.ApplicationId, row.CreatedAt, row.ReadAt),
         _ => throw new InvalidOperationException("Unknown notification type.")
     };
 }

@@ -1845,6 +1845,67 @@ namespace SmartHire.Infrastructure.Persistence.Migrations
                         });
                 });
 
+            modelBuilder.Entity("SmartHire.Infrastructure.Communications.StoredApplicationComment", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uuid")
+                        .HasColumnName("id");
+
+                    b.Property<Guid>("ApplicationId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("application_id");
+
+                    b.Property<Guid>("AuthorMembershipId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("author_membership_id");
+
+                    b.Property<string>("Body")
+                        .IsRequired()
+                        .HasMaxLength(4000)
+                        .HasColumnType("character varying(4000)")
+                        .HasColumnName("body");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("created_at");
+
+                    b.Property<Guid>("OrganizationId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("organization_id");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("OrganizationId", "AuthorMembershipId");
+
+                    b.HasIndex("OrganizationId", "ApplicationId", "CreatedAt");
+
+                    b.ToTable("application_comments", null, t =>
+                        {
+                            t.HasCheckConstraint("ck_application_comments_body", "btrim(body) <> ''");
+                        });
+                });
+
+            modelBuilder.Entity("SmartHire.Infrastructure.Communications.StoredApplicationCommentMention", b =>
+                {
+                    b.Property<Guid>("OrganizationId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("organization_id");
+
+                    b.Property<Guid>("CommentId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("comment_id");
+
+                    b.Property<Guid>("MembershipId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("membership_id");
+
+                    b.HasKey("OrganizationId", "CommentId", "MembershipId");
+
+                    b.HasIndex("OrganizationId", "MembershipId");
+
+                    b.ToTable("application_comment_mentions", (string)null);
+                });
+
             modelBuilder.Entity("SmartHire.Infrastructure.Communications.StoredApplicationMessage", b =>
                 {
                     b.Property<Guid>("Id")
@@ -4216,6 +4277,40 @@ namespace SmartHire.Infrastructure.Persistence.Migrations
                         .IsRequired();
                 });
 
+            modelBuilder.Entity("SmartHire.Infrastructure.Communications.StoredApplicationComment", b =>
+                {
+                    b.HasOne("SmartHire.Domain.Applications.CandidateApplication", null)
+                        .WithMany()
+                        .HasForeignKey("OrganizationId", "ApplicationId")
+                        .HasPrincipalKey("OrganizationId", "Id")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("SmartHire.Domain.Organizations.Membership", null)
+                        .WithMany()
+                        .HasForeignKey("OrganizationId", "AuthorMembershipId")
+                        .HasPrincipalKey("OrganizationId", "Id")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("SmartHire.Infrastructure.Communications.StoredApplicationCommentMention", b =>
+                {
+                    b.HasOne("SmartHire.Infrastructure.Communications.StoredApplicationComment", null)
+                        .WithMany("Mentions")
+                        .HasForeignKey("OrganizationId", "CommentId")
+                        .HasPrincipalKey("OrganizationId", "Id")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("SmartHire.Domain.Organizations.Membership", null)
+                        .WithMany()
+                        .HasForeignKey("OrganizationId", "MembershipId")
+                        .HasPrincipalKey("OrganizationId", "Id")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
             modelBuilder.Entity("SmartHire.Infrastructure.Communications.StoredApplicationMessage", b =>
                 {
                     b.HasOne("SmartHire.Infrastructure.Identity.SmartHireUser", null)
@@ -4789,6 +4884,11 @@ namespace SmartHire.Infrastructure.Persistence.Migrations
                         .HasForeignKey("VacancyId")
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();
+                });
+
+            modelBuilder.Entity("SmartHire.Infrastructure.Communications.StoredApplicationComment", b =>
+                {
+                    b.Navigation("Mentions");
                 });
 #pragma warning restore 612, 618
         }

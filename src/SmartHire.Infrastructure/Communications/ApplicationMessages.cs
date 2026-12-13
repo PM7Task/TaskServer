@@ -18,7 +18,7 @@ internal sealed partial class ApplicationMessages(SmartHireDbContext database, A
     : IApplicationMessages
 {
     public async Task<Result<PagedResult<ApplicationMessage>>> ListAsync(SessionActor actor, Guid applicationId,
-        ApplicationMessageQuery query, CancellationToken cancellationToken)
+        CommunicationQuery query, CancellationToken cancellationToken)
     {
         if (!IsRecruiter(actor))
         {
@@ -33,7 +33,7 @@ internal sealed partial class ApplicationMessages(SmartHireDbContext database, A
         return await ReadPageAsync(Visible(actor).Where(row => row.ApplicationId == applicationId), query, cancellationToken);
     }
 
-    public Task<Result<PagedResult<ApplicationMessage>>> MineAsync(SessionActor actor, ApplicationMessageQuery query,
+    public Task<Result<PagedResult<ApplicationMessage>>> MineAsync(SessionActor actor, CommunicationQuery query,
         CancellationToken cancellationToken) => IsCandidate(actor)
         ? ReadPageAsync(Visible(actor), query, cancellationToken)
         : Task.FromResult(Failure<PagedResult<ApplicationMessage>>("forbidden"));
@@ -219,7 +219,7 @@ internal sealed partial class ApplicationMessages(SmartHireDbContext database, A
     }
 
     private static async Task<Result<PagedResult<ApplicationMessage>>> ReadPageAsync(IQueryable<StoredApplicationMessage> rows,
-        ApplicationMessageQuery query, CancellationToken cancellationToken)
+        CommunicationQuery query, CancellationToken cancellationToken)
     {
         if (!string.IsNullOrWhiteSpace(query.Search))
         {

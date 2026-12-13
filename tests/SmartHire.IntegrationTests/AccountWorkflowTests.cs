@@ -48,6 +48,74 @@ public sealed class AccountWorkflowTests
     public static bool DatabaseAvailable => PostgresTestDatabase.IsAvailable;
 
     [Fact(SkipUnless = nameof(DatabaseAvailable), Skip = "Requires Docker or a disposable PostgreSQL instance.")]
+    public async Task InternalCommentsNotifyOnlyAssignedStaffAndNeverAppearInCandidateMessages()
+    {
+        var cancellation = TestContext.Current.CancellationToken;
+        await using var postgres = await PostgresTestDatabase.StartAsync(cancellation);
+        using var mailbox = new TestMailbox();
+        await using var application = new WebApplicationFactory<Program>();
+        await using var factory = Configure(application, postgres, mailbox);
+        var password = Password();
+        await PrepareAsync(factory, password, cancellation);
+        using var client = factory.CreateClient();
+        var hr = await LoginAsync(client, "hr@example.invalid", password, cancellation);
+        var foreignHr = await LoginAsync(client, "second-hr@example.invalid", password, cancellation);
+        var manager = await LoginAsync(client, "manager@example.invalid", password, cancellation);
+        var interviewer = await LoginAsync(client, "interviewer@example.invalid", password, cancellation);
+        var candidate = await LoginAsync(client, "candidate@example.invalid", password, cancellation);
+        var vacancy = await CreatePublishedVacancyAsync(client, hr, manager, cancellation);
+        Authorize(client, candidate);
+        using var applicationResponse = await SubmitApplicationAsync(client, new ApplyForVacancyRequest(vacancy.Id), Guid.NewGuid(), cancellation);
+        var applicationId = (await ReadAsync<CandidateApplicationDetail>(applicationResponse, cancellation)).Id;
+        var path = $"/api/v1/applications/{applicationId}/comments";
+        var managerId = manager.Context.MembershipId!.Value;
+        const string note = "Internal review note for the hiring lead.";
+
+        Authorize(client, hr);
+        using var wrongTenant = await client.PostAsJsonAsync(path,
+            new CreateApplicationCommentRequest(note, [managerId, foreignHr.Context.MembershipId!.Value]), Json, cancellation);
+        using var unassigned = await client.PostAsJsonAsync(path,
+            new CreateApplicationCommentRequest(note, [interviewer.Context.MembershipId!.Value]), Json, cancellation);
+        Assert.Equal(HttpStatusCode.BadRequest, wrongTenant.StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, unassigned.StatusCode);
+        using var created = await client.PostAsJsonAsync(path,
+            new CreateApplicationCommentRequest(note, [managerId, managerId]), Json, cancellation);
+        Assert.Equal(HttpStatusCode.Created, created.StatusCode);
+        var comment = await ReadAsync<ApplicationComment>(created, cancellation);
+        Assert.Equal(hr.Context.MembershipId, comment.AuthorMembershipId);
+        Assert.Equal(managerId, Assert.Single(comment.MentionMembershipIds));
+
+        Authorize(client, manager);
+        using var list = await client.GetAsync($"{path}?search=HIRING", cancellation);
+        var page = await ReadAsync<PagedResult<ApplicationComment>>(list, cancellation);
+        var listed = Assert.Single(page.Items);
+        Assert.Equal(comment.Id, listed.Id);
+        Assert.Equal(note, listed.Body);
+        Assert.Equal(managerId, Assert.Single(listed.MentionMembershipIds));
+        using var managerInbox = await client.GetAsync("/api/v1/notifications", cancellation);
+        var notification = Assert.Single((await ReadAsync<PagedResult<Notification>>(managerInbox, cancellation)).Items);
+        Assert.Equal(NotificationKind.ApplicationCommentMentioned, notification.Type);
+        Assert.Equal(applicationId, notification.EntityId);
+        Assert.DoesNotContain(note, notification.Body, StringComparison.Ordinal);
+        using var managerComment = await client.PostAsJsonAsync(path, new CreateApplicationCommentRequest("Reviewed.", null), Json, cancellation);
+        Assert.Equal(HttpStatusCode.Created, managerComment.StatusCode);
+
+        Authorize(client, foreignHr);
+        using var hidden = await client.GetAsync(path, cancellation);
+        Assert.Equal(HttpStatusCode.NotFound, hidden.StatusCode);
+        Authorize(client, candidate);
+        using var forbidden = await client.GetAsync(path, cancellation);
+        using var forbiddenPost = await client.PostAsJsonAsync(path, new CreateApplicationCommentRequest("Candidate", null), Json, cancellation);
+        using var candidateMessages = await client.GetAsync("/api/v1/me/messages", cancellation);
+        using var candidateInbox = await client.GetAsync("/api/v1/notifications", cancellation);
+        Assert.Equal(HttpStatusCode.Forbidden, forbidden.StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, forbiddenPost.StatusCode);
+        Assert.Empty((await ReadAsync<PagedResult<ApplicationMessage>>(candidateMessages, cancellation)).Items);
+        Assert.DoesNotContain((await ReadAsync<PagedResult<Notification>>(candidateInbox, cancellation)).Items,
+            item => item.Type == NotificationKind.ApplicationCommentMentioned);
+    }
+
+    [Fact(SkipUnless = nameof(DatabaseAvailable), Skip = "Requires Docker or a disposable PostgreSQL instance.")]
     public async Task ApplicationMessagesRenderOnceAndKeepRepliesInsideTheApplication()
     {
         var cancellation = TestContext.Current.CancellationToken;

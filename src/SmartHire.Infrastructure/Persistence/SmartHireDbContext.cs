@@ -45,6 +45,7 @@ public sealed class SmartHireDbContext(DbContextOptions<SmartHireDbContext> opti
         builder.ApplyConfiguration(new DocumentDeletionConfiguration());
         MessageTemplateConfiguration.Apply(builder);
         builder.ApplyConfiguration(new ApplicationMessageConfiguration());
+        ApplicationCommentConfiguration.Apply(builder);
         builder.ApplyConfiguration(new ApplicationTransferConfiguration());
         builder.ApplyConfiguration(new ApplicationDecisionConfiguration());
         builder.ApplyConfiguration(new StageAssignmentConfiguration());

@@ -24,13 +24,13 @@ public sealed record ApplicationMessage(Guid Id, Guid ApplicationId, Guid? Reply
 
 public sealed record ApplicationMessageDelivery(Guid MessageId, string Channel, string Status, DateTimeOffset DeliveredAt);
 
-public sealed record ApplicationMessageQuery(PageRequest Page, string? Search, bool OldestFirst);
+public sealed record CommunicationQuery(PageRequest Page, string? Search, bool OldestFirst);
 
 public interface IApplicationMessages
 {
-    Task<Result<PagedResult<ApplicationMessage>>> ListAsync(SessionActor actor, Guid applicationId, ApplicationMessageQuery query,
+    Task<Result<PagedResult<ApplicationMessage>>> ListAsync(SessionActor actor, Guid applicationId, CommunicationQuery query,
         CancellationToken cancellationToken);
-    Task<Result<PagedResult<ApplicationMessage>>> MineAsync(SessionActor actor, ApplicationMessageQuery query, CancellationToken cancellationToken);
+    Task<Result<PagedResult<ApplicationMessage>>> MineAsync(SessionActor actor, CommunicationQuery query, CancellationToken cancellationToken);
     Task<Result<ApplicationMessage>> SendAsync(SessionActor actor, Guid applicationId, SendApplicationMessageRequest request,
         CancellationToken cancellationToken);
     Task<Result<ApplicationMessage>> ReplyAsync(SessionActor actor, Guid messageId, ReplyToMessageRequest request,
