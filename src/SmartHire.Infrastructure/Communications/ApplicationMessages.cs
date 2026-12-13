@@ -155,7 +155,7 @@ internal sealed partial class ApplicationMessages(SmartHireDbContext database, A
             return Failure<ApplicationMessage>("invalid_message_direction");
         }
 
-        if (!await CandidateOwns(parent.CandidateUserId).AnyAsync(row => row.Id == parent.ApplicationId
+        if (!await database.ApplicationsForCandidate(parent.CandidateUserId).AnyAsync(row => row.Id == parent.ApplicationId
             && row.OrganizationId == organization, cancellationToken))
         {
             return Failure<ApplicationMessage>("not_found");
@@ -195,20 +195,13 @@ internal sealed partial class ApplicationMessages(SmartHireDbContext database, A
     {
         var rows = database.Set<StoredApplicationMessage>().AsNoTracking();
         var owned = IsCandidate(actor);
-        var applications = owned ? CandidateOwns(actor.UserId) : StaffApplications(actor);
+        var applications = owned ? database.ApplicationsForCandidate(actor.UserId) : StaffApplications(actor);
         return rows.Where(message => (!owned || message.CandidateUserId == actor.UserId)
             && applications.Any(application => application.Id == message.ApplicationId && application.OrganizationId == message.OrganizationId));
     }
 
     private IQueryable<CandidateApplication> StaffApplications(SessionActor actor) =>
         database.ApplicationsForVacancies(database.VacanciesVisibleTo(actor));
-
-    private IQueryable<CandidateApplication> CandidateOwns(Guid userId) =>
-        from application in database.Set<CandidateApplication>().AsNoTracking()
-        join candidate in database.Set<RecruitingCandidate>().AsNoTracking()
-            on new { application.OrganizationId, Id = application.CandidateId } equals new { candidate.OrganizationId, candidate.Id }
-        where candidate.UserId == userId
-        select application;
 
     private async Task<Result<ApplicationMessage>> SaveAsync(StoredApplicationMessage message, SessionActor actor, string eventCode,
         CancellationToken cancellationToken)

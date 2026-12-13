@@ -108,6 +108,36 @@ public sealed class AccountWorkflowTests
         Assert.Equal(HttpStatusCode.Conflict, reopen.StatusCode);
         using var after = await client.GetAsync("/api/v1/me/tasks", cancellation);
         Assert.DoesNotContain((await ReadAsync<PagedResult<MyTask>>(after, cancellation)).Items, row => row.Kind == MyTaskKind.FollowUpMessage);
+
+        using var comment = await client.PostAsJsonAsync($"/api/v1/applications/{applicationId}/comments",
+            new CreateApplicationCommentRequest("Private note", null), Json, cancellation);
+        Assert.Equal(HttpStatusCode.Created, comment.StatusCode);
+        var timelinePath = $"/api/v1/applications/{applicationId}/communications/timeline";
+        using var history = await client.GetAsync($"{timelinePath}?sort=occurredAt", cancellation);
+        var timeline = await ReadAsync<PagedResult<CommunicationEvent>>(history, cancellation);
+        Assert.Equal(new[]
+        {
+            CommunicationEventKind.MessageSent, CommunicationEventKind.FollowUpScheduled, CommunicationEventKind.FollowUpRescheduled,
+            CommunicationEventKind.FollowUpCompleted, CommunicationEventKind.CommentAdded
+        }, timeline.Items.Select(item => item.Kind));
+        Assert.Equal(new int?[] { 1, 2, 3 }, timeline.Items.Where(row => row.Version.HasValue).Select(row => row.Version));
+        using var paged = await client.GetAsync($"{timelinePath}?page=2&pageSize=1&sort=occurredAt", cancellation);
+        var page = await ReadAsync<PagedResult<CommunicationEvent>>(paged, cancellation);
+        Assert.Equal(5, page.Total);
+        Assert.Equal(timeline.Items[1], Assert.Single(page.Items));
+        Authorize(client, manager);
+        using var managerHistory = await client.GetAsync(timelinePath, cancellation);
+        Assert.Equal(CommunicationEventKind.CommentAdded,
+            Assert.Single((await ReadAsync<PagedResult<CommunicationEvent>>(managerHistory, cancellation)).Items).Kind);
+        Authorize(client, candidate);
+        using var candidateHistory = await client.GetAsync(timelinePath, cancellation);
+        var candidateEvent = Assert.Single((await ReadAsync<PagedResult<CommunicationEvent>>(candidateHistory, cancellation)).Items);
+        Assert.Equal(message.Id, candidateEvent.ResourceId);
+        Assert.Equal(CommunicationEventKind.MessageSent, candidateEvent.Kind);
+        Assert.DoesNotContain("Private note", await candidateHistory.Content.ReadAsStringAsync(cancellation), StringComparison.Ordinal);
+        Authorize(client, foreignHr);
+        using var foreignHistory = await client.GetAsync(timelinePath, cancellation);
+        Assert.Equal(HttpStatusCode.NotFound, foreignHistory.StatusCode);
     }
 
     [Fact(SkipUnless = nameof(DatabaseAvailable), Skip = "Requires Docker or a disposable PostgreSQL instance.")]

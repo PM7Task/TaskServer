@@ -17,7 +17,7 @@ namespace SmartHire.Infrastructure.Persistence.Migrations
         {
 #pragma warning disable 612, 618
             modelBuilder
-                .HasAnnotation("ProductVersion", "10.0.15")
+                .HasAnnotation("ProductVersion", "10.0.16")
                 .HasAnnotation("Relational:MaxIdentifierLength", 63);
 
             NpgsqlModelBuilderExtensions.UseIdentityByDefaultColumns(modelBuilder);
@@ -2024,11 +2024,39 @@ namespace SmartHire.Infrastructure.Persistence.Migrations
                     b.HasIndex("OrganizationId", "DueAt")
                         .HasFilter("completed_at IS NULL");
 
-                    b.HasIndex("OrganizationId", "MessageId");
-
                     b.ToTable("message_follow_ups", null, t =>
                         {
                             t.HasCheckConstraint("ck_message_follow_up_state", "version >= 1 AND (completed_at IS NULL OR completed_at = updated_at)");
+                        });
+                });
+
+            modelBuilder.Entity("SmartHire.Infrastructure.Communications.StoredMessageFollowUpEvent", b =>
+                {
+                    b.Property<Guid>("OrganizationId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("organization_id");
+
+                    b.Property<Guid>("MessageId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("message_id");
+
+                    b.Property<int>("Version")
+                        .HasColumnType("integer")
+                        .HasColumnName("version");
+
+                    b.Property<bool>("Completed")
+                        .HasColumnType("boolean")
+                        .HasColumnName("completed");
+
+                    b.Property<DateTimeOffset>("OccurredAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("occurred_at");
+
+                    b.HasKey("OrganizationId", "MessageId", "Version");
+
+                    b.ToTable("message_follow_up_events", null, t =>
+                        {
+                            t.HasCheckConstraint("ck_message_follow_up_event_version", "version >= 1 AND (NOT completed OR version >= 2)");
                         });
                 });
 
@@ -4403,6 +4431,16 @@ namespace SmartHire.Infrastructure.Persistence.Migrations
                         .WithMany()
                         .HasForeignKey("OrganizationId", "MessageId")
                         .HasPrincipalKey("OrganizationId", "Id")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("SmartHire.Infrastructure.Communications.StoredMessageFollowUpEvent", b =>
+                {
+                    b.HasOne("SmartHire.Infrastructure.Communications.StoredMessageFollowUp", null)
+                        .WithMany()
+                        .HasForeignKey("OrganizationId", "MessageId")
+                        .HasPrincipalKey("OrganizationId", "MessageId")
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();
                 });

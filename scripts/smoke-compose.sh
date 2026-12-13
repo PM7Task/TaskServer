@@ -298,6 +298,14 @@ curl --fail --silent --show-error -H "Authorization: Bearer $replacement_token" 
 curl --fail --silent --show-error -H "Authorization: Bearer $replacement_token" "$base/api/v1/me/tasks" |
   jq -e --arg id "$reply_id" '.items | all(.messageId != $id)' >/dev/null
 printf 'Verified creation and completion of the recruiter follow-up task\n'
+timeline_path="$application_path/communications/timeline"
+curl --fail --silent --show-error -H "Authorization: Bearer $replacement_token" "$timeline_path?sort=occurredAt" |
+  jq -e '.total == 5 and ([.items[].kind] | sort) == ["commentAdded","followUpCompleted","followUpScheduled","messageReplied","messageSent"]' >/dev/null
+curl --fail --silent --show-error -H "Authorization: Bearer $candidate_token" "$timeline_path" |
+  jq -e '.total == 2 and ([.items[].kind] | sort) == ["messageReplied","messageSent"]' >/dev/null
+curl --fail --silent --show-error -H "Authorization: Bearer $manager_token" "$timeline_path" |
+  jq -e '.total == 1 and .items[0].kind == "commentAdded"' >/dev/null
+printf 'Verified role-specific communication history through real HTTP\n'
 curl --fail --silent --show-error -H "Authorization: Bearer $candidate_token" "$base/api/v1/me/applications" |
   jq -e --arg id "$application_id" '.total == 1 and .items[0].id == $id' >/dev/null
 curl --fail --silent --show-error -H "Authorization: Bearer $candidate_token" -H 'Content-Type: application/json' \

@@ -88,6 +88,8 @@ internal sealed partial class ApplicationMessages
 
         try
         {
+            database.Add(new StoredMessageFollowUpEvent(task.OrganizationId, task.MessageId, task.Version, task.UpdatedAt,
+                task.CompletedAt.HasValue));
             await audit.RecordAsync(auditCode, true, cancellationToken, actor.UserId, actor.SessionId, organizationId);
             await transaction.CommitAsync(cancellationToken);
         }
@@ -114,6 +116,8 @@ internal sealed partial class ApplicationMessages
     private static DateTimeOffset Normalize(DateTimeOffset timestamp) =>
         new(timestamp.UtcTicks - timestamp.UtcTicks % TimeSpan.TicksPerMicrosecond, TimeSpan.Zero);
 }
+
+internal sealed record StoredMessageFollowUpEvent(Guid OrganizationId, Guid MessageId, int Version, DateTimeOffset OccurredAt, bool Completed);
 
 internal sealed class StoredMessageFollowUp(Guid organizationId, Guid messageId, Guid createdByMembershipId,
     DateTimeOffset dueAt, DateTimeOffset updatedAt)

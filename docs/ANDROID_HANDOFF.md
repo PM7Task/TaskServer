@@ -407,6 +407,14 @@ HR и администратор читают шаблоны своей орга
 
 Открытая задача видна назначенному HR в `GET /api/v1/me/tasks`. Её `kind` равен `followUpMessage`, `entityType` — `application`, `entityId` — UUID отклика. Дополнительное поле `messageId` указывает на карточку задачи. Завершённая задача исчезает из ленты.
 
+### Хронология коммуникаций
+
+`GET /api/v1/applications/{id}/communications/timeline` возвращает страницу событий с `kind,resourceId,occurredAt,version`. Поддерживаются `page`, `pageSize` и `sort` (`-occurredAt` по умолчанию или `occurredAt`). В записях нет текста сообщений и комментариев. Маршрут `GET /api/v1/applications/{id}/timeline` продолжает отдавать этапы отклика по прежней схеме.
+
+Назначенный HR видит `messageSent`, `messageReplied`, `commentAdded`, `followUpScheduled`, `followUpRescheduled` и `followUpCompleted`. Назначенный руководитель видит только `commentAdded`. Кандидат видит `messageSent` и `messageReplied` в своей переписке. Для события задачи `resourceId` — UUID сообщения, `version` — версия задачи. Для других событий `version` равна `null`, а `resourceId` указывает на сообщение или комментарий.
+
+Для задач, которые существовали до миграции, хронология начинается с последнего сохранённого состояния. Последующие изменения добавляются отдельными событиями.
+
 ### Входящие уведомления
 
 `GET /api/v1/notifications?page=1&pageSize=20` с токеном возвращает `{items,page,pageSize,total}`. Элемент содержит `id`, `type`, `title`, `body`, `entityType`, `entityId`, `createdAt` и `readAt`. Список отсортирован от новых сообщений к старым и учитывает контекст токена.
