@@ -638,8 +638,10 @@ Compose подтвердил доставку через Kestrel, ответ к�
 
 NuGet остановил CI на уязвимых версиях ASP.NET Core Identity и `Microsoft.Bcl.Cryptography`. Обновлены SDK до `10.0.405`, контейнер ASP.NET Core и пакеты до `10.0.16`. Криптографический пакет закреплён в центральных версиях, файлы блокировки обновлены. Восстановление по файлам блокировки и Release-сборка с новыми пакетами прошли локально. Проверка NuGet остаётся включённой. [Identity CVE-2026-136581](https://github.com/advisories/GHSA-47j5-f64q-w7xc), [Identity CVE-2026-133289](https://github.com/advisories/GHSA-fq9x-gv3c-8fxr), [Cryptography CVE-2026-128145](https://github.com/advisories/GHSA-jhxf-6qff-p2jg).
 
+На SDK `10.0.405` прошли весь CI и HTTP-проверка комментариев и уведомлений в Docker Compose. [GitHub Actions](https://github.com/PM7Task/TaskServer/actions/runs/49091663356).
+
 ## 13 декабря 2026 года — BE-018, задачи по сообщениям
 
 Текущий назначенный HR создаёт на сообщение одну задачу, переносит срок и завершает её с проверкой версии. Открытая задача видна в `/me/tasks` с UUID сообщения. Завершение убирает её из ленты, карточка сохраняется. Изменения и аудит записываются одной транзакцией.
 
-Восстановление пакетов по файлам блокировки, Release-сборка и три целевых теста PostgreSQL с обновлёнными пакетами прошли. Сценарий `MessageFollowUpCanBeScheduledRescheduledAndCompletedByTheAssignedRecruiter` проверяет срок, повторное создание, получение карточки, ленту, завершение, устаревшую версию и ограничения доступа. Compose smoke проверяет постановку, появление и закрытие задачи. Следующий срез BE-018 — хронология коммуникаций и доставка по email.
+Прошли `dotnet restore SmartHire.slnx --locked-mode`, Release-сборка, форматирование, проверка миграций и все 79 тестов, включая 64 интеграционных на PostgreSQL. Сценарий `MessageFollowUpCanBeScheduledRescheduledAndCompletedByTheAssignedRecruiter` проверяет срок, повторное создание, карточку, ленту, завершение, устаревшую версию и ограничения доступа. Kestrel в Docker Compose подтвердил постановку, появление и закрытие задачи, а также переписку и уведомления об упоминаниях. Следующий срез BE-018 — хронология коммуникаций и доставка по email. [GitHub Actions](https://github.com/PM7Task/TaskServer/actions/runs/49091864877).
