@@ -1986,6 +1986,50 @@ namespace SmartHire.Infrastructure.Persistence.Migrations
                         });
                 });
 
+            modelBuilder.Entity("SmartHire.Infrastructure.Communications.StoredMessageEmail", b =>
+                {
+                    b.Property<Guid>("MessageId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("message_id");
+
+                    b.Property<int>("Attempts")
+                        .IsConcurrencyToken()
+                        .HasColumnType("integer")
+                        .HasColumnName("attempts");
+
+                    b.Property<DateTimeOffset>("NextAttemptAt")
+                        .IsConcurrencyToken()
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("next_attempt_at");
+
+                    b.Property<Guid>("OrganizationId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("organization_id");
+
+                    b.Property<DateTimeOffset?>("SentAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("sent_at");
+
+                    b.Property<string>("Status")
+                        .IsConcurrencyToken()
+                        .IsRequired()
+                        .HasMaxLength(16)
+                        .HasColumnType("character varying(16)")
+                        .HasColumnName("status");
+
+                    b.HasKey("MessageId");
+
+                    b.HasIndex("NextAttemptAt", "MessageId")
+                        .HasFilter("status = 'Pending'");
+
+                    b.HasIndex("OrganizationId", "MessageId");
+
+                    b.ToTable("message_email_deliveries", null, t =>
+                        {
+                            t.HasCheckConstraint("ck_message_email_state", "attempts BETWEEN 0 AND 5 AND ((status = 'Sent' AND sent_at IS NOT NULL) OR (status IN ('Pending', 'Failed') AND sent_at IS NULL))");
+                        });
+                });
+
             modelBuilder.Entity("SmartHire.Infrastructure.Communications.StoredMessageFollowUp", b =>
                 {
                     b.Property<Guid>("MessageId")
@@ -4416,6 +4460,16 @@ namespace SmartHire.Infrastructure.Persistence.Migrations
                         .HasForeignKey("OrganizationId", "ApplicationId", "CandidateUserId", "ReplyToId")
                         .HasPrincipalKey("OrganizationId", "ApplicationId", "CandidateUserId", "Id")
                         .OnDelete(DeleteBehavior.Restrict);
+                });
+
+            modelBuilder.Entity("SmartHire.Infrastructure.Communications.StoredMessageEmail", b =>
+                {
+                    b.HasOne("SmartHire.Infrastructure.Communications.StoredApplicationMessage", null)
+                        .WithMany()
+                        .HasForeignKey("OrganizationId", "MessageId")
+                        .HasPrincipalKey("OrganizationId", "Id")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
                 });
 
             modelBuilder.Entity("SmartHire.Infrastructure.Communications.StoredMessageFollowUp", b =>

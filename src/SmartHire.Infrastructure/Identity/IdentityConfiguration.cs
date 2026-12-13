@@ -57,6 +57,9 @@ public static class IdentityConfiguration
         services.AddScoped<IApplicationMessages, ApplicationMessages>();
         services.AddScoped<IApplicationComments, ApplicationComments>();
         services.AddScoped<ICommunicationTimeline, CommunicationTimeline>();
+        services.AddSingleton<ApplicationEmailSender>();
+        services.AddScoped<ApplicationEmailProcessor>();
+        services.AddHostedService<ApplicationEmailWorker>();
         services.AddScoped<IOffers, Offers.Offers>();
         services.AddScoped<INotificationInbox, NotificationInbox>();
         services.AddScoped<IAccountProfile, AccountProfile>();

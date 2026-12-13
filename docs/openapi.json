@@ -14388,6 +14388,26 @@
                 }
               }
             }
+          },
+          "503": {
+            "description": "Service Unavailable",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              },
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              },
+              "text/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
           }
         },
         "security": [
@@ -23632,6 +23652,16 @@
           "deliveredAt": {
             "type": "string",
             "format": "date-time"
+          },
+          "email": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/MessageEmailDelivery"
+              }
+            ]
           }
         }
       },
@@ -26428,6 +26458,32 @@
           }
         },
         "additionalProperties": false
+      },
+      "MessageEmailDelivery": {
+        "required": [
+          "status",
+          "sentAt"
+        ],
+        "type": "object",
+        "properties": {
+          "status": {
+            "$ref": "#/components/schemas/MessageEmailStatus"
+          },
+          "sentAt": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "format": "date-time"
+          }
+        }
+      },
+      "MessageEmailStatus": {
+        "enum": [
+          "pending",
+          "sent",
+          "failed"
+        ]
       },
       "MessageFollowUp": {
         "required": [
@@ -29598,6 +29654,10 @@
               "null",
               "string"
             ]
+          },
+          "sendEmail": {
+            "type": "boolean",
+            "default": false
           }
         },
         "additionalProperties": false

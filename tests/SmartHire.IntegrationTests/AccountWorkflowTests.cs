@@ -48,6 +48,115 @@ public sealed class AccountWorkflowTests
     public static bool DatabaseAvailable => PostgresTestDatabase.IsAvailable;
 
     [Fact(SkipUnless = nameof(DatabaseAvailable), Skip = "Requires Docker or a disposable PostgreSQL instance.")]
+    public async Task ApplicationEmailRetriesAndExposesStatusOnlyToTheAssignedRecruiter()
+    {
+        var cancellation = TestContext.Current.CancellationToken;
+        await using var postgres = await PostgresTestDatabase.StartAsync(cancellation);
+        using var mailbox = new TestMailbox();
+        var sink = Path.Combine(mailbox.Path, "application-email");
+        await File.WriteAllTextAsync(sink, "Temporary test failure", cancellation);
+        await using var application = new WebApplicationFactory<Program>();
+        await using var configured = Configure(application, postgres, mailbox);
+        await using var factory = configured.WithWebHostBuilder(builder => builder.ConfigureAppConfiguration((_, configuration) =>
+            configuration.AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                ["ApplicationEmail:Mode"] = "local",
+                ["ApplicationEmail:Directory"] = sink
+            })));
+        var password = Password();
+        await PrepareAsync(factory, password, cancellation);
+        using var client = factory.CreateClient();
+        var hr = await LoginAsync(client, "hr@example.invalid", password, cancellation);
+        var foreignHr = await LoginAsync(client, "second-hr@example.invalid", password, cancellation);
+        var manager = await LoginAsync(client, "manager@example.invalid", password, cancellation);
+        var candidate = await LoginAsync(client, "candidate@example.invalid", password, cancellation);
+        var vacancy = await CreatePublishedVacancyAsync(client, hr, manager, cancellation);
+        Authorize(client, candidate);
+        using var submission = await SubmitApplicationAsync(client, new ApplyForVacancyRequest(vacancy.Id), Guid.NewGuid(), cancellation);
+        var applicationId = (await ReadAsync<CandidateApplicationDetail>(submission, cancellation)).Id;
+        Authorize(client, hr);
+        const string subject = "Email delivery";
+        const string body = "Synthetic application update only.";
+        using var sent = await client.PostAsJsonAsync($"/api/v1/applications/{applicationId}/messages",
+            new SendApplicationMessageRequest(null, subject, body, SendEmail: true), Json, cancellation);
+        Assert.Equal(HttpStatusCode.Created, sent.StatusCode);
+        var message = await ReadAsync<ApplicationMessage>(sent, cancellation);
+        var deliveryPath = $"/api/v1/messages/{message.Id}/delivery";
+        using var pending = await client.GetAsync(deliveryPath, cancellation);
+        Assert.Equal(MessageEmailStatus.Pending, (await ReadAsync<ApplicationMessageDelivery>(pending, cancellation)).Email?.Status);
+        await using var scope = factory.Services.CreateAsyncScope();
+        var database = scope.ServiceProvider.GetRequiredService<SmartHireDbContext>();
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
+        deadline.CancelAfter(TimeSpan.FromSeconds(15));
+        async Task<bool> HasRetriedAsync() => await database.Database.SqlQuery<bool>($"""
+            SELECT EXISTS (SELECT 1 FROM message_email_deliveries WHERE message_id = {message.Id}
+                AND attempts = 1 AND next_attempt_at < now() + interval '90 seconds') AS "Value"
+            """).SingleAsync(deadline.Token);
+        while (!await HasRetriedAsync())
+        {
+            await Task.Delay(TimeSpan.FromMilliseconds(100), deadline.Token);
+        }
+
+        File.Delete(sink);
+        try
+        {
+            await database.Database.ExecuteSqlInterpolatedAsync($"""
+                UPDATE message_email_deliveries SET next_attempt_at = now() WHERE message_id = {message.Id}
+                """, deadline.Token);
+            while (true)
+            {
+                using var status = await client.GetAsync(deliveryPath, deadline.Token);
+                var email = (await ReadAsync<ApplicationMessageDelivery>(status, deadline.Token)).Email;
+                if (email?.Status == MessageEmailStatus.Sent)
+                {
+                    Assert.NotNull(email.SentAt);
+                    break;
+                }
+
+                await Task.Delay(TimeSpan.FromMilliseconds(100), deadline.Token);
+            }
+
+            var file = Assert.Single(Directory.GetFiles(sink, "*.json"));
+            using var mail = JsonDocument.Parse(await File.ReadAllTextAsync(file, cancellation));
+            Assert.Equal("candidate@example.invalid", mail.RootElement.GetProperty("recipient").GetString());
+            Assert.Equal(subject, mail.RootElement.GetProperty("subject").GetString());
+            Assert.Equal(body, mail.RootElement.GetProperty("body").GetString());
+            Authorize(client, candidate);
+            using var candidateStatus = await client.GetAsync(deliveryPath, cancellation);
+            Assert.Null((await ReadAsync<ApplicationMessageDelivery>(candidateStatus, cancellation)).Email);
+            Authorize(client, foreignHr);
+            using var foreignStatus = await client.GetAsync(deliveryPath, cancellation);
+            Assert.Equal(HttpStatusCode.NotFound, foreignStatus.StatusCode);
+
+            Authorize(client, null);
+            using var registration = await client.PostAsJsonAsync("/api/v1/auth/register",
+                new RegisterRequest("applicant-unverified@example.invalid", password, "Unverified applicant"), Json, cancellation);
+            var applicant = await ReadAsync<AuthResponse>(registration, cancellation);
+            Authorize(client, applicant);
+            using var secondSubmission = await SubmitApplicationAsync(client, new ApplyForVacancyRequest(vacancy.Id), Guid.NewGuid(), cancellation);
+            var secondApplication = await ReadAsync<CandidateApplicationDetail>(secondSubmission, cancellation);
+            Authorize(client, hr);
+            using var unverified = await client.PostAsJsonAsync($"/api/v1/applications/{secondApplication.Id}/messages",
+                new SendApplicationMessageRequest(null, subject, body, SendEmail: true), Json, cancellation);
+            Assert.Equal(HttpStatusCode.Conflict, unverified.StatusCode);
+            using var error = JsonDocument.Parse(await unverified.Content.ReadAsStringAsync(cancellation));
+            Assert.Equal("candidate_email_unavailable", error.RootElement.GetProperty("code").GetString());
+        }
+        finally
+        {
+            if (Directory.Exists(sink))
+            {
+                foreach (var file in Directory.EnumerateFiles(sink))
+                {
+                    File.Delete(file);
+                }
+
+                Directory.Delete(sink);
+            }
+        }
+    }
+
+    [Fact(SkipUnless = nameof(DatabaseAvailable), Skip = "Requires Docker or a disposable PostgreSQL instance.")]
     public async Task MessageFollowUpCanBeScheduledRescheduledAndCompletedByTheAssignedRecruiter()
     {
         var cancellation = TestContext.Current.CancellationToken;
@@ -241,6 +350,8 @@ public sealed class AccountWorkflowTests
         var template = await ReadAsync<MessageTemplateDetail>(templateResponse, cancellation);
         Authorize(client, hr);
         var request = new SendApplicationMessageRequest(new(template.Id, 1), null, null);
+        using var emailUnavailable = await client.PostAsJsonAsync(path, request with { SendEmail = true }, Json, cancellation);
+        Assert.Equal(HttpStatusCode.ServiceUnavailable, emailUnavailable.StatusCode);
         using var wrongVersion = await client.PostAsJsonAsync(path, request with { Template = new(template.Id, 2) }, Json, cancellation);
         Assert.Equal(HttpStatusCode.NotFound, wrongVersion.StatusCode);
         using var mixed = await client.PostAsJsonAsync(path, request with { Body = "Ignored text" }, Json, cancellation);

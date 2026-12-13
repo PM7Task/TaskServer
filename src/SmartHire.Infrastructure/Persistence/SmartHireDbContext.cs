@@ -48,6 +48,7 @@ public sealed class SmartHireDbContext(DbContextOptions<SmartHireDbContext> opti
         ApplicationCommentConfiguration.Apply(builder);
         builder.ApplyConfiguration(new MessageFollowUpConfiguration());
         builder.ApplyConfiguration(new MessageFollowUpEventConfiguration());
+        builder.ApplyConfiguration(new MessageEmailConfiguration());
         builder.ApplyConfiguration(new ApplicationTransferConfiguration());
         builder.ApplyConfiguration(new ApplicationDecisionConfiguration());
         builder.ApplyConfiguration(new StageAssignmentConfiguration());

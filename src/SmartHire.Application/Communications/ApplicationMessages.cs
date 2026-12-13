@@ -12,7 +12,8 @@ public sealed record MessageTemplateReference(Guid Id, [Range(1, int.MaxValue)] 
 public sealed record SendApplicationMessageRequest(
     MessageTemplateReference? Template,
     [StringLength(250), RegularExpression(@"[^\p{Cc}\p{Zl}\p{Zp}]+")] string? Subject,
-    [StringLength(8000), RegularExpression(@"[^\x00]+")] string? Body);
+    [StringLength(8000), RegularExpression(@"[^\x00]+")] string? Body,
+    bool SendEmail = false);
 
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed record ReplyToMessageRequest([Required, StringLength(8000), RegularExpression(@"[^\x00]+")] string Body);
@@ -22,7 +23,15 @@ public enum ApplicationMessageDirection { ToCandidate, ToRecruiter }
 public sealed record ApplicationMessage(Guid Id, Guid ApplicationId, Guid? ReplyToId, ApplicationMessageDirection Direction,
     string Subject, string Body, DateTimeOffset CreatedAt);
 
-public sealed record ApplicationMessageDelivery(Guid MessageId, string Channel, string Status, DateTimeOffset DeliveredAt);
+public enum MessageEmailStatus { Pending, Sent, Failed }
+
+public sealed record MessageEmailDelivery(MessageEmailStatus Status, DateTimeOffset? SentAt);
+
+public sealed record ApplicationMessageDelivery(Guid MessageId, string Channel, string Status, DateTimeOffset DeliveredAt)
+{
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public MessageEmailDelivery? Email { get; init; }
+}
 
 public sealed record CommunicationQuery(PageRequest Page, string? Search, bool OldestFirst);
 

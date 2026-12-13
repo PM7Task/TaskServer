@@ -14,7 +14,7 @@ using SmartHire.Infrastructure.Vacancies;
 
 namespace SmartHire.Infrastructure.Communications;
 
-internal sealed partial class ApplicationMessages(SmartHireDbContext database, AuthPersistence audit, TimeProvider clock)
+internal sealed partial class ApplicationMessages(SmartHireDbContext database, AuthPersistence audit, TimeProvider clock, ApplicationEmailSender email)
     : IApplicationMessages
 {
     public async Task<Result<PagedResult<ApplicationMessage>>> ListAsync(SessionActor actor, Guid applicationId,
@@ -96,6 +96,21 @@ internal sealed partial class ApplicationMessages(SmartHireDbContext database, A
             return Failure<ApplicationMessage>("invalid_input");
         }
 
+        if (request.SendEmail)
+        {
+            if (!email.IsAvailable)
+            {
+                return Failure<ApplicationMessage>("email_unavailable");
+            }
+
+            var address = await database.Users.Where(row => row.Id == userId && row.EmailConfirmed)
+                .Select(row => row.Email).SingleOrDefaultAsync(cancellationToken);
+            if (!ApplicationEmailSender.TryParse(address, out _))
+            {
+                return Failure<ApplicationMessage>("candidate_email_unavailable");
+            }
+        }
+
         var message = new StoredApplicationMessage
         {
             Id = Guid.NewGuid(),
@@ -110,6 +125,11 @@ internal sealed partial class ApplicationMessages(SmartHireDbContext database, A
             TemplateVersion = request.Template?.Version,
             CreatedAt = clock.SubmissionTime()
         };
+        if (request.SendEmail)
+        {
+            database.Add(new StoredMessageEmail(message.OrganizationId, message.Id, message.CreatedAt));
+        }
+
         var result = await SaveAsync(message, actor, "application_message_sent", cancellationToken);
         await transaction.CommitAsync(cancellationToken);
         return result;
@@ -187,8 +207,16 @@ internal sealed partial class ApplicationMessages(SmartHireDbContext database, A
         }
 
         var message = await Visible(actor).SingleOrDefaultAsync(row => row.Id == messageId, cancellationToken);
-        return message is null ? Failure<ApplicationMessageDelivery>("not_found")
-            : new Result<ApplicationMessageDelivery>.Success(new(message.Id, "inApp", "delivered", message.CreatedAt));
+        if (message is null)
+        {
+            return Failure<ApplicationMessageDelivery>("not_found");
+        }
+
+        var emailDelivery = IsRecruiter(actor)
+            ? await database.Set<StoredMessageEmail>().Where(row => row.OrganizationId == message.OrganizationId && row.MessageId == message.Id)
+                .Select(row => new MessageEmailDelivery(row.Status, row.SentAt)).SingleOrDefaultAsync(cancellationToken)
+            : null;
+        return new Result<ApplicationMessageDelivery>.Success(new(message.Id, "inApp", "delivered", message.CreatedAt) { Email = emailDelivery });
     }
 
     private IQueryable<StoredApplicationMessage> Visible(SessionActor actor)

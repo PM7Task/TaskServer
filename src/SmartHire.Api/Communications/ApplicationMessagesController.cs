@@ -36,6 +36,7 @@ public sealed class ApplicationMessagesController(IApplicationMessages messages)
     [ProducesResponseType<ProblemDetails>(StatusCodes.Status404NotFound)]
     [ProducesResponseType<ProblemDetails>(StatusCodes.Status409Conflict)]
     [ProducesResponseType<ProblemDetails>(StatusCodes.Status413PayloadTooLarge)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status503ServiceUnavailable)]
     public Task<IActionResult> Send(Guid id, SendApplicationMessageRequest request, CancellationToken cancellationToken) =>
         ForActorAsync(actor => messages.SendAsync(actor, id, request, cancellationToken), created: true);
 
@@ -85,7 +86,12 @@ public sealed class ApplicationMessagesController(IApplicationMessages messages)
         }
 
         var result = await run(actor);
-        if (result is Result<T>.Failure { Code: "candidate_account_required" or "invalid_message_direction" or "follow_up_completed" } failure)
+        if (result is Result<T>.Failure { Code: "email_unavailable" } unavailable)
+        {
+            return ApiProblemDetails.ForCode(this, StatusCodes.Status503ServiceUnavailable, unavailable.Code);
+        }
+
+        if (result is Result<T>.Failure { Code: "candidate_account_required" or "candidate_email_unavailable" or "invalid_message_direction" or "follow_up_completed" } failure)
         {
             return ApiProblemDetails.ForCode(this, StatusCodes.Status409Conflict, failure.Code);
         }

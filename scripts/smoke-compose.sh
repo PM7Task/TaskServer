@@ -8,6 +8,7 @@ fi
 
 export COMPOSE_PROJECT_NAME="smarthire-smoke-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
 export SMARTHIRE_HTTP_PORT=15080
+export SMARTHIRE_APPLICATION_EMAIL_MODE=local
 export SMARTHIRE_POSTGRES_PORT=15432
 export POSTGRES_PASSWORD="$(openssl rand -hex 24)"
 export SMARTHIRE_POSTGRES_CONNECTION="Host=postgres;Database=smarthire;Username=smarthire;Password=$POSTGRES_PASSWORD"
@@ -259,7 +260,7 @@ application="$(submit_application)"
 application_id="$(jq -er 'select(.canonicalStage == "new" and .version == 1) | .id' <<<"$application")"
 submit_application | jq -e --arg id "$application_id" '.id == $id and .version == 1' >/dev/null
 application_path="$base/api/v1/applications/$application_id"
-message_id="$(jq -nc --arg id "$message_template_id" '{template:{id:$id,version:1}}' |
+message_id="$(jq -nc --arg id "$message_template_id" '{template:{id:$id,version:1},sendEmail:true}' |
   curl --fail --silent --show-error -H "Authorization: Bearer $replacement_token" -H 'Content-Type: application/json' \
     --data-binary @- "$application_path/messages" |
   jq -er 'select(.direction == "toCandidate" and .body == "We would like to discuss Smoke vacancy.") | .id')"
@@ -267,6 +268,21 @@ curl --fail --silent --show-error -H "Authorization: Bearer $candidate_token" "$
   jq -e --arg id "$message_id" '.items | any(.id == $id)' >/dev/null
 curl --fail --silent --show-error -H "Authorization: Bearer $replacement_token" "$base/api/v1/messages/$message_id/delivery" |
   jq -e '.channel == "inApp" and .status == "delivered"' >/dev/null
+email_status() {
+  curl --fail --silent --show-error -H "Authorization: Bearer $replacement_token" "$base/api/v1/messages/$message_id/delivery" |
+    jq -e '.email.status == "sent" and .email.sentAt != null' >/dev/null
+}
+for _ in {1..20}; do
+  if email_status; then break; fi
+  sleep 1
+done
+email_status
+email_file_id="$(tr -d '-' <<<"$message_id")"
+docker compose exec -T api cat "/tmp/smarthire-application-email/$email_file_id.json" |
+  jq -e '.recipient == "candidate@example.invalid" and .body == "We would like to discuss Smoke vacancy."' >/dev/null
+curl --fail --silent --show-error -H "Authorization: Bearer $candidate_token" "$base/api/v1/messages/$message_id/delivery" |
+  jq -e 'has("email") | not' >/dev/null
+printf 'Verified queued email, local file delivery and recipient status isolation\n'
 code="$(curl --silent --show-error -H "Authorization: Bearer $hr_token" --output /dev/null \
   --write-out '%{http_code}' "$application_path/messages")"
 test "$code" = 404

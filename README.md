@@ -35,6 +35,14 @@ Compose подключает ClamAV по внутренней сети. Для �
 
 Для автоматического удаления резюме передайте согласованный срок в целых днях через `Documents__ResumeRetentionDays`. Без значения действует удаление по запросу кандидата. Для физического удаления используйте отдельную корзину без версионирования или задайте политику удаления старых версий. Хранение резервных копий регулируется отдельно.
 
+## Email по отклику
+
+Email включается отдельно от доставки в личный кабинет. Для локального API задайте `ApplicationEmail__Mode=local` и `ApplicationEmail__Directory` с абсолютным путём к приватной папке. Этот режим доступен в Development и Testing. В Compose задайте `SMARTHIRE_APPLICATION_EMAIL_MODE=local`. Контейнер сохраняет тестовые письма в `/tmp/smarthire-application-email`.
+
+Для SMTP задайте `ApplicationEmail__Mode=smtp`, `ApplicationEmail__Smtp__Host`, `ApplicationEmail__Smtp__From` и при необходимости `ApplicationEmail__Smtp__Port`, `ApplicationEmail__Smtp__Username` и `ApplicationEmail__Smtp__Password`. Используется STARTTLS, порт по умолчанию 587. В Compose используйте эквивалентные переменные `SMARTHIRE_APPLICATION_EMAIL_*` из `.env.example`. Передавайте секреты через окружение или секреты развёртывания.
+
+Для отправки требуется подтверждённый адрес кандидата. Регистрация через публичный API сама по себе адрес не подтверждает. При повторе после сбоя обработчик использует тот же `Message-ID`. Если SMTP принял письмо до сбоя записи статуса, провайдер может принять повтор.
+
 ## Проверки
 
 ```powershell

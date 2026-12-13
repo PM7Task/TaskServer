@@ -7,6 +7,13 @@ services:
       ASPNETCORE_ENVIRONMENT: Development
       ConnectionStrings__Postgres: ${SMARTHIRE_POSTGRES_CONNECTION:?Set the API connection string in .env}
       Auth__SigningKey: ${AUTH_SIGNING_KEY:-}
+      ApplicationEmail__Mode: ${SMARTHIRE_APPLICATION_EMAIL_MODE:-}
+      ApplicationEmail__Directory: /tmp/smarthire-application-email
+      ApplicationEmail__Smtp__Host: ${SMARTHIRE_APPLICATION_EMAIL_SMTP_HOST:-}
+      ApplicationEmail__Smtp__Port: ${SMARTHIRE_APPLICATION_EMAIL_SMTP_PORT:-587}
+      ApplicationEmail__Smtp__From: ${SMARTHIRE_APPLICATION_EMAIL_SMTP_FROM:-}
+      ApplicationEmail__Smtp__Username: ${SMARTHIRE_APPLICATION_EMAIL_SMTP_USERNAME:-}
+      ApplicationEmail__Smtp__Password: ${SMARTHIRE_APPLICATION_EMAIL_SMTP_PASSWORD:-}
       Documents__Storage__Endpoint: http://storage:7070
       Documents__Storage__Bucket: smarthire-documents
       Documents__Storage__AccessKey: ${STORAGE_ACCESS_KEY:?Set a local S3 access key in .env}
