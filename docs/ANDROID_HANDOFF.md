@@ -401,6 +401,12 @@ HR и администратор читают шаблоны своей орга
 
 Для упоминания передайте UUID активного членства назначенного HR или руководителя. Повтор одного UUID считается одним упоминанием. Недоступное членство даёт 400 `invalid_mention`. Другой упомянутый участник получает `applicationCommentMentioned` в `GET /api/v1/notifications` с `entityType: "application"` и UUID отклика. Кандидат получает 403 на маршруте комментариев.
 
+### Задача по сообщению
+
+Назначенный HR создаёт одну задачу на сообщение через `POST /api/v1/messages/{id}/follow-up` с `{dueAt}`. Срок должен быть в будущем. Ответ 201 содержит `messageId,applicationId,version,dueAt,updatedAt,completedAt`. `GET` того же маршрута читает текущую карточку. Перенос срока принимает `{version,dueAt}`, завершение — `{version,complete:true}`. Оба действия возвращают 200. Сервер отвечает 409 `version_conflict` на устаревшую версию и 409 `follow_up_completed` при попытке изменить завершённую задачу.
+
+Открытая задача видна назначенному HR в `GET /api/v1/me/tasks`. Её `kind` равен `followUpMessage`, `entityType` — `application`, `entityId` — UUID отклика. Дополнительное поле `messageId` указывает на карточку задачи. Завершённая задача исчезает из ленты.
+
 ### Входящие уведомления
 
 `GET /api/v1/notifications?page=1&pageSize=20` с токеном возвращает `{items,page,pageSize,total}`. Элемент содержит `id`, `type`, `title`, `body`, `entityType`, `entityId`, `createdAt` и `readAt`. Список отсортирован от новых сообщений к старым и учитывает контекст токена.

@@ -4,9 +4,11 @@ using Microsoft.EntityFrameworkCore;
 using SmartHire.Application.Common;
 using SmartHire.Application.Identity;
 using SmartHire.Domain.Applications;
+using SmartHire.Domain.Candidates;
 using SmartHire.Domain.Identity;
 using SmartHire.Domain.Vacancies;
 using SmartHire.Infrastructure.Applications;
+using SmartHire.Infrastructure.Communications;
 using SmartHire.Infrastructure.Persistence;
 using SmartHire.Infrastructure.Vacancies;
 
@@ -37,7 +39,8 @@ internal sealed class MyTasks(SmartHireDbContext database, TimeProvider clock) :
         }
 
         var result = await DatabasePaging.ReadAsync(tasks.OrderBy(row => row.DueAt == null).ThenBy(row => row.DueAt)
-            .ThenByDescending(row => row.UpdatedAt).ThenBy(row => row.Kind).ThenBy(row => row.EntityId), page, cancellationToken);
+            .ThenByDescending(row => row.UpdatedAt).ThenBy(row => row.Kind).ThenBy(row => row.EntityId).ThenBy(row => row.SourceId),
+            page, cancellationToken);
         return new Result<PagedResult<MyTask>>.Success(new(result.Items.Select(row => ToTask(row, now)).ToArray(), result.Page, result.PageSize, result.Total));
     }
 
@@ -48,7 +51,7 @@ internal sealed class MyTasks(SmartHireDbContext database, TimeProvider clock) :
         {
             Kind = MyTaskKind.CompleteResume,
             EntityId = user.Id,
-            StageId = null,
+            SourceId = null,
             DueAt = null,
             UpdatedAt = user.CreatedAt
         });
@@ -59,7 +62,7 @@ internal sealed class MyTasks(SmartHireDbContext database, TimeProvider clock) :
         {
             Kind = MyTaskKind.CreateDepartment,
             EntityId = row.Id,
-            StageId = null,
+            SourceId = null,
             DueAt = null,
             UpdatedAt = row.UpdatedAt
         });
@@ -75,12 +78,13 @@ internal sealed class MyTasks(SmartHireDbContext database, TimeProvider clock) :
                 {
                     Kind = row.Status == VacancyStatus.Draft ? MyTaskKind.SubmitVacancy : MyTaskKind.PublishVacancy,
                     EntityId = row.Id,
-                    StageId = null,
+                    SourceId = null,
                     DueAt = null,
                     UpdatedAt = row.UpdatedAt
                 })
                 .Concat(ApplicationTasks(applications.Where(row => row.StageAssigneeRole == UserRole.Hr
-                    || row.PipelineTemplateId == null && row.CanonicalStage == ApplicationStage.New), MyTaskKind.ReviewApplication));
+                    || row.PipelineTemplateId == null && row.CanonicalStage == ApplicationStage.New), MyTaskKind.ReviewApplication))
+                .Concat(MessageFollowUps(actor.OrganizationId!.Value, database.ApplicationsForVacancies(vacancies)));
         }
 
         var shortlists = ApplicationDecisions.Shortlists(database);
@@ -88,7 +92,7 @@ internal sealed class MyTasks(SmartHireDbContext database, TimeProvider clock) :
         {
             Kind = MyTaskKind.ApproveVacancy,
             EntityId = row.Id,
-            StageId = null,
+            SourceId = null,
             DueAt = null,
             UpdatedAt = row.UpdatedAt
         }).Concat(ApplicationTasks(applications
@@ -97,6 +101,24 @@ internal sealed class MyTasks(SmartHireDbContext database, TimeProvider clock) :
             .Where(row => !shortlists.Any(decision => decision.OrganizationId == row.OrganizationId && decision.ApplicationId == row.Id)),
             MyTaskKind.DecideApplication));
     }
+
+    private IQueryable<TaskRow> MessageFollowUps(Guid organizationId, IQueryable<CandidateApplication> applications) =>
+        from task in database.Set<StoredMessageFollowUp>().AsNoTracking()
+        join message in database.Set<StoredApplicationMessage>() on new { task.OrganizationId, Id = task.MessageId }
+            equals new { message.OrganizationId, message.Id }
+        join application in applications on new { message.OrganizationId, Id = message.ApplicationId }
+            equals new { application.OrganizationId, application.Id }
+        join candidate in database.Set<RecruitingCandidate>() on new { application.OrganizationId, Id = application.CandidateId }
+            equals new { candidate.OrganizationId, candidate.Id }
+        where task.OrganizationId == organizationId && task.CompletedAt == null && candidate.UserId == message.CandidateUserId
+        select new TaskRow
+        {
+            Kind = MyTaskKind.FollowUpMessage,
+            EntityId = application.Id,
+            SourceId = message.Id,
+            DueAt = task.DueAt,
+            UpdatedAt = task.UpdatedAt
+        };
 
     private IQueryable<TaskRow> InterviewerTasks(SessionActor actor)
     {
@@ -119,7 +141,7 @@ internal sealed class MyTasks(SmartHireDbContext database, TimeProvider clock) :
         {
             Kind = kind,
             EntityId = row.Id,
-            StageId = row.StageId,
+            SourceId = row.StageId,
             DueAt = row.StageDueAt,
             UpdatedAt = row.UpdatedAt
         });
@@ -134,16 +156,19 @@ internal sealed class MyTasks(SmartHireDbContext database, TimeProvider clock) :
             MyTaskKind.PrepareInterview => "stageAssignment",
             _ => "application"
         };
-        var id = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes($"{row.Kind}:{row.EntityId:N}:{row.StageId:N}")));
+        var id = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes($"{row.Kind}:{row.EntityId:N}:{row.SourceId:N}")));
         var entityId = row.Kind is MyTaskKind.CompleteResume or MyTaskKind.PrepareInterview ? (Guid?)null : row.EntityId;
-        return new MyTask(id, row.Kind, entityType, entityId, row.DueAt, row.UpdatedAt, row.DueAt <= now);
+        return new MyTask(id, row.Kind, entityType, entityId, row.DueAt, row.UpdatedAt, row.DueAt <= now)
+        {
+            MessageId = row.Kind == MyTaskKind.FollowUpMessage ? row.SourceId : null
+        };
     }
 
     private sealed class TaskRow
     {
         public MyTaskKind Kind { get; init; }
         public Guid EntityId { get; init; }
-        public Guid? StageId { get; init; }
+        public Guid? SourceId { get; init; }
         public DateTimeOffset? DueAt { get; init; }
         public DateTimeOffset UpdatedAt { get; init; }
     }

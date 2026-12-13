@@ -1986,6 +1986,52 @@ namespace SmartHire.Infrastructure.Persistence.Migrations
                         });
                 });
 
+            modelBuilder.Entity("SmartHire.Infrastructure.Communications.StoredMessageFollowUp", b =>
+                {
+                    b.Property<Guid>("MessageId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("message_id");
+
+                    b.Property<DateTimeOffset?>("CompletedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("completed_at");
+
+                    b.Property<Guid>("CreatedByMembershipId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("created_by_membership_id");
+
+                    b.Property<DateTimeOffset>("DueAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("due_at");
+
+                    b.Property<Guid>("OrganizationId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("organization_id");
+
+                    b.Property<DateTimeOffset>("UpdatedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("updated_at");
+
+                    b.Property<int>("Version")
+                        .IsConcurrencyToken()
+                        .HasColumnType("integer")
+                        .HasColumnName("version");
+
+                    b.HasKey("MessageId");
+
+                    b.HasIndex("OrganizationId", "CreatedByMembershipId");
+
+                    b.HasIndex("OrganizationId", "DueAt")
+                        .HasFilter("completed_at IS NULL");
+
+                    b.HasIndex("OrganizationId", "MessageId");
+
+                    b.ToTable("message_follow_ups", null, t =>
+                        {
+                            t.HasCheckConstraint("ck_message_follow_up_state", "version >= 1 AND (completed_at IS NULL OR completed_at = updated_at)");
+                        });
+                });
+
             modelBuilder.Entity("SmartHire.Infrastructure.Documents.StoredDocument", b =>
                 {
                     b.Property<Guid>("Id")
@@ -4342,6 +4388,23 @@ namespace SmartHire.Infrastructure.Persistence.Migrations
                         .HasForeignKey("OrganizationId", "ApplicationId", "CandidateUserId", "ReplyToId")
                         .HasPrincipalKey("OrganizationId", "ApplicationId", "CandidateUserId", "Id")
                         .OnDelete(DeleteBehavior.Restrict);
+                });
+
+            modelBuilder.Entity("SmartHire.Infrastructure.Communications.StoredMessageFollowUp", b =>
+                {
+                    b.HasOne("SmartHire.Domain.Organizations.Membership", null)
+                        .WithMany()
+                        .HasForeignKey("OrganizationId", "CreatedByMembershipId")
+                        .HasPrincipalKey("OrganizationId", "Id")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("SmartHire.Infrastructure.Communications.StoredApplicationMessage", null)
+                        .WithMany()
+                        .HasForeignKey("OrganizationId", "MessageId")
+                        .HasPrincipalKey("OrganizationId", "Id")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
                 });
 
             modelBuilder.Entity("SmartHire.Infrastructure.Documents.StoredDocument", b =>

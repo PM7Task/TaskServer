@@ -54,6 +54,22 @@ public sealed class ApplicationMessagesController(IApplicationMessages messages)
     public Task<IActionResult> Delivery(Guid id, CancellationToken cancellationToken) =>
         ForActorAsync(actor => messages.GetDeliveryAsync(actor, id, cancellationToken));
 
+    [HttpPost("messages/{id:guid}/follow-up")]
+    [RequestSizeLimit(4 * 1024)]
+    [ProducesResponseType<MessageFollowUp>(StatusCodes.Status200OK)]
+    [ProducesResponseType<MessageFollowUp>(StatusCodes.Status201Created)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status404NotFound)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status409Conflict)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status413PayloadTooLarge)]
+    public Task<IActionResult> FollowUp(Guid id, SaveMessageFollowUpRequest request, CancellationToken cancellationToken) =>
+        ForActorAsync(actor => messages.SaveFollowUpAsync(actor, id, request, cancellationToken), created: !request.Version.HasValue);
+
+    [HttpGet("messages/{id:guid}/follow-up")]
+    [ProducesResponseType<MessageFollowUp>(StatusCodes.Status200OK)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status404NotFound)]
+    public Task<IActionResult> GetFollowUp(Guid id, CancellationToken cancellationToken) =>
+        ForActorAsync(actor => messages.GetFollowUpAsync(actor, id, cancellationToken));
+
     private Task<IActionResult> PageAsync(CommunicationListQuery query,
         Func<SessionActor, CommunicationQuery, Task<Result<PagedResult<ApplicationMessage>>>> run) =>
         query.Sort is null or "createdAt" or "-createdAt"
@@ -69,7 +85,7 @@ public sealed class ApplicationMessagesController(IApplicationMessages messages)
         }
 
         var result = await run(actor);
-        if (result is Result<T>.Failure { Code: "candidate_account_required" or "invalid_message_direction" } failure)
+        if (result is Result<T>.Failure { Code: "candidate_account_required" or "invalid_message_direction" or "follow_up_completed" } failure)
         {
             return ApiProblemDetails.ForCode(this, StatusCodes.Status409Conflict, failure.Code);
         }

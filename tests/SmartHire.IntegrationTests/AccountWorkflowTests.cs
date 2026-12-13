@@ -48,6 +48,69 @@ public sealed class AccountWorkflowTests
     public static bool DatabaseAvailable => PostgresTestDatabase.IsAvailable;
 
     [Fact(SkipUnless = nameof(DatabaseAvailable), Skip = "Requires Docker or a disposable PostgreSQL instance.")]
+    public async Task MessageFollowUpCanBeScheduledRescheduledAndCompletedByTheAssignedRecruiter()
+    {
+        var cancellation = TestContext.Current.CancellationToken;
+        await using var postgres = await PostgresTestDatabase.StartAsync(cancellation);
+        using var mailbox = new TestMailbox();
+        await using var application = new WebApplicationFactory<Program>();
+        await using var factory = Configure(application, postgres, mailbox);
+        var password = Password();
+        await PrepareAsync(factory, password, cancellation);
+        using var client = factory.CreateClient();
+        var hr = await LoginAsync(client, "hr@example.invalid", password, cancellation);
+        var foreignHr = await LoginAsync(client, "second-hr@example.invalid", password, cancellation);
+        var manager = await LoginAsync(client, "manager@example.invalid", password, cancellation);
+        var candidate = await LoginAsync(client, "candidate@example.invalid", password, cancellation);
+        var vacancy = await CreatePublishedVacancyAsync(client, hr, manager, cancellation);
+        Authorize(client, candidate);
+        using var applied = await SubmitApplicationAsync(client, new ApplyForVacancyRequest(vacancy.Id), Guid.NewGuid(), cancellation);
+        var applicationId = (await ReadAsync<CandidateApplicationDetail>(applied, cancellation)).Id;
+        Authorize(client, hr);
+        using var sent = await client.PostAsJsonAsync($"/api/v1/applications/{applicationId}/messages",
+            new SendApplicationMessageRequest(null, "Follow up later", "Please confirm your availability."), Json, cancellation);
+        var message = await ReadAsync<ApplicationMessage>(sent, cancellation);
+        var path = $"/api/v1/messages/{message.Id}/follow-up";
+        var due = DateTimeOffset.FromUnixTimeSeconds(DateTimeOffset.UtcNow.AddHours(2).ToUnixTimeSeconds());
+        using var past = await client.PostAsJsonAsync(path, new SaveMessageFollowUpRequest(due.AddDays(-1)), Json, cancellation);
+        Assert.Equal(HttpStatusCode.BadRequest, past.StatusCode);
+        using var created = await client.PostAsJsonAsync(path, new SaveMessageFollowUpRequest(due), Json, cancellation);
+        Assert.Equal(HttpStatusCode.Created, created.StatusCode);
+        var original = await ReadAsync<MessageFollowUp>(created, cancellation);
+        Assert.Equal(1, original.Version);
+        using var duplicate = await client.PostAsJsonAsync(path, new SaveMessageFollowUpRequest(due), Json, cancellation);
+        Assert.Equal(HttpStatusCode.Conflict, duplicate.StatusCode);
+        using var read = await client.GetAsync(path, cancellation);
+        Assert.Equal(original, await ReadAsync<MessageFollowUp>(read, cancellation));
+        using var myTasks = await client.GetAsync("/api/v1/me/tasks", cancellation);
+        var task = Assert.Single((await ReadAsync<PagedResult<MyTask>>(myTasks, cancellation)).Items,
+            row => row.Kind == MyTaskKind.FollowUpMessage);
+        Assert.Equal(applicationId, task.EntityId);
+        Assert.Equal(message.Id, task.MessageId);
+        Assert.Equal(due, task.DueAt);
+
+        Authorize(client, foreignHr);
+        using var hidden = await client.GetAsync(path, cancellation);
+        Assert.Equal(HttpStatusCode.NotFound, hidden.StatusCode);
+        Authorize(client, candidate);
+        using var forbidden = await client.GetAsync(path, cancellation);
+        Assert.Equal(HttpStatusCode.Forbidden, forbidden.StatusCode);
+        Authorize(client, hr);
+        using var rescheduled = await client.PostAsJsonAsync(path, new SaveMessageFollowUpRequest(due.AddHours(1), 1), Json, cancellation);
+        Assert.Equal(2, (await ReadAsync<MessageFollowUp>(rescheduled, cancellation)).Version);
+        using var stale = await client.PostAsJsonAsync(path, new SaveMessageFollowUpRequest(null, 1, Complete: true), Json, cancellation);
+        Assert.Equal(HttpStatusCode.Conflict, stale.StatusCode);
+        using var completed = await client.PostAsJsonAsync(path, new SaveMessageFollowUpRequest(null, 2, Complete: true), Json, cancellation);
+        var finished = await ReadAsync<MessageFollowUp>(completed, cancellation);
+        Assert.Equal(3, finished.Version);
+        Assert.NotNull(finished.CompletedAt);
+        using var reopen = await client.PostAsJsonAsync(path, new SaveMessageFollowUpRequest(due, 3), Json, cancellation);
+        Assert.Equal(HttpStatusCode.Conflict, reopen.StatusCode);
+        using var after = await client.GetAsync("/api/v1/me/tasks", cancellation);
+        Assert.DoesNotContain((await ReadAsync<PagedResult<MyTask>>(after, cancellation)).Items, row => row.Kind == MyTaskKind.FollowUpMessage);
+    }
+
+    [Fact(SkipUnless = nameof(DatabaseAvailable), Skip = "Requires Docker or a disposable PostgreSQL instance.")]
     public async Task InternalCommentsNotifyOnlyAssignedStaffAndNeverAppearInCandidateMessages()
     {
         var cancellation = TestContext.Current.CancellationToken;

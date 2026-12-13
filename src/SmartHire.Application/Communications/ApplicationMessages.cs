@@ -36,4 +36,7 @@ public interface IApplicationMessages
     Task<Result<ApplicationMessage>> ReplyAsync(SessionActor actor, Guid messageId, ReplyToMessageRequest request,
         CancellationToken cancellationToken);
     Task<Result<ApplicationMessageDelivery>> GetDeliveryAsync(SessionActor actor, Guid messageId, CancellationToken cancellationToken);
+    Task<Result<MessageFollowUp>> SaveFollowUpAsync(SessionActor actor, Guid messageId, SaveMessageFollowUpRequest request,
+        CancellationToken cancellationToken);
+    Task<Result<MessageFollowUp>> GetFollowUpAsync(SessionActor actor, Guid messageId, CancellationToken cancellationToken);
 }

@@ -287,6 +287,17 @@ code="$(curl --silent --show-error -H "Authorization: Bearer $candidate_token" -
   --write-out '%{http_code}' "$application_path/comments")"
 test "$code" = 403
 printf 'Verified internal comments, staff mention and candidate denial\n'
+follow_up_path="$base/api/v1/messages/$reply_id/follow-up"
+jq -nc --arg due "$(date -u -d '+2 hours' '+%Y-%m-%dT%H:%M:%SZ')" '{dueAt:$due}' |
+  curl --fail --silent --show-error -H "Authorization: Bearer $replacement_token" -H 'Content-Type: application/json' \
+    --data-binary @- "$follow_up_path" | jq -e '.version == 1 and .completedAt == null' >/dev/null
+curl --fail --silent --show-error -H "Authorization: Bearer $replacement_token" "$base/api/v1/me/tasks" |
+  jq -e --arg id "$reply_id" '.items | any(.kind == "followUpMessage" and .messageId == $id)' >/dev/null
+curl --fail --silent --show-error -H "Authorization: Bearer $replacement_token" -H 'Content-Type: application/json' \
+  --data-binary '{"version":1,"complete":true}' "$follow_up_path" | jq -e '.version == 2 and .completedAt != null' >/dev/null
+curl --fail --silent --show-error -H "Authorization: Bearer $replacement_token" "$base/api/v1/me/tasks" |
+  jq -e --arg id "$reply_id" '.items | all(.messageId != $id)' >/dev/null
+printf 'Verified creation and completion of the recruiter follow-up task\n'
 curl --fail --silent --show-error -H "Authorization: Bearer $candidate_token" "$base/api/v1/me/applications" |
   jq -e --arg id "$application_id" '.total == 1 and .items[0].id == $id' >/dev/null
 curl --fail --silent --show-error -H "Authorization: Bearer $candidate_token" -H 'Content-Type: application/json' \
