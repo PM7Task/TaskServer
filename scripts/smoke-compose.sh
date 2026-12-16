@@ -647,6 +647,18 @@ code="$(curl --silent --show-error -H "Authorization: Bearer $candidate_token" -
   --write-out '%{http_code}' "$checklist")"
 test "$code" = 403
 printf 'Verified checklist assignment, completion and candidate readiness\n'
+onboarding_template="$(curl --fail --silent --show-error -H "Authorization: Bearer $admin_token" -H 'Content-Type: application/json' \
+  --data-binary '{"name":"First day","tasks":[{"title":"Meet the team","owner":"hiringManager","required":false,"dueDaysFromStart":0}]}' \
+  "$base/api/v1/templates/onboarding" | jq -er 'select(.version == 1) | .id')"
+onboarding_version="$(curl --fail --silent --show-error -H "Authorization: Bearer $replacement_token" \
+  "$base/api/v1/onboardings/$accepted_onboarding" | jq -er '.version')"
+jq -nc --arg template "$onboarding_template" --argjson version "$onboarding_version" \
+  '{templateId:$template,templateVersion:1,onboardingVersion:$version}' |
+  curl --fail --silent --show-error -H "Authorization: Bearer $replacement_token" -H 'Content-Type: application/json' \
+    --data-binary @- "$checklist/apply-template" |
+  jq -e --arg manager "$manager_membership" --argjson version "$onboarding_version" \
+    '.templateVersion == 1 and .onboardingVersion == ($version + 1) and (.tasks | length == 1) and .tasks[0].assigneeMembershipId == $manager' >/dev/null
+printf 'Verified onboarding template application and task ownership\n'
 test "$(accept_offer)" = "$offer_receipt"
 code="$(curl --silent --show-error -H "Authorization: Bearer $replacement_token" -H 'Content-Type: application/json' \
   --data-binary '{"version":13,"reason":"Synthetic late withdrawal"}' --output /dev/null --write-out '%{http_code}' "$offer_path/withdraw")"

@@ -433,6 +433,14 @@ HR и администратор читают шаблоны своей орга
 
 HR или руководитель, которому назначена задача, меняет отметку через `PATCH /api/v1/onboardings/{id}/tasks/{taskId}` с телом `{version,completed}`. Сервер отвечает 409 `version_conflict` для устаревшей версии. После добавления первой задачи статус становится `inProgress`, если есть открытая обязательная задача, или `ready`, если обязательные задачи закрыты либо отсутствуют. При повторном открытии обязательной задачи статус возвращается в `inProgress`. Кандидат видит общий статус в `/me/onboarding`.
 
+### Шаблоны чек-листа
+
+HR и администратор читают шаблоны своей организации через `GET /api/v1/templates/onboarding` и `GET /api/v1/templates/onboarding/{id}?version=1`. Список принимает `page,pageSize,search,sort` с `-updatedAt` по умолчанию или `updatedAt`.
+
+Администратор создаёт шаблон через `POST /api/v1/templates/onboarding` с телом `{name,tasks}`. Каждая задача содержит `title,owner,required,dueDaysFromStart?`. Поле `owner` принимает `hr` или `hiringManager`, а срок задаётся числом дней от даты выхода, от −365 до 365. `PATCH /api/v1/templates/onboarding/{id}` с `{version,draft}` создаёт редакцию. `DELETE /api/v1/templates/onboarding/{id}?version=2` архивирует шаблон.
+
+Назначенный HR добавляет задачи выбранной редакции через `POST /api/v1/onboardings/{id}/tasks/apply-template` с телом `{templateId,templateVersion,onboardingVersion}`. Ответ 201 включает `templateId,templateVersion,onboardingVersion,tasks`. Сервер подставляет текущих ответственных вакансии и рассчитывает сроки. Повторное применение той же редакции возвращает 409 `template_already_applied`, устаревшая версия адаптации возвращает 409 `version_conflict`. Архивирование шаблона сохраняет уже созданные задачи.
+
 ### Входящие уведомления
 
 `GET /api/v1/notifications?page=1&pageSize=20` с токеном возвращает `{items,page,pageSize,total}`. Элемент содержит `id`, `type`, `title`, `body`, `entityType`, `entityId`, `createdAt` и `readAt`. Список отсортирован от новых сообщений к старым и учитывает контекст токена.

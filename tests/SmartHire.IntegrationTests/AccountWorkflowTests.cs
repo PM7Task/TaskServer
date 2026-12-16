@@ -4737,6 +4737,7 @@ public sealed class AccountWorkflowTests
         var hr = await LoginAsync(client, "hr@example.invalid", password, cancellation);
         var manager = await LoginAsync(client, "manager@example.invalid", password, cancellation);
         var foreign = await LoginAsync(client, "second-hr@example.invalid", password, cancellation);
+        var templateAdmin = await LoginAsync(client, "admin@example.invalid", password, cancellation);
         using var registration = await client.PostAsJsonAsync("/api/v1/auth/register",
             new RegisterRequest("other-response@example.invalid", password, "Another candidate"), Json, cancellation);
         var other = await ReadAsync<AuthResponse>(registration, cancellation);
@@ -4861,7 +4862,53 @@ public sealed class AccountWorkflowTests
         using var reopened = await client.PatchAsJsonAsync(taskPath, new CompleteOnboardingTaskRequest(2, false), Json, cancellation);
         Assert.Null((await ReadAsync<OnboardingTaskDetail>(reopened, cancellation)).CompletedAt);
         using var reopenedCard = await client.GetAsync($"/api/v1/onboardings/{onboarding.Id}", cancellation);
-        Assert.Equal(OnboardingStatus.InProgress, (await ReadAsync<StaffOnboarding>(reopenedCard, cancellation)).Status);
+        var reopenedOnboarding = await ReadAsync<StaffOnboarding>(reopenedCard, cancellation);
+        Assert.Equal(OnboardingStatus.InProgress, reopenedOnboarding.Status);
+
+        const string templates = "/api/v1/templates/onboarding";
+        var templateDraft = new OnboardingTemplateDraft("First day",
+        [
+            new("Prepare workstation", OnboardingTemplateOwner.Hr, true, -1),
+            new("Meet the team", OnboardingTemplateOwner.HiringManager, false, 0)
+        ]);
+        using var hrTemplateWrite = await client.PostAsJsonAsync(templates, templateDraft, Json, cancellation);
+        Assert.Equal(HttpStatusCode.Forbidden, hrTemplateWrite.StatusCode);
+        Authorize(client, templateAdmin);
+        using var templateCreated = await client.PostAsJsonAsync(templates, templateDraft, Json, cancellation);
+        Assert.Equal(HttpStatusCode.Created, templateCreated.StatusCode);
+        var template = await ReadAsync<OnboardingTemplateDetail>(templateCreated, cancellation);
+        var templatePath = $"{templates}/{template.Id}";
+        var revisedDraft = templateDraft with { Tasks = [new("New version", OnboardingTemplateOwner.Hr, true, null)] };
+        using var templateRevised = await client.PatchAsJsonAsync(templatePath, new UpdateOnboardingTemplateRequest(1, revisedDraft), Json, cancellation);
+        Assert.Equal(2, (await ReadAsync<OnboardingTemplateDetail>(templateRevised, cancellation)).Version);
+        Authorize(client, foreign);
+        using var foreignTemplate = await client.GetAsync(templatePath, cancellation);
+        Assert.Equal(HttpStatusCode.NotFound, foreignTemplate.StatusCode);
+        Authorize(client, hr);
+        using var templateList = await client.GetAsync($"{templates}?search=first", cancellation);
+        Assert.Equal(template.Id, Assert.Single((await ReadAsync<PagedResult<OnboardingTemplateSummary>>(templateList, cancellation)).Items).Id);
+        using var templateHistory = await client.GetAsync($"{templatePath}?version=1", cancellation);
+        Assert.Equal("Prepare workstation", (await ReadAsync<OnboardingTemplateDetail>(templateHistory, cancellation)).Draft.Tasks[0].Title);
+        var applyPath = $"{checklist}/apply-template";
+        var templateApplication = new ApplyOnboardingTemplateRequest(template.Id, 1, reopenedOnboarding.Version);
+        using var appliedTemplate = await client.PostAsJsonAsync(applyPath, templateApplication, Json, cancellation);
+        Assert.Equal(HttpStatusCode.Created, appliedTemplate.StatusCode);
+        var appliedChecklist = await ReadAsync<OnboardingTemplateResult>(appliedTemplate, cancellation);
+        Assert.Equal(reopenedOnboarding.Version + 1, appliedChecklist.OnboardingVersion);
+        Assert.Collection(appliedChecklist.Tasks,
+            created => Assert.Equal(("Prepare workstation", hr.Context.MembershipId!.Value, (DateOnly?)start.AddDays(-1)),
+                (created.Title, created.AssigneeMembershipId, created.DueDate)),
+            created => Assert.Equal(("Meet the team", manager.Context.MembershipId!.Value, (DateOnly?)start),
+                (created.Title, created.AssigneeMembershipId, created.DueDate)));
+        using var repeated = await client.PostAsJsonAsync(applyPath,
+            templateApplication with { OnboardingVersion = appliedChecklist.OnboardingVersion }, Json, cancellation);
+        Assert.Equal(HttpStatusCode.Conflict, repeated.StatusCode);
+        Authorize(client, templateAdmin);
+        using var archived = await client.DeleteAsync($"{templatePath}?version=2", cancellation);
+        Assert.Equal(HttpStatusCode.NoContent, archived.StatusCode);
+        Authorize(client, hr);
+        using var persistedTasks = await client.GetAsync(checklist, cancellation);
+        Assert.Equal(4, (await ReadAsync<PagedResult<OnboardingTaskDetail>>(persistedTasks, cancellation)).Total);
 
         async Task<StaffOfferDetail> SendOfferAsync(DateTimeOffset? expiresAt)
         {

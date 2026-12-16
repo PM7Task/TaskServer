@@ -50,7 +50,7 @@ internal sealed class OnboardingChecklist(SmartHireDbContext database, AuthPersi
             return Task.FromResult(Failure("forbidden"));
         }
 
-        return WriteAsync(actor, id, "onboarding_task_created", async context =>
+        return WriteAsync<OnboardingTaskDetail>(actor, id, "onboarding_task_created", async context =>
         {
             if (string.IsNullOrWhiteSpace(request.Title) || request.AssigneeMembershipId == Guid.Empty)
             {
@@ -81,7 +81,7 @@ internal sealed class OnboardingChecklist(SmartHireDbContext database, AuthPersi
     }
 
     public Task<Result<OnboardingTaskDetail>> SetCompletionAsync(SessionActor actor, Guid id, Guid taskId, CompleteOnboardingTaskRequest request,
-        CancellationToken cancellationToken) => WriteAsync(actor, id, "onboarding_task_completion_changed", async context =>
+        CancellationToken cancellationToken) => WriteAsync<OnboardingTaskDetail>(actor, id, "onboarding_task_completion_changed", async context =>
     {
         var tasks = Tasks(context.Onboarding.OrganizationId, id);
         var task = await tasks.SingleOrDefaultAsync(row => row.Id == taskId, cancellationToken);
@@ -116,12 +116,88 @@ internal sealed class OnboardingChecklist(SmartHireDbContext database, AuthPersi
         return Success(task);
     }, cancellationToken);
 
-    private async Task<Result<OnboardingTaskDetail>> WriteAsync(SessionActor actor, Guid id, string eventCode,
-        Func<ChecklistContext, Task<Result<OnboardingTaskDetail>>> action, CancellationToken cancellationToken)
+    public Task<Result<OnboardingTemplateResult>> ApplyTemplateAsync(SessionActor actor, Guid id, ApplyOnboardingTemplateRequest request,
+        CancellationToken cancellationToken)
+    {
+        if (actor.Role != UserRole.Hr)
+        {
+            return Task.FromResult<Result<OnboardingTemplateResult>>(new Result<OnboardingTemplateResult>.Failure("forbidden"));
+        }
+
+        return WriteAsync<OnboardingTemplateResult>(actor, id, "onboarding_template_applied", async context =>
+        {
+            var organization = context.Onboarding.OrganizationId;
+            if (context.Onboarding.Version != request.OnboardingVersion)
+            {
+                return new Result<OnboardingTemplateResult>.Failure("version_conflict");
+            }
+
+            var revision = await OnboardingTemplates.FindRevisionAsync(database, organization, request.TemplateId, request.TemplateVersion,
+                cancellationToken);
+            if (revision is null)
+            {
+                return new Result<OnboardingTemplateResult>.Failure("not_found");
+            }
+
+            if (await database.Set<StoredOnboardingTemplateApplication>().AnyAsync(row => row.OrganizationId == organization
+                && row.OnboardingId == id && row.TemplateId == revision.TemplateId && row.TemplateVersion == revision.Version, cancellationToken))
+            {
+                return new Result<OnboardingTemplateResult>.Failure("template_already_applied");
+            }
+
+            var items = revision.ReadTasks();
+            var assignees = new Dictionary<OnboardingTemplateOwner, Guid>();
+            foreach (var owner in items.Select(item => item.Owner!.Value).Distinct())
+            {
+                var vacancy = context.Vacancy;
+                var recruiter = owner == OnboardingTemplateOwner.Hr;
+                var role = recruiter ? UserRole.Hr : UserRole.HiringManager;
+                var membership = recruiter ? vacancy.RecruiterMembershipId : vacancy.HiringManagerMembershipId;
+                if (membership is not Guid membershipId || !await database.AssignmentAppliesAsync(organization, vacancy.DepartmentId,
+                    membershipId, role, cancellationToken))
+                {
+                    return new Result<OnboardingTemplateResult>.Failure("invalid_assignee");
+                }
+
+                assignees.Add(owner, membershipId);
+            }
+
+            var now = clock.SubmissionTime();
+            var tasks = new List<OnboardingTask>(items.Length);
+            foreach (var item in items)
+            {
+                DateOnly? due = null;
+                if (item.DueDaysFromStart is int offset)
+                {
+                    var day = context.Onboarding.StartDate.DayNumber + offset;
+                    if (day < DateOnly.MinValue.DayNumber || day > DateOnly.MaxValue.DayNumber)
+                    {
+                        return new Result<OnboardingTemplateResult>.Failure("invalid_input");
+                    }
+
+                    due = DateOnly.FromDayNumber(day);
+                }
+
+                tasks.Add(new OnboardingTask(Guid.NewGuid(), organization, id, assignees[item.Owner!.Value], item.Title, item.Required, due, now));
+            }
+
+            database.AddRange(tasks);
+            database.Add(new StoredOnboardingTemplateApplication(organization, id, revision.TemplateId, revision.Version,
+                actor.MembershipId!.Value, now));
+            var ready = !tasks.Any(task => task.Required) && !await Tasks(organization, id)
+                .AnyAsync(row => row.Required && row.CompletedAt == null, cancellationToken);
+            context.Onboarding.UpdateChecklist(ready);
+            return new Result<OnboardingTemplateResult>.Success(new(revision.TemplateId, revision.Version, context.Onboarding.Version,
+                tasks.Select(ToDetail).ToArray()));
+        }, cancellationToken);
+    }
+
+    private async Task<Result<T>> WriteAsync<T>(SessionActor actor, Guid id, string eventCode,
+        Func<ChecklistContext, Task<Result<T>>> action, CancellationToken cancellationToken)
     {
         if (!actor.CanReadVacancies())
         {
-            return Failure("forbidden");
+            return new Result<T>.Failure("forbidden");
         }
 
         var organization = actor.OrganizationId!.Value;
@@ -129,22 +205,22 @@ internal sealed class OnboardingChecklist(SmartHireDbContext database, AuthPersi
         if (await database.LockOrganizationAsync(organization, cancellationToken) is null
             || !await database.VacancyMembershipStillActiveAsync(actor, cancellationToken))
         {
-            return Failure("forbidden");
+            return new Result<T>.Failure("forbidden");
         }
 
         var context = await Visible(actor, id).AsTracking().SingleOrDefaultAsync(cancellationToken);
         if (context is null)
         {
-            return Failure("not_found");
+            return new Result<T>.Failure("not_found");
         }
 
         if (!context.Onboarding.CanEditChecklist)
         {
-            return Failure("invalid_transition");
+            return new Result<T>.Failure("invalid_transition");
         }
 
         var result = await action(context);
-        if (result is Result<OnboardingTaskDetail>.Success && database.ChangeTracker.HasChanges())
+        if (result is Result<T>.Success && database.ChangeTracker.HasChanges())
         {
             try
             {
@@ -153,7 +229,7 @@ internal sealed class OnboardingChecklist(SmartHireDbContext database, AuthPersi
             }
             catch (DbUpdateConcurrencyException)
             {
-                return Failure("version_conflict");
+                return new Result<T>.Failure("version_conflict");
             }
         }
 
@@ -172,8 +248,10 @@ internal sealed class OnboardingChecklist(SmartHireDbContext database, AuthPersi
     private IQueryable<OnboardingTask> Tasks(Guid organization, Guid id) =>
         database.Set<OnboardingTask>().Where(row => row.OrganizationId == organization && row.OnboardingId == id);
 
-    private static Result<OnboardingTaskDetail> Success(OnboardingTask task) => new Result<OnboardingTaskDetail>.Success(new(task.Id,
-        task.AssigneeMembershipId, task.Title, task.Required, task.DueDate, task.CreatedAt, task.CompletedAt, task.Version));
+    private static Result<OnboardingTaskDetail> Success(OnboardingTask task) => new Result<OnboardingTaskDetail>.Success(ToDetail(task));
+
+    private static OnboardingTaskDetail ToDetail(OnboardingTask task) => new(task.Id, task.AssigneeMembershipId, task.Title, task.Required,
+        task.DueDate, task.CreatedAt, task.CompletedAt, task.Version);
 
     private static Result<OnboardingTaskDetail> Failure(string code) => new Result<OnboardingTaskDetail>.Failure(code);
 

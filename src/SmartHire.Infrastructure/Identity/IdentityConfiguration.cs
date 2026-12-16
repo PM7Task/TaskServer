@@ -61,6 +61,7 @@ public static class IdentityConfiguration
         services.AddScoped<ICommunicationTimeline, CommunicationTimeline>();
         services.AddScoped<IOnboardings, OnboardingQueries>();
         services.AddScoped<IOnboardingChecklist, OnboardingChecklist>();
+        services.AddScoped<IOnboardingTemplates, OnboardingTemplates>();
         services.AddSingleton<ApplicationEmailSender>();
         services.AddScoped<ApplicationEmailProcessor>();
         services.AddHostedService<ApplicationEmailWorker>();

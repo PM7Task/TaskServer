@@ -59,7 +59,16 @@ public sealed class OnboardingTasksController(IOnboardingChecklist checklist) : 
         JwtAccessTokens.GetActor(User) is { } actor
             ? ToHttp(await checklist.SetCompletionAsync(actor, id, taskId, request, cancellationToken), StatusCodes.Status200OK) : Unauthorized();
 
-    private ObjectResult ToHttp(Result<OnboardingTaskDetail> result, int successStatus) =>
-        result is Result<OnboardingTaskDetail>.Failure { Code: "invalid_transition" } failure
+    [HttpPost("apply-template")]
+    [RequestSizeLimit(4 * 1024)]
+    [ProducesResponseType<OnboardingTemplateResult>(StatusCodes.Status201Created)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status409Conflict)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status413PayloadTooLarge)]
+    public async Task<IActionResult> ApplyTemplate(Guid id, ApplyOnboardingTemplateRequest request, CancellationToken cancellationToken) =>
+        JwtAccessTokens.GetActor(User) is { } actor
+            ? ToHttp(await checklist.ApplyTemplateAsync(actor, id, request, cancellationToken), StatusCodes.Status201Created) : Unauthorized();
+
+    private ObjectResult ToHttp<T>(Result<T> result, int successStatus) =>
+        result is Result<T>.Failure { Code: "invalid_transition" or "template_already_applied" } failure
             ? ApiProblemDetails.ForCode(this, StatusCodes.Status409Conflict, failure.Code) : this.ToHttpResult(result, successStatus);
 }

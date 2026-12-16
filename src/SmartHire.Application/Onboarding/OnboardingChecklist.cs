@@ -24,4 +24,6 @@ public interface IOnboardingChecklist
         CancellationToken cancellationToken);
     Task<Result<OnboardingTaskDetail>> SetCompletionAsync(SessionActor actor, Guid id, Guid taskId, CompleteOnboardingTaskRequest request,
         CancellationToken cancellationToken);
+    Task<Result<OnboardingTemplateResult>> ApplyTemplateAsync(SessionActor actor, Guid id, ApplyOnboardingTemplateRequest request,
+        CancellationToken cancellationToken);
 }

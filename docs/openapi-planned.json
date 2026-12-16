@@ -287,14 +287,23 @@
       "patch": {"tags":["Templates"],"x-implementation-status":"available","parameters":[{"name":"id","in":"path","required":true,"schema":{"type":"string","format":"uuid"}}],"responses":{"default":{"$ref":"#/components/responses/SeeRuntimeContract"}}},
       "delete": {"tags":["Templates"],"x-implementation-status":"available","parameters":[{"name":"id","in":"path","required":true,"schema":{"type":"string","format":"uuid"}}],"responses":{"default":{"$ref":"#/components/responses/SeeRuntimeContract"}}}
     },
+    "/api/v1/templates/onboarding": {
+      "get": {"tags":["Templates"],"x-implementation-status":"available","responses":{"default":{"$ref":"#/components/responses/SeeRuntimeContract"}}},
+      "post": {"tags":["Templates"],"x-implementation-status":"available","responses":{"default":{"$ref":"#/components/responses/SeeRuntimeContract"}}}
+    },
+    "/api/v1/templates/onboarding/{id}": {
+      "get": {"tags":["Templates"],"x-implementation-status":"available","parameters":[{"name":"id","in":"path","required":true,"schema":{"type":"string","format":"uuid"}}],"responses":{"default":{"$ref":"#/components/responses/SeeRuntimeContract"}}},
+      "patch": {"tags":["Templates"],"x-implementation-status":"available","parameters":[{"name":"id","in":"path","required":true,"schema":{"type":"string","format":"uuid"}}],"responses":{"default":{"$ref":"#/components/responses/SeeRuntimeContract"}}},
+      "delete": {"tags":["Templates"],"x-implementation-status":"available","parameters":[{"name":"id","in":"path","required":true,"schema":{"type":"string","format":"uuid"}}],"responses":{"default":{"$ref":"#/components/responses/SeeRuntimeContract"}}}
+    },
     "/api/v1/templates/{kind}": {
-      "get": {"tags":["Templates"],"x-implementation-status":"planned","parameters":[{"name":"kind","in":"path","required":true,"schema":{"type":"string","enum":["interview","onboarding"]}}],"responses":{"default":{"$ref":"#/components/responses/SeeRuntimeContract"}}},
-      "post": {"tags":["Templates"],"x-implementation-status":"planned","parameters":[{"name":"kind","in":"path","required":true,"schema":{"type":"string","enum":["interview","onboarding"]}}],"responses":{"default":{"$ref":"#/components/responses/SeeRuntimeContract"}}}
+      "get": {"tags":["Templates"],"x-implementation-status":"planned","parameters":[{"name":"kind","in":"path","required":true,"schema":{"type":"string","enum":["interview"]}}],"responses":{"default":{"$ref":"#/components/responses/SeeRuntimeContract"}}},
+      "post": {"tags":["Templates"],"x-implementation-status":"planned","parameters":[{"name":"kind","in":"path","required":true,"schema":{"type":"string","enum":["interview"]}}],"responses":{"default":{"$ref":"#/components/responses/SeeRuntimeContract"}}}
     },
     "/api/v1/templates/{kind}/{id}": {
-      "get": {"tags":["Templates"],"x-implementation-status":"planned","parameters":[{"name":"kind","in":"path","required":true,"schema":{"type":"string","enum":["interview","onboarding"]}},{"name":"id","in":"path","required":true,"schema":{"type":"string","format":"uuid"}}],"responses":{"default":{"$ref":"#/components/responses/SeeRuntimeContract"}}},
-      "patch": {"tags":["Templates"],"x-implementation-status":"planned","parameters":[{"name":"kind","in":"path","required":true,"schema":{"type":"string","enum":["interview","onboarding"]}},{"name":"id","in":"path","required":true,"schema":{"type":"string","format":"uuid"}}],"responses":{"default":{"$ref":"#/components/responses/SeeRuntimeContract"}}},
-      "delete": {"tags":["Templates"],"x-implementation-status":"planned","parameters":[{"name":"kind","in":"path","required":true,"schema":{"type":"string","enum":["interview","onboarding"]}},{"name":"id","in":"path","required":true,"schema":{"type":"string","format":"uuid"}}],"responses":{"default":{"$ref":"#/components/responses/SeeRuntimeContract"}}}
+      "get": {"tags":["Templates"],"x-implementation-status":"planned","parameters":[{"name":"kind","in":"path","required":true,"schema":{"type":"string","enum":["interview"]}},{"name":"id","in":"path","required":true,"schema":{"type":"string","format":"uuid"}}],"responses":{"default":{"$ref":"#/components/responses/SeeRuntimeContract"}}},
+      "patch": {"tags":["Templates"],"x-implementation-status":"planned","parameters":[{"name":"kind","in":"path","required":true,"schema":{"type":"string","enum":["interview"]}},{"name":"id","in":"path","required":true,"schema":{"type":"string","format":"uuid"}}],"responses":{"default":{"$ref":"#/components/responses/SeeRuntimeContract"}}},
+      "delete": {"tags":["Templates"],"x-implementation-status":"planned","parameters":[{"name":"kind","in":"path","required":true,"schema":{"type":"string","enum":["interview"]}},{"name":"id","in":"path","required":true,"schema":{"type":"string","format":"uuid"}}],"responses":{"default":{"$ref":"#/components/responses/SeeRuntimeContract"}}}
     },
     "/api/v1/vacancies/{id}/pipeline": {
       "get": {"tags":["Templates"],"x-implementation-status":"available","parameters":[{"name":"id","in":"path","required":true,"schema":{"type":"string","format":"uuid"}}],"responses":{"default":{"$ref":"#/components/responses/SeeRuntimeContract"}}},
@@ -437,6 +446,9 @@
     },
     "/api/v1/onboardings/{id}/tasks": {
       "get": {"tags":["Onboarding"],"x-implementation-status":"available","parameters":[{"name":"id","in":"path","required":true,"schema":{"type":"string","format":"uuid"}}],"responses":{"default":{"$ref":"#/components/responses/SeeRuntimeContract"}}},
+      "post": {"tags":["Onboarding"],"x-implementation-status":"available","parameters":[{"name":"id","in":"path","required":true,"schema":{"type":"string","format":"uuid"}}],"responses":{"default":{"$ref":"#/components/responses/SeeRuntimeContract"}}}
+    },
+    "/api/v1/onboardings/{id}/tasks/apply-template": {
       "post": {"tags":["Onboarding"],"x-implementation-status":"available","parameters":[{"name":"id","in":"path","required":true,"schema":{"type":"string","format":"uuid"}}],"responses":{"default":{"$ref":"#/components/responses/SeeRuntimeContract"}}}
     },
     "/api/v1/onboardings/{id}/start": {
