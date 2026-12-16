@@ -60,6 +60,7 @@ public static class IdentityConfiguration
         services.AddScoped<IApplicationComments, ApplicationComments>();
         services.AddScoped<ICommunicationTimeline, CommunicationTimeline>();
         services.AddScoped<IOnboardings, OnboardingQueries>();
+        services.AddScoped<IOnboardingChecklist, OnboardingChecklist>();
         services.AddSingleton<ApplicationEmailSender>();
         services.AddScoped<ApplicationEmailProcessor>();
         services.AddHostedService<ApplicationEmailWorker>();

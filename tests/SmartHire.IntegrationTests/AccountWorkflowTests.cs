@@ -4819,6 +4819,50 @@ public sealed class AccountWorkflowTests
         var card = await ReadAsync<StaffOnboarding>(staffCard, cancellation);
         Assert.Equal((onboarding.Id, second.Id, 1), (card.Id, card.OfferId, card.Version));
 
+        var checklist = $"/api/v1/onboardings/{onboarding.Id}/tasks";
+        var request = new CreateOnboardingTaskRequest("Confirm first-day access", manager.Context.MembershipId!.Value, true, start);
+        using var managerCreate = await client.PostAsJsonAsync(checklist, request, Json, cancellation);
+        Assert.Equal(HttpStatusCode.Forbidden, managerCreate.StatusCode);
+        Authorize(client, hr);
+        using var foreignAssignment = await client.PostAsJsonAsync(checklist,
+            request with { AssigneeMembershipId = foreign.Context.MembershipId!.Value }, Json, cancellation);
+        Assert.Equal(HttpStatusCode.BadRequest, foreignAssignment.StatusCode);
+        using var createdTask = await client.PostAsJsonAsync(checklist, request, Json, cancellation);
+        Assert.Equal(HttpStatusCode.Created, createdTask.StatusCode);
+        var task = await ReadAsync<OnboardingTaskDetail>(createdTask, cancellation);
+        Assert.True(task.Required);
+        using var activeCard = await client.GetAsync($"/api/v1/onboardings/{onboarding.Id}", cancellation);
+        Assert.Equal(OnboardingStatus.InProgress, (await ReadAsync<StaffOnboarding>(activeCard, cancellation)).Status);
+        using var optional = await client.PostAsJsonAsync(checklist,
+            new CreateOnboardingTaskRequest("Read introduction", hr.Context.MembershipId!.Value, false), Json, cancellation);
+        var optionalTask = await ReadAsync<OnboardingTaskDetail>(optional, cancellation);
+        Authorize(client, manager);
+        using var forbiddenTask = await client.PatchAsJsonAsync($"{checklist}/{optionalTask.Id}",
+            new CompleteOnboardingTaskRequest(1, true), Json, cancellation);
+        Assert.Equal(HttpStatusCode.Forbidden, forbiddenTask.StatusCode);
+        using var listedTasks = await client.GetAsync($"{checklist}?search=first-day", cancellation);
+        Assert.Equal(task.Id, Assert.Single((await ReadAsync<PagedResult<OnboardingTaskDetail>>(listedTasks, cancellation)).Items).Id);
+        var taskPath = $"{checklist}/{task.Id}";
+        using var completedTask = await client.PatchAsJsonAsync(taskPath, new CompleteOnboardingTaskRequest(1, true), Json, cancellation);
+        var completed = await ReadAsync<OnboardingTaskDetail>(completedTask, cancellation);
+        Assert.Equal(2, completed.Version);
+        Assert.NotNull(completed.CompletedAt);
+        using var staleTask = await client.PatchAsJsonAsync(taskPath, new CompleteOnboardingTaskRequest(1, false), Json, cancellation);
+        Assert.Equal(HttpStatusCode.Conflict, staleTask.StatusCode);
+        Authorize(client, candidate);
+        using var ready = await client.GetAsync("/api/v1/me/onboarding?status=ready", cancellation);
+        Assert.Equal(onboarding.Id, Assert.Single((await ReadAsync<PagedResult<CandidateOnboarding>>(ready, cancellation)).Items).Id);
+        using var privateTasks = await client.GetAsync(checklist, cancellation);
+        Assert.Equal(HttpStatusCode.Forbidden, privateTasks.StatusCode);
+        Authorize(client, foreign);
+        using var foreignTasks = await client.GetAsync(checklist, cancellation);
+        Assert.Equal(HttpStatusCode.NotFound, foreignTasks.StatusCode);
+        Authorize(client, hr);
+        using var reopened = await client.PatchAsJsonAsync(taskPath, new CompleteOnboardingTaskRequest(2, false), Json, cancellation);
+        Assert.Null((await ReadAsync<OnboardingTaskDetail>(reopened, cancellation)).CompletedAt);
+        using var reopenedCard = await client.GetAsync($"/api/v1/onboardings/{onboarding.Id}", cancellation);
+        Assert.Equal(OnboardingStatus.InProgress, (await ReadAsync<StaffOnboarding>(reopenedCard, cancellation)).Status);
+
         async Task<StaffOfferDetail> SendOfferAsync(DateTimeOffset? expiresAt)
         {
             var terms = new OfferTermsRequest(45_000_000, "KZT", "Employment conditions");

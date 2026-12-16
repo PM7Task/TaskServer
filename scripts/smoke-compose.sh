@@ -633,6 +633,20 @@ curl --fail --silent --show-error -H "Authorization: Bearer $candidate_token" "$
 curl --fail --silent --show-error -H "Authorization: Bearer $replacement_token" "$base/api/v1/onboardings/$accepted_onboarding" |
   jq -e --arg id "$accepted_onboarding" '.id == $id and .status == "planned" and .version == 1' >/dev/null
 printf 'Verified accepted-offer onboarding in candidate and recruiter views\n'
+checklist="$base/api/v1/onboardings/$accepted_onboarding/tasks"
+checklist_task="$(jq -nc --arg manager "$manager_membership" \
+  '{title:"Check first-day access",assigneeMembershipId:$manager,required:true}' |
+  curl --fail --silent --show-error -H "Authorization: Bearer $replacement_token" -H 'Content-Type: application/json' \
+    --data-binary @- "$checklist" | jq -er 'select(.version == 1 and .required) | .id')"
+curl --fail --silent --show-error -H "Authorization: Bearer $manager_token" -H 'Content-Type: application/json' \
+  --request PATCH --data-binary '{"version":1,"completed":true}' "$checklist/$checklist_task" |
+  jq -e '.version == 2 and .completedAt != null' >/dev/null
+curl --fail --silent --show-error -H "Authorization: Bearer $candidate_token" "$base/api/v1/me/onboarding?status=ready" |
+  jq -e --arg id "$accepted_onboarding" '.items | any(.id == $id and .status == "ready")' >/dev/null
+code="$(curl --silent --show-error -H "Authorization: Bearer $candidate_token" --output /dev/null \
+  --write-out '%{http_code}' "$checklist")"
+test "$code" = 403
+printf 'Verified checklist assignment, completion and candidate readiness\n'
 test "$(accept_offer)" = "$offer_receipt"
 code="$(curl --silent --show-error -H "Authorization: Bearer $replacement_token" -H 'Content-Type: application/json' \
   --data-binary '{"version":13,"reason":"Synthetic late withdrawal"}' --output /dev/null --write-out '%{http_code}' "$offer_path/withdraw")"

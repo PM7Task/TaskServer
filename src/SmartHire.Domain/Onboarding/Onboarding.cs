@@ -10,4 +10,17 @@ public sealed class Onboarding(Guid id, Guid organizationId, Guid offerId, Guid 
     public DateTimeOffset CreatedAt { get; private set; } = createdAt;
     public OnboardingStatus Status { get; private set; } = OnboardingStatus.Planned;
     public int Version { get; private set; } = 1;
+
+    public bool CanEditChecklist => Status is OnboardingStatus.Planned or OnboardingStatus.InProgress or OnboardingStatus.Ready;
+
+    public void UpdateChecklist(bool ready)
+    {
+        if (!CanEditChecklist)
+        {
+            throw new InvalidOperationException("The onboarding checklist is closed.");
+        }
+
+        Status = ready ? OnboardingStatus.Ready : OnboardingStatus.InProgress;
+        Version = checked(Version + 1);
+    }
 }

@@ -425,7 +425,13 @@ HR и администратор читают шаблоны своей орга
 
 Кандидат читает `GET /api/v1/me/onboarding`. В строке `id,applicationId,vacancyTitle,startDate,status,createdAt`. UUID адаптации также возвращается в результате принятия оффера. Дата выхода передаётся в формате `YYYY-MM-DD`.
 
-Назначенные HR и руководитель используют `GET /api/v1/onboardings` и `GET /api/v1/onboardings/{id}`. Служебный ответ добавляет `offerId` и `version`. Оба списка принимают `page`, `pageSize`, `status`, `search` по названию вакансии и `sort` (`startDate` по умолчанию, `-startDate` для обратного порядка). На этом этапе сервер создаёт адаптацию со статусом `planned`.
+Назначенные HR и руководитель используют `GET /api/v1/onboardings` и `GET /api/v1/onboardings/{id}`. Служебный ответ добавляет `offerId` и `version`. Оба списка принимают `page`, `pageSize`, `status`, `search` по названию вакансии и `sort` (`startDate` по умолчанию, `-startDate` для обратного порядка). Сервер создаёт адаптацию со статусом `planned`.
+
+### Чек-лист адаптации
+
+Назначенные HR и руководитель читают `GET /api/v1/onboardings/{id}/tasks` с параметрами `page,pageSize,search,sort`. Доступны `createdAt` по умолчанию и `-createdAt`. HR создаёт задачу через `POST` на тот же путь с телом `{title,assigneeMembershipId,required,dueDate?}`. Ответ 201 содержит `id,assigneeMembershipId,title,required,dueDate,createdAt,completedAt,version`.
+
+HR или руководитель, которому назначена задача, меняет отметку через `PATCH /api/v1/onboardings/{id}/tasks/{taskId}` с телом `{version,completed}`. Сервер отвечает 409 `version_conflict` для устаревшей версии. После добавления первой задачи статус становится `inProgress`, если есть открытая обязательная задача, или `ready`, если обязательные задачи закрыты либо отсутствуют. При повторном открытии обязательной задачи статус возвращается в `inProgress`. Кандидат видит общий статус в `/me/onboarding`.
 
 ### Входящие уведомления
 
