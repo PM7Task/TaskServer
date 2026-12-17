@@ -11,6 +11,9 @@ public static class DefaultApplicationPipeline
     private static readonly PipelineStageDefinition Rejected = new(new Guid("f22a932c-ea14-46d6-a759-1fbdd05170c2"),
         "Rejected", ApplicationStage.Rejected, null, null);
 
+    public static PipelineStageDefinition Hired { get; } = new(new Guid("ea45cce7-2839-45b6-8a02-2252479e084d"),
+        "Hired", ApplicationStage.Hired, null, null);
+
     public static IReadOnlyList<PipelineStageDefinition> NextStages(ApplicationStage stage) => stage switch
     {
         ApplicationStage.New => [Screening, Interview, Rejected],

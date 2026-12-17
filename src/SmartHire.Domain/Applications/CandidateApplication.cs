@@ -84,7 +84,7 @@ public sealed class CandidateApplication
 
     public void Advance(PipelineStageDefinition target, string? reason, DateTimeOffset now)
     {
-        if (!CanWithdraw || target.Id == StageId || target.CanonicalStage is ApplicationStage.New or ApplicationStage.Withdrawn)
+        if (!CanWithdraw || target.Id == StageId || target.CanonicalStage is ApplicationStage.New or ApplicationStage.Withdrawn or ApplicationStage.Hired)
         {
             throw new InvalidOperationException("The application cannot move to this stage.");
         }
@@ -94,6 +94,21 @@ public sealed class CandidateApplication
             throw new ArgumentException("A rejection requires a reason.", nameof(reason));
         }
 
+        ApplyStage(target, reason, now);
+    }
+
+    public void ConfirmHire(PipelineStageDefinition target, DateTimeOffset now)
+    {
+        if (!CanWithdraw || target.CanonicalStage != ApplicationStage.Hired)
+        {
+            throw new InvalidOperationException("The hire cannot be confirmed.");
+        }
+
+        ApplyStage(target, null, now);
+    }
+
+    private void ApplyStage(PipelineStageDefinition target, string? reason, DateTimeOffset now)
+    {
         Version = checked(Version + 1);
         UpdatedAt = now >= UpdatedAt ? now : UpdatedAt;
         StageId = target.Id;

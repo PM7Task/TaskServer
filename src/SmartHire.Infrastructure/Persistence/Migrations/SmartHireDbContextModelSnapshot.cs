@@ -1265,6 +1265,10 @@ namespace SmartHire.Infrastructure.Persistence.Migrations
                         .HasColumnType("date")
                         .HasColumnName("start_date");
 
+                    b.Property<DateTimeOffset?>("StartedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("started_at");
+
                     b.Property<string>("Status")
                         .IsRequired()
                         .HasMaxLength(16)
@@ -1290,6 +1294,8 @@ namespace SmartHire.Infrastructure.Persistence.Migrations
                     b.ToTable("onboardings", null, t =>
                         {
                             t.HasCheckConstraint("ck_onboarding_no_show", "(status = 'NoShow' AND no_show_at IS NOT NULL AND no_show_at >= created_at\n    AND no_show_reason IS NOT NULL AND btrim(no_show_reason) <> '')\nOR (status <> 'NoShow' AND no_show_at IS NULL AND no_show_reason IS NULL)");
+
+                            t.HasCheckConstraint("ck_onboarding_started", "(status = 'Started' AND started_at IS NOT NULL AND started_at >= created_at)\nOR (status <> 'Started' AND started_at IS NULL)");
 
                             t.HasCheckConstraint("ck_onboarding_status", "status IN ('Planned', 'InProgress', 'Ready', 'Started', 'NoShow', 'Cancelled')");
 

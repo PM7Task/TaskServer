@@ -12,6 +12,7 @@ public sealed record StaffOnboarding(Guid Id, Guid ApplicationId, Guid OfferId, 
     OnboardingStatus Status, int Version, DateTimeOffset CreatedAt)
 {
     public IReadOnlyList<OnboardingContactResponse> Contacts { get; init; } = [];
+    public DateTimeOffset? StartedAt { get; init; }
     public DateTimeOffset? NoShowAt { get; init; }
     public string? NoShowReason { get; init; }
 }
@@ -20,6 +21,7 @@ public sealed record CandidateOnboarding(Guid Id, Guid ApplicationId, string Vac
     OnboardingStatus Status, DateTimeOffset CreatedAt)
 {
     public IReadOnlyList<OnboardingContactResponse> Contacts { get; init; } = [];
+    public DateTimeOffset? StartedAt { get; init; }
 }
 
 public sealed record OnboardingContactResponse(string Name, string? Email, string? Phone);
@@ -38,6 +40,9 @@ public sealed record UpdateOnboardingRequest([Range(1, int.MaxValue)] int Versio
 public sealed record OnboardingNoShowRequest([Range(1, int.MaxValue)] int Version,
     [Required, StringLength(1000), RegularExpression(@"[^\x00]*")] string Reason);
 
+[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
+public sealed record ConfirmOnboardingStartRequest([Range(1, int.MaxValue)] int Version);
+
 public interface IOnboardings
 {
     Task<Result<PagedResult<StaffOnboarding>>> ListAsync(SessionActor actor, OnboardingQuery query, CancellationToken cancellationToken);
@@ -45,4 +50,5 @@ public interface IOnboardings
     Task<Result<PagedResult<CandidateOnboarding>>> MineAsync(SessionActor actor, OnboardingQuery query, CancellationToken cancellationToken);
     Task<Result<StaffOnboarding>> UpdateAsync(SessionActor actor, Guid id, UpdateOnboardingRequest request, CancellationToken cancellationToken);
     Task<Result<StaffOnboarding>> NoShowAsync(SessionActor actor, Guid id, OnboardingNoShowRequest request, CancellationToken cancellationToken);
+    Task<Result<StaffOnboarding>> StartAsync(SessionActor actor, Guid id, ConfirmOnboardingStartRequest request, CancellationToken cancellationToken);
 }

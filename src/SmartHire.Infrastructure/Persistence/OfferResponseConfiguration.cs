@@ -54,6 +54,10 @@ internal static class OfferResponseConfiguration
         {
             table.HasCheckConstraint("ck_onboarding_version", "version >= 1");
             table.HasCheckConstraint("ck_onboarding_status", "status IN ('Planned', 'InProgress', 'Ready', 'Started', 'NoShow', 'Cancelled')");
+            table.HasCheckConstraint("ck_onboarding_started", """
+                (status = 'Started' AND started_at IS NOT NULL AND started_at >= created_at)
+                OR (status <> 'Started' AND started_at IS NULL)
+                """);
             table.HasCheckConstraint("ck_onboarding_no_show", """
                 (status = 'NoShow' AND no_show_at IS NOT NULL AND no_show_at >= created_at
                     AND no_show_reason IS NOT NULL AND btrim(no_show_reason) <> '')
@@ -67,6 +71,7 @@ internal static class OfferResponseConfiguration
         onboarding.Property(row => row.ApplicationId).HasColumnName("application_id");
         onboarding.Property(row => row.StartDate).HasColumnName("start_date");
         onboarding.Property(row => row.CreatedAt).HasColumnName("created_at");
+        onboarding.Property(row => row.StartedAt).HasColumnName("started_at");
         onboarding.Property(row => row.NoShowAt).HasColumnName("no_show_at");
         onboarding.Property(row => row.NoShowReason).HasColumnName("no_show_reason").HasMaxLength(1000);
         onboarding.Property(row => row.Status).HasColumnName("status").HasConversion<string>().HasMaxLength(16);

@@ -170,7 +170,7 @@ internal sealed class ApplicationTransitions(SmartHireDbContext database, TimePr
     }
 
     internal static async Task<IReadOnlyList<PipelineStageDefinition>> ReadTargetsAsync(SmartHireDbContext database,
-        CandidateApplication application, CancellationToken cancellationToken)
+        CandidateApplication application, CancellationToken cancellationToken, bool hiredOnly = false)
     {
         if (!application.CanWithdraw)
         {
@@ -179,7 +179,7 @@ internal sealed class ApplicationTransitions(SmartHireDbContext database, TimePr
 
         if (application.PipelineTemplateId is null)
         {
-            return DefaultApplicationPipeline.NextStages(application.CanonicalStage);
+            return hiredOnly ? [] : DefaultApplicationPipeline.NextStages(application.CanonicalStage);
         }
 
         return await (from edge in database.Set<StoredPipelineTransition>().AsNoTracking()
@@ -188,7 +188,8 @@ internal sealed class ApplicationTransitions(SmartHireDbContext database, TimePr
                           equals new { stage.OrganizationId, stage.TemplateId, stage.Version, stage.StageId }
                       where edge.OrganizationId == application.OrganizationId && edge.TemplateId == application.PipelineTemplateId
                           && edge.Version == application.PipelineTemplateVersion && edge.FromStageId == application.StageId
-                          && stage.CanonicalStage != ApplicationStage.Withdrawn
+                          && (hiredOnly ? stage.CanonicalStage == ApplicationStage.Hired
+                              : stage.CanonicalStage != ApplicationStage.Withdrawn && stage.CanonicalStage != ApplicationStage.Hired)
                       orderby stage.Position
                       select new PipelineStageDefinition(stage.StageId, stage.Name, stage.CanonicalStage, stage.SlaHours, stage.AssigneeRole))
             .ToArrayAsync(cancellationToken);

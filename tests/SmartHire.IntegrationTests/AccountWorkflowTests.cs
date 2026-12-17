@@ -5005,13 +5005,77 @@ public sealed class AccountWorkflowTests
         Assert.Equal(ApplicationStage.New, (await ReadAsync<CandidateApplicationDetail>(unchangedApplication, cancellation)).CanonicalStage);
         Assert.Equal(1, await database.SecurityEvents.CountAsync(row => row.UserId == hr.User.Id && row.Code == "onboarding_no_show", cancellation));
 
-        async Task<StaffOfferDetail> SendOfferAsync(DateTimeOffset? expiresAt)
+        var entryStage = new PipelineStageDraft(Guid.NewGuid(), "Received", ApplicationStage.New, 24, UserRole.Hr);
+        var hiredStage = new PipelineStageDraft(Guid.NewGuid(), "Confirmed hire", ApplicationStage.Hired, null, null);
+        Authorize(client, templateAdmin);
+        using var hireTemplate = await client.PostAsJsonAsync("/api/v1/templates/pipeline",
+            new PipelineTemplateDraft("Hire pipeline", [entryStage, hiredStage], [new(entryStage.Id, hiredStage.Id)]), Json, cancellation);
+        var hiringPipeline = await ReadAsync<PipelineTemplateDetail>(hireTemplate, cancellation);
+        Authorize(client, hr);
+        using var assignPipeline = await client.PatchAsJsonAsync($"/api/v1/vacancies/{vacancy.Id}/pipeline",
+            new AssignVacancyPipelineRequest(0, hiringPipeline.Id, 1), Json, cancellation);
+        Assert.Equal(HttpStatusCode.OK, assignPipeline.StatusCode);
+        Authorize(client, other);
+        using var otherSubmission = await SubmitApplicationAsync(client, new ApplyForVacancyRequest(vacancy.Id), Guid.NewGuid(), cancellation);
+        var applicant = await ReadAsync<CandidateApplicationDetail>(otherSubmission, cancellation);
+        var applicantPath = $"/api/v1/applications/{applicant.Id}";
+        Authorize(client, hr);
+        using var prematureHire = await client.PostAsJsonAsync($"{applicantPath}/transition",
+            new TransitionApplicationRequest(hiredStage.Id, applicant.Version), Json, cancellation);
+        Assert.Equal(HttpStatusCode.Conflict, prematureHire.StatusCode);
+        var hiringOffer = await SendOfferAsync(null, applicant.Id);
+        Authorize(client, other);
+        using var acceptance = await ReplyAsync(hiringOffer.Id, new OfferResponseRequest(hiringOffer.Version, OfferDecision.Accept), Guid.NewGuid());
+        var hiringOnboardingId = (await ReadAsync<OfferResponseReceipt>(acceptance, cancellation)).OnboardingId;
+        var hirePath = $"/api/v1/onboardings/{hiringOnboardingId}";
+        var confirm = new ConfirmOnboardingStartRequest(1);
+        using var candidateStart = await client.PostAsJsonAsync($"{hirePath}/start", confirm, Json, cancellation);
+        Assert.Equal(HttpStatusCode.Forbidden, candidateStart.StatusCode);
+        Authorize(client, foreign);
+        using var foreignStart = await client.PostAsJsonAsync($"{hirePath}/start", confirm, Json, cancellation);
+        Assert.Equal(HttpStatusCode.NotFound, foreignStart.StatusCode);
+        Authorize(client, hr);
+        using var earlyStart = await client.PostAsJsonAsync($"{hirePath}/start", confirm, Json, cancellation);
+        Assert.Equal(HttpStatusCode.Conflict, earlyStart.StatusCode);
+        using var hiringDate = await client.PatchAsJsonAsync(hirePath, new UpdateOnboardingRequest(confirm.Version,
+            DateOnly.FromDateTime(clock.GetUtcNow().UtcDateTime)), Json, cancellation);
+        var hiringCard = await ReadAsync<StaffOnboarding>(hiringDate, cancellation);
+        using var requiredTask = await client.PostAsJsonAsync($"{hirePath}/tasks", request, Json, cancellation);
+        var startTask = await ReadAsync<OnboardingTaskDetail>(requiredTask, cancellation);
+        using var incomplete = await client.PostAsJsonAsync($"{hirePath}/start", new ConfirmOnboardingStartRequest(hiringCard.Version + 1), Json, cancellation);
+        Assert.Equal(HttpStatusCode.Conflict, incomplete.StatusCode);
+        using var completion = await client.PatchAsJsonAsync($"{hirePath}/tasks/{startTask.Id}", new CompleteOnboardingTaskRequest(startTask.Version, true),
+            Json, cancellation);
+        Assert.Equal(HttpStatusCode.OK, completion.StatusCode);
+        confirm = new ConfirmOnboardingStartRequest(hiringCard.Version + 2);
+        var starts = await Task.WhenAll(client.PostAsJsonAsync($"{hirePath}/start", confirm, Json, cancellation),
+            client.PostAsJsonAsync($"{hirePath}/start", confirm, Json, cancellation));
+        using var confirmed = Assert.Single(starts, response => response.StatusCode == HttpStatusCode.OK);
+        using var staleStart = Assert.Single(starts, response => response.StatusCode == HttpStatusCode.Conflict);
+        Assert.Equal("version_conflict", (await staleStart.Content.ReadFromJsonAsync<JsonElement>(cancellation)).GetProperty("code").GetString());
+        var started = await ReadAsync<StaffOnboarding>(confirmed, cancellation);
+        Assert.Equal((OnboardingStatus.Started, confirm.Version + 1), (started.Status, started.Version));
+        Assert.NotNull(started.StartedAt);
+        Authorize(client, other);
+        using var candidateStarted = await client.GetAsync("/api/v1/me/onboarding?status=started", cancellation);
+        Assert.Equal(started.StartedAt,
+            Assert.Single((await ReadAsync<PagedResult<CandidateOnboarding>>(candidateStarted, cancellation)).Items).StartedAt);
+        using var hired = await client.GetAsync(applicantPath, cancellation);
+        var hiredApplication = await ReadAsync<CandidateApplicationDetail>(hired, cancellation);
+        Assert.Equal((ApplicationStage.Hired, hiredStage.Id, applicant.Version + 1),
+            (hiredApplication.CanonicalStage, hiredApplication.StageId, hiredApplication.Version));
+        using var hireHistory = await client.GetAsync($"{applicantPath}/timeline", cancellation);
+        var events = await ReadAsync<PagedResult<CandidateApplicationEvent>>(hireHistory, cancellation);
+        Assert.Equal(1, events.Items.Count(item => item.CanonicalStage == ApplicationStage.Hired));
+        Assert.Equal(1, await database.SecurityEvents.CountAsync(row => row.UserId == hr.User.Id && row.Code == "onboarding_started", cancellation));
+
+        async Task<StaffOfferDetail> SendOfferAsync(DateTimeOffset? expiresAt, Guid? targetApplicationId = null)
         {
             var terms = new OfferTermsRequest(45_000_000, "KZT", "Employment conditions");
             Authorize(client, hr);
             using var create = new HttpRequestMessage(HttpMethod.Post, "/api/v1/offers")
             {
-                Content = JsonContent.Create(new CreateOfferRequest(application.Id, start, expiresAt, Terms: terms), options: Json)
+                Content = JsonContent.Create(new CreateOfferRequest(targetApplicationId ?? application.Id, start, expiresAt, Terms: terms), options: Json)
             };
             create.Headers.Add("Idempotency-Key", Guid.NewGuid().ToString());
             using var created = await client.SendAsync(create, cancellation);

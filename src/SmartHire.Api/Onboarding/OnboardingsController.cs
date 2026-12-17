@@ -49,6 +49,15 @@ public sealed class OnboardingsController(IOnboardings onboardings) : Controller
     public Task<IActionResult> NoShow(Guid id, OnboardingNoShowRequest request, CancellationToken cancellationToken) =>
         WriteAsync(actor => onboardings.NoShowAsync(actor, id, request, cancellationToken));
 
+    [HttpPost("{id:guid}/start")]
+    [RequestSizeLimit(1024)]
+    [ProducesResponseType<StaffOnboarding>(StatusCodes.Status200OK)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status404NotFound)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status409Conflict)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status413PayloadTooLarge)]
+    public Task<IActionResult> Start(Guid id, ConfirmOnboardingStartRequest request, CancellationToken cancellationToken) =>
+        WriteAsync(actor => onboardings.StartAsync(actor, id, request, cancellationToken));
+
     [HttpGet("/api/v1/me/onboarding")]
     [ProducesResponseType<PagedResult<CandidateOnboarding>>(StatusCodes.Status200OK)]
     public Task<IActionResult> Mine([FromQuery] OnboardingListQuery query, CancellationToken cancellationToken) =>
