@@ -1,5 +1,6 @@
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Metadata.Builders;
+using SmartHire.Domain.Onboarding;
 using SmartHire.Infrastructure.Documents;
 using SmartHire.Infrastructure.Identity;
 
@@ -12,13 +13,18 @@ internal sealed class DocumentConfiguration : IEntityTypeConfiguration<StoredDoc
         builder.ToTable("documents", table =>
         {
             table.HasCheckConstraint("ck_documents_size", "size BETWEEN 1 AND 10485760");
-            table.HasCheckConstraint("ck_documents_purpose", "purpose = 'Resume'");
+            table.HasCheckConstraint("ck_documents_purpose", """
+                (purpose = 'Resume' AND organization_id IS NULL AND onboarding_id IS NULL)
+                OR (purpose = 'Onboarding' AND organization_id IS NOT NULL AND onboarding_id IS NOT NULL)
+                """);
             table.HasCheckConstraint("ck_documents_scan_status", "scan_status IN ('Pending', 'Clean', 'Infected')");
             table.HasCheckConstraint("ck_documents_scan_attempt", "scan_attempted_at IS NULL OR scan_attempted_at >= created_at");
         });
         builder.HasKey(row => row.Id);
         builder.Property(row => row.Id).HasColumnName("id").ValueGeneratedNever();
         builder.Property(row => row.OwnerId).HasColumnName("owner_id");
+        builder.Property(row => row.OrganizationId).HasColumnName("organization_id");
+        builder.Property(row => row.OnboardingId).HasColumnName("onboarding_id");
         builder.Property(row => row.StorageKey).HasColumnName("storage_key");
         builder.Property(row => row.FileName).HasColumnName("file_name").HasMaxLength(255);
         builder.Property(row => row.MediaType).HasColumnName("media_type").HasMaxLength(100);
@@ -32,6 +38,8 @@ internal sealed class DocumentConfiguration : IEntityTypeConfiguration<StoredDoc
         builder.HasIndex(row => new { row.OwnerId, row.Purpose, row.CreatedAt });
         builder.HasIndex(row => new { row.ScanAttemptedAt, row.CreatedAt }).HasFilter("scan_status = 'Pending'");
         builder.HasOne<SmartHireUser>().WithMany().HasForeignKey(row => row.OwnerId).OnDelete(DeleteBehavior.Restrict);
+        builder.HasOne<Onboarding>().WithMany().HasForeignKey(row => new { row.OrganizationId, row.OnboardingId })
+            .HasPrincipalKey(row => new { row.OrganizationId, row.Id }).OnDelete(DeleteBehavior.Restrict);
     }
 }
 

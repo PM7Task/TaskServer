@@ -4,22 +4,27 @@ using SmartHire.Application.Common;
 using SmartHire.Application.Documents;
 using SmartHire.Application.Identity;
 using SmartHire.Domain.Identity;
+using SmartHire.Domain.Onboarding;
 using SmartHire.Infrastructure.Applications;
+using SmartHire.Infrastructure.Onboardings;
 using SmartHire.Infrastructure.Persistence;
+using SmartHire.Infrastructure.Vacancies;
 
 namespace SmartHire.Infrastructure.Documents;
 
 internal sealed class CandidateDocuments(SmartHireDbContext database, IDocumentQuarantine quarantine, TimeProvider clock) : IDocuments
 {
     public async Task<Result<DocumentMetadata>> UploadAsync(SessionActor actor, Guid ownerId, DocumentPurpose purpose,
-        string fileName, Stream content, long size, CancellationToken cancellationToken)
+        string fileName, Stream content, long size, CancellationToken cancellationToken, Guid? onboardingId = null)
     {
         if (!IsCandidate(actor) || ownerId != actor.UserId)
         {
             return new Result<DocumentMetadata>.Failure("forbidden");
         }
 
-        if (purpose != DocumentPurpose.Resume || size <= 0 || !DocumentContent.IsFileNameValid(fileName))
+        if (purpose is not (DocumentPurpose.Resume or DocumentPurpose.Onboarding)
+            || (purpose == DocumentPurpose.Onboarding) != onboardingId.HasValue || onboardingId == Guid.Empty
+            || size <= 0 || !DocumentContent.IsFileNameValid(fileName))
         {
             return new Result<DocumentMetadata>.Failure("invalid_input");
         }
@@ -27,6 +32,16 @@ internal sealed class CandidateDocuments(SmartHireDbContext database, IDocumentQ
         if (size > IDocuments.MaxFileSize)
         {
             return new Result<DocumentMetadata>.Failure("file_too_large");
+        }
+
+        Guid? organizationId = null;
+        if (onboardingId is Guid id)
+        {
+            organizationId = await OpenOnboardings(actor.UserId, id).Select(row => (Guid?)row.OrganizationId).SingleOrDefaultAsync(cancellationToken);
+            if (organizationId is null)
+            {
+                return new Result<DocumentMetadata>.Failure("not_found");
+            }
         }
 
         var bytes = new byte[checked((int)size)];
@@ -54,6 +69,8 @@ internal sealed class CandidateDocuments(SmartHireDbContext database, IDocumentQ
             StorageKey = Guid.NewGuid(),
             OwnerId = ownerId,
             Purpose = purpose,
+            OrganizationId = organizationId,
+            OnboardingId = onboardingId,
             FileName = fileName,
             MediaType = mediaType,
             Size = size,
@@ -78,18 +95,37 @@ internal sealed class CandidateDocuments(SmartHireDbContext database, IDocumentQ
             return new Result<DocumentMetadata>.Failure("service_unavailable");
         }
 
+        if (organizationId is Guid organization)
+        {
+            await using var transaction = await database.Database.BeginTransactionAsync(cancellationToken);
+            if (await database.LockOrganizationAsync(organization, cancellationToken) is null
+                || !await OpenOnboardings(actor.UserId, onboardingId!.Value).AnyAsync(row => row.OrganizationId == organization, cancellationToken))
+            {
+                return new Result<DocumentMetadata>.Failure("not_found");
+            }
+
+            await SaveDocumentAsync(document, cleanup, actor, cancellationToken);
+            await transaction.CommitAsync(cancellationToken);
+        }
+        else
+        {
+            await SaveDocumentAsync(document, cleanup, actor, cancellationToken);
+        }
+
+        return new Result<DocumentMetadata>.Success(ToMetadata(document));
+    }
+
+    private async Task SaveDocumentAsync(StoredDocument document, StoredDocumentDeletion cleanup, SessionActor actor, CancellationToken cancellationToken)
+    {
         database.Remove(cleanup);
         database.Set<StoredDocument>().Add(document);
         database.AddDocumentEvent(document, "document_quarantined", clock.SubmissionTime(), actor.UserId, actor.SessionId);
         await database.SaveChangesAsync(cancellationToken);
-        return new Result<DocumentMetadata>.Success(ToMetadata(document));
     }
 
     public async Task<Result<DocumentMetadata>> GetAsync(SessionActor actor, Guid id, CancellationToken cancellationToken)
     {
-        var document = IsCandidate(actor)
-            ? await OwnedBy(actor.UserId).SingleOrDefaultAsync(row => row.Id == id, cancellationToken)
-            : null;
+        var document = await VisibleTo(actor).SingleOrDefaultAsync(row => row.Id == id, cancellationToken);
         return document is null
             ? new Result<DocumentMetadata>.Failure("not_found")
             : new Result<DocumentMetadata>.Success(ToMetadata(document));
@@ -97,9 +133,8 @@ internal sealed class CandidateDocuments(SmartHireDbContext database, IDocumentQ
 
     public async Task<Result<DocumentDownload>> DownloadAsync(SessionActor actor, Guid id, CancellationToken cancellationToken)
     {
-        var document = IsCandidate(actor)
-            ? await OwnedBy(actor.UserId).SingleOrDefaultAsync(row => row.Id == id, cancellationToken)
-            : null;
+        var visible = VisibleTo(actor);
+        var document = await visible.SingleOrDefaultAsync(row => row.Id == id, cancellationToken);
         if (document is null)
         {
             return new Result<DocumentDownload>.Failure("not_found");
@@ -116,7 +151,8 @@ internal sealed class CandidateDocuments(SmartHireDbContext database, IDocumentQ
             return new Result<DocumentDownload>.Failure("service_unavailable");
         }
 
-        if (!await OwnedBy(actor.UserId).AnyAsync(row => row.Id == id, cancellationToken))
+        if (!await visible.AnyAsync(row => row.Id == id, cancellationToken)
+            || (actor.Role == UserRole.Hr && !await database.VacancyMembershipStillActiveAsync(actor, cancellationToken)))
         {
             return new Result<DocumentDownload>.Failure("not_found");
         }
@@ -136,7 +172,7 @@ internal sealed class CandidateDocuments(SmartHireDbContext database, IDocumentQ
         while (true)
         {
             var document = await database.Set<StoredDocument>().SingleOrDefaultAsync(row =>
-                row.Id == id && row.OwnerId == actor.UserId && row.Purpose == DocumentPurpose.Resume, cancellationToken);
+                row.Id == id && row.OwnerId == actor.UserId, cancellationToken);
             if (document is null)
             {
                 return new Result<bool>.Failure("not_found");
@@ -157,32 +193,69 @@ internal sealed class CandidateDocuments(SmartHireDbContext database, IDocumentQ
     }
 
     public async Task<Result<PagedResult<DocumentMetadata>>> ListAsync(SessionActor actor, PageRequest page,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken, Guid? onboardingId = null)
     {
-        if (!IsCandidate(actor))
+        var candidate = IsCandidate(actor);
+        if (!candidate && (!onboardingId.HasValue || actor.Role != UserRole.Hr || !actor.CanReadVacancies()))
         {
             return new Result<PagedResult<DocumentMetadata>>.Failure("forbidden");
         }
 
-        var ordered = OwnedBy(actor.UserId).OrderByDescending(row => row.CreatedAt).ThenBy(row => row.Id);
+        var visible = VisibleTo(actor);
+        if (onboardingId is Guid id)
+        {
+            var onboardings = candidate ? database.OnboardingsForCandidate(actor.UserId) : StaffOnboardings(actor);
+            if (!await onboardings.AnyAsync(row => row.Id == id, cancellationToken))
+            {
+                return new Result<PagedResult<DocumentMetadata>>.Failure("not_found");
+            }
+
+            visible = visible.Where(row => row.OnboardingId == id);
+        }
+
+        var ordered = visible.OrderByDescending(row => row.CreatedAt).ThenBy(row => row.Id);
         var rows = await DatabasePaging.ReadAsync(ordered, page, cancellationToken);
         return new Result<PagedResult<DocumentMetadata>>.Success(new(rows.Items.Select(ToMetadata).ToArray(),
             page.Page, page.PageSize, rows.Total));
     }
 
-    private IQueryable<StoredDocument> OwnedBy(Guid id) => database.Set<StoredDocument>().AsNoTracking()
-        .Where(row => row.OwnerId == id && row.Purpose == DocumentPurpose.Resume);
+    private IQueryable<StoredDocument> VisibleTo(SessionActor actor)
+    {
+        var documents = database.Set<StoredDocument>().AsNoTracking();
+        if (IsCandidate(actor))
+        {
+            return documents.Where(row => row.OwnerId == actor.UserId);
+        }
+
+        if (actor.Role != UserRole.Hr || !actor.CanReadVacancies())
+        {
+            return documents.Where(_ => false);
+        }
+
+        var onboardings = StaffOnboardings(actor);
+        return documents.Where(row => row.Purpose == DocumentPurpose.Onboarding && onboardings.Any(onboarding =>
+            onboarding.OrganizationId == row.OrganizationId && onboarding.Id == row.OnboardingId));
+    }
+
+    private IQueryable<Onboarding> StaffOnboardings(SessionActor actor) => database.OnboardingsForStaff(actor)
+        .Where(row => row.Status != OnboardingStatus.NoShow && row.Status != OnboardingStatus.Cancelled);
+
+    private IQueryable<Onboarding> OpenOnboardings(Guid userId, Guid id) => database.OnboardingsForCandidate(userId)
+        .Where(row => row.Id == id && (row.Status == OnboardingStatus.Planned || row.Status == OnboardingStatus.InProgress
+            || row.Status == OnboardingStatus.Ready));
 
     private static bool IsCandidate(SessionActor actor) => actor is { Role: UserRole.Candidate, OrganizationId: null, MembershipId: null };
 
     private static DocumentMetadata ToMetadata(StoredDocument row) =>
-        new(row.Id, row.FileName, row.MediaType, row.Size, row.ScanStatus, row.CreatedAt, row.Purpose);
+        new(row.Id, row.FileName, row.MediaType, row.Size, row.ScanStatus, row.CreatedAt, row.Purpose) { OnboardingId = row.OnboardingId };
 }
 
 internal sealed class StoredDocument
 {
     public Guid Id { get; init; }
     public Guid OwnerId { get; init; }
+    public Guid? OrganizationId { get; init; }
+    public Guid? OnboardingId { get; init; }
     public Guid StorageKey { get; init; }
     public required string FileName { get; init; }
     public required string MediaType { get; init; }

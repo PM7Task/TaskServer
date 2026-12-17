@@ -4728,8 +4728,15 @@ public sealed class AccountWorkflowTests
         await using var host = new WebApplicationFactory<Program>();
         await using var configured = Configure(host, postgres, mailbox);
         var clock = new AdvancingClock();
-        await using var factory = configured.WithWebHostBuilder(builder =>
-            builder.ConfigureServices(services => services.AddSingleton<TimeProvider>(clock)));
+        await using var factory = configured.WithWebHostBuilder(builder => builder
+            .ConfigureAppConfiguration((_, config) => config.AddInMemoryCollection(
+                new Dictionary<string, string?> { ["Documents:Scanner:Host"] = "test-scanner" }))
+            .ConfigureServices(services =>
+            {
+                services.AddSingleton<TimeProvider>(clock);
+                services.AddSingleton<IDocumentQuarantine>(new TestDocumentQuarantine());
+                services.AddSingleton<IDocumentScanner, TestDocumentScanner>();
+            }));
         var password = Password();
         await PrepareAsync(factory, password, cancellation);
         using var client = factory.CreateClient();
@@ -4819,6 +4826,7 @@ public sealed class AccountWorkflowTests
         using var staffCard = await client.GetAsync($"/api/v1/onboardings/{onboarding.Id}", cancellation);
         var card = await ReadAsync<StaffOnboarding>(staffCard, cancellation);
         Assert.Equal((onboarding.Id, second.Id, 1), (card.Id, card.OfferId, card.Version));
+        var onboardingDocument = await VerifyOnboardingDocumentsAsync(onboarding.Id);
 
         var checklist = $"/api/v1/onboardings/{onboarding.Id}/tasks";
         var request = new CreateOnboardingTaskRequest("Confirm first-day access", manager.Context.MembershipId!.Value, true, start);
@@ -4986,6 +4994,8 @@ public sealed class AccountWorkflowTests
         var closed = await ReadAsync<StaffOnboarding>(recordedNoShow, cancellation);
         Assert.Equal((OnboardingStatus.NoShow, noShowReason, noShow.Version + 1), (closed.Status, closed.NoShowReason, closed.Version));
         Assert.NotNull(closed.NoShowAt);
+        using var closedDocument = await client.GetAsync(onboardingDocument, cancellation);
+        Assert.Equal(HttpStatusCode.NotFound, closedDocument.StatusCode);
         using var repeatedNoShow = await client.PostAsJsonAsync(noShowPath, noShow with { Version = closed.Version }, Json, cancellation);
         Assert.Equal(HttpStatusCode.Conflict, repeatedNoShow.StatusCode);
         Assert.Equal("invalid_transition", (await repeatedNoShow.Content.ReadFromJsonAsync<JsonElement>(cancellation)).GetProperty("code").GetString());
@@ -5001,6 +5011,8 @@ public sealed class AccountWorkflowTests
         Assert.Equal(OnboardingStatus.NoShow,
             Assert.Single((await ReadAsync<PagedResult<CandidateOnboarding>>(myClosed, cancellation)).Items).Status);
         Assert.DoesNotContain("noShowReason", await myClosed.Content.ReadAsStringAsync(cancellation), StringComparison.Ordinal);
+        using var retainedDocument = await client.GetAsync(onboardingDocument, cancellation);
+        Assert.Equal(HttpStatusCode.OK, retainedDocument.StatusCode);
         using var unchangedApplication = await client.GetAsync($"/api/v1/applications/{application.Id}", cancellation);
         Assert.Equal(ApplicationStage.New, (await ReadAsync<CandidateApplicationDetail>(unchangedApplication, cancellation)).CanonicalStage);
         Assert.Equal(1, await database.SecurityEvents.CountAsync(row => row.UserId == hr.User.Id && row.Code == "onboarding_no_show", cancellation));
@@ -5068,6 +5080,64 @@ public sealed class AccountWorkflowTests
         var events = await ReadAsync<PagedResult<CandidateApplicationEvent>>(hireHistory, cancellation);
         Assert.Equal(1, events.Items.Count(item => item.CanonicalStage == ApplicationStage.Hired));
         Assert.Equal(1, await database.SecurityEvents.CountAsync(row => row.UserId == hr.User.Id && row.Code == "onboarding_started", cancellation));
+
+        async Task<Uri> VerifyOnboardingDocumentsAsync(Guid onboardingId)
+        {
+            var bytes = "%PDF-1.7\nclean onboarding fixture\n"u8.ToArray();
+            Authorize(client, other);
+            using var unrelated = await UploadAsync(other.User.Id);
+            Assert.Equal(HttpStatusCode.NotFound, unrelated.StatusCode);
+            Authorize(client, candidate);
+            using var uploaded = await UploadAsync(candidate.User.Id);
+            Assert.Equal(HttpStatusCode.Created, uploaded.StatusCode);
+            var metadata = await ReadAsync<DocumentMetadata>(uploaded, cancellation);
+            Assert.Equal((DocumentPurpose.Onboarding, onboardingId, DocumentScanStatus.Pending),
+                (metadata.Purpose, metadata.OnboardingId, metadata.ScanStatus));
+            var documentPath = Assert.IsType<Uri>(uploaded.Headers.Location);
+            using var myDocuments = await client.GetAsync("/api/v1/me/documents", cancellation);
+            Assert.Equal(metadata.Id, Assert.Single((await ReadAsync<PagedResult<DocumentMetadata>>(myDocuments, cancellation)).Items).Id);
+            var listPath = $"/api/v1/onboardings/{onboardingId}/documents";
+            Authorize(client, manager);
+            using var managerList = await client.GetAsync(listPath, cancellation);
+            Assert.Equal(HttpStatusCode.Forbidden, managerList.StatusCode);
+            Authorize(client, foreign);
+            using var foreignList = await client.GetAsync(listPath, cancellation);
+            Assert.Equal(HttpStatusCode.NotFound, foreignList.StatusCode);
+            using var foreignDocument = await client.GetAsync(documentPath, cancellation);
+            Assert.Equal(HttpStatusCode.NotFound, foreignDocument.StatusCode);
+            Authorize(client, hr);
+            using var hrList = await client.GetAsync(listPath, cancellation);
+            Assert.Equal(metadata.Id, Assert.Single((await ReadAsync<PagedResult<DocumentMetadata>>(hrList, cancellation)).Items).Id);
+            using var staffDelete = await client.DeleteAsync(documentPath, cancellation);
+            Assert.Equal(HttpStatusCode.NotFound, staffDelete.StatusCode);
+            using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
+            deadline.CancelAfter(TimeSpan.FromSeconds(15));
+            while (true)
+            {
+                using var download = await client.GetAsync($"{documentPath}/download", deadline.Token);
+                if (download.StatusCode == HttpStatusCode.OK)
+                {
+                    Assert.Equal(bytes, await download.Content.ReadAsByteArrayAsync(deadline.Token));
+                    break;
+                }
+
+                Assert.Equal(HttpStatusCode.Conflict, download.StatusCode);
+                await Task.Delay(TimeSpan.FromMilliseconds(100), deadline.Token);
+            }
+
+            Authorize(client, manager);
+            return documentPath;
+
+            async Task<HttpResponseMessage> UploadAsync(Guid ownerId)
+            {
+                using var content = new MultipartFormDataContent();
+                content.Add(new ByteArrayContent(bytes), "file", "onboarding.pdf");
+                content.Add(new StringContent(ownerId.ToString()), "ownerId");
+                content.Add(new StringContent("onboarding"), "purpose");
+                content.Add(new StringContent(onboardingId.ToString()), "onboardingId");
+                return await client.PostAsync("/api/v1/documents", content, cancellation);
+            }
+        }
 
         async Task<StaffOfferDetail> SendOfferAsync(DateTimeOffset? expiresAt, Guid? targetApplicationId = null)
         {

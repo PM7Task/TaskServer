@@ -4,7 +4,6 @@ using SmartHire.Application.Identity;
 using SmartHire.Application.Onboarding;
 using SmartHire.Domain.Applications;
 using SmartHire.Domain.Identity;
-using SmartHire.Domain.Offers;
 using SmartHire.Domain.Onboarding;
 using SmartHire.Infrastructure.Applications;
 using SmartHire.Infrastructure.Identity;
@@ -55,19 +54,7 @@ internal sealed class OnboardingQueries(SmartHireDbContext database, AuthPersist
             return new Result<PagedResult<CandidateOnboarding>>.Failure("forbidden");
         }
 
-        var owned = from row in Rows()
-                    join application in database.ApplicationsForCandidate(actor.UserId)
-                        on new { row.Onboarding.OrganizationId, Id = row.Onboarding.ApplicationId }
-                        equals new { application.OrganizationId, application.Id }
-                    join response in database.Set<StoredOfferResponse>()
-                        on new { row.Onboarding.OrganizationId, row.Onboarding.OfferId }
-                        equals new { response.OrganizationId, response.OfferId }
-                    join delivery in database.Set<StoredOfferDelivery>()
-                        on new { response.OrganizationId, response.OfferId, response.Revision }
-                        equals new { delivery.OrganizationId, delivery.OfferId, delivery.Revision }
-                    where response.Decision == OfferDecision.Accept && delivery.RecipientUserId == actor.UserId
-                    select row;
-        var rows = ApplyQuery(owned, query).Select(row => new CandidateOnboarding(row.Onboarding.Id,
+        var rows = ApplyQuery(Rows(database.OnboardingsForCandidate(actor.UserId)), query).Select(row => new CandidateOnboarding(row.Onboarding.Id,
             row.Onboarding.ApplicationId, row.Application.VacancyTitle, row.Onboarding.StartDate, row.Onboarding.Status, row.Onboarding.CreatedAt)
         {
             Contacts = row.Onboarding.Contacts.OrderBy(contact => contact.Position)
@@ -233,15 +220,10 @@ internal sealed class OnboardingQueries(SmartHireDbContext database, AuthPersist
             NoShowReason = row.Onboarding.NoShowReason
         });
 
-    private IQueryable<OnboardingRow> StaffRows(SessionActor actor)
-    {
-        var applications = database.ApplicationsForVacancies(database.VacanciesVisibleTo(actor));
-        return Rows().Where(row => applications.Any(application => application.OrganizationId == row.Onboarding.OrganizationId
-            && application.Id == row.Onboarding.ApplicationId));
-    }
+    private IQueryable<OnboardingRow> StaffRows(SessionActor actor) => Rows(database.OnboardingsForStaff(actor));
 
-    private IQueryable<OnboardingRow> Rows() =>
-        from onboarding in database.Set<Onboarding>().AsNoTracking().Include(row => row.Contacts)
+    private IQueryable<OnboardingRow> Rows(IQueryable<Onboarding> onboardings) =>
+        from onboarding in onboardings.Include(row => row.Contacts)
         join application in database.Set<CandidateApplication>().AsNoTracking()
             on new { onboarding.OrganizationId, Id = onboarding.ApplicationId } equals new { application.OrganizationId, application.Id }
         select new OnboardingRow { Onboarding = onboarding, Application = application };

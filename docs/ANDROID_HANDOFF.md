@@ -437,6 +437,10 @@ HR и администратор читают шаблоны своей орга
 
 Назначенный HR подтверждает фактический выход через `POST /api/v1/onboardings/{id}/start` с телом `{"version":5}`. Подтверждение доступно с даты планового выхода по календарю UTC, если отклик активен, а адаптация в статусе `ready` или `planned` с пустым чек-листом. Ответ 200 содержит карточку со статусом `started`, временем `startedAt` в UTC и новой версией. В той же транзакции отклик становится `hired`. Кандидат видит время и статус в `/me/onboarding` и новый этап в карточке и истории отклика. Ответ 409 содержит `version_conflict` или `invalid_transition`.
 
+Кандидат добавляет документ в свою открытую адаптацию через `POST /api/v1/documents`. В multipart-запросе передаются `file`, `purpose=onboarding`, собственный `ownerId` и `onboardingId` из `GET /api/v1/me/onboarding`. Ответ 201 включает назначение файла `purpose`, `onboardingId` и `scanStatus`. Проверка и предел 10 МиБ совпадают с резюме. В `GET /api/v1/me/documents` клиент может различать документы по `purpose`.
+
+Кандидат и назначенный HR используют `GET /api/v1/onboardings/{onboardingId}/documents` с `page` и `pageSize`. После результата `clean` скачивание доступно через `GET /api/v1/documents/{id}/download`. Ответ 409 означает, что файл ещё в карантине или заблокирован. Разрешение HR действует и после подтверждённого выхода. После невыхода или отмены файл остаётся доступен владельцу. Удалить его через `DELETE /api/v1/documents/{id}` может кандидат-владелец.
+
 ### Чек-лист адаптации
 
 Назначенные HR и руководитель читают `GET /api/v1/onboardings/{id}/tasks` с параметрами `page,pageSize,search,sort`. Доступны `createdAt` по умолчанию и `-createdAt`. HR создаёт задачу через `POST` на тот же путь с телом `{title,assigneeMembershipId,required,dueDate?}`. Ответ 201 содержит `id,assigneeMembershipId,title,required,dueDate,createdAt,completedAt,version`.

@@ -18,7 +18,7 @@ public sealed class DocumentsController(IDocuments documents) : ControllerBase
     [HttpPost]
     [Consumes("multipart/form-data")]
     [RequestSizeLimit(IDocuments.MaxFileSize + 16 * 1024)]
-    [RequestFormLimits(ValueLengthLimit = 1024, ValueCountLimit = 3)]
+    [RequestFormLimits(ValueLengthLimit = 1024, ValueCountLimit = 4)]
     [ProducesResponseType<DocumentMetadata>(StatusCodes.Status201Created)]
     [ProducesResponseType<ProblemDetails>(StatusCodes.Status400BadRequest)]
     [ProducesResponseType<ProblemDetails>(StatusCodes.Status403Forbidden)]
@@ -33,14 +33,15 @@ public sealed class DocumentsController(IDocuments documents) : ControllerBase
             return Unauthorized();
         }
 
-        if (form.Purpose != "resume" || Request.Form.Files.Count != 1)
+        if (form.Purpose is not ("resume" or "onboarding") || Request.Form.Files.Count != 1)
         {
             return ApiProblemDetails.ForCode(this, StatusCodes.Status400BadRequest, "invalid_input");
         }
 
         using var content = form.File.OpenReadStream();
-        var result = await documents.UploadAsync(actor, form.OwnerId!.Value, DocumentPurpose.Resume, form.File.FileName,
-            content, form.File.Length, cancellationToken);
+        var purpose = form.Purpose == "resume" ? DocumentPurpose.Resume : DocumentPurpose.Onboarding;
+        var result = await documents.UploadAsync(actor, form.OwnerId!.Value, purpose, form.File.FileName,
+            content, form.File.Length, cancellationToken, form.OnboardingId);
         return result is Result<DocumentMetadata>.Success success
             ? CreatedAtAction(nameof(Detail), new { success.Value.Id }, success.Value) : ToHttp(result);
     }
@@ -103,6 +104,17 @@ public sealed class DocumentsController(IDocuments documents) : ControllerBase
         return actor is null ? Unauthorized() : ToHttp(await documents.ListAsync(actor, page, cancellationToken));
     }
 
+    [HttpGet("/api/v1/onboardings/{onboardingId:guid}/documents")]
+    [ProducesResponseType<PagedResult<DocumentMetadata>>(StatusCodes.Status200OK)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status403Forbidden)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status404NotFound)]
+    public async Task<IActionResult> ForOnboarding(Guid onboardingId, [FromQuery] PageRequest page, CancellationToken cancellationToken)
+    {
+        var actor = JwtAccessTokens.GetActor(User);
+        return actor is null ? Unauthorized() : ToHttp(await documents.ListAsync(actor, page, cancellationToken, onboardingId));
+    }
+
     private IActionResult ToHttp<T>(Result<T> result)
     {
         if (result is Result<T>.Success success)
@@ -138,4 +150,7 @@ public sealed class UploadDocumentForm
     [Required]
     [FromForm(Name = "ownerId")]
     public Guid? OwnerId { get; init; }
+
+    [FromForm(Name = "onboardingId")]
+    public Guid? OnboardingId { get; init; }
 }

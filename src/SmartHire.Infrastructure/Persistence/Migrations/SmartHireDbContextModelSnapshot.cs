@@ -2252,6 +2252,14 @@ namespace SmartHire.Infrastructure.Persistence.Migrations
                         .HasColumnType("character varying(100)")
                         .HasColumnName("media_type");
 
+                    b.Property<Guid?>("OnboardingId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("onboarding_id");
+
+                    b.Property<Guid?>("OrganizationId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("organization_id");
+
                     b.Property<Guid>("OwnerId")
                         .HasColumnType("uuid")
                         .HasColumnName("owner_id");
@@ -2293,6 +2301,8 @@ namespace SmartHire.Infrastructure.Persistence.Migrations
                     b.HasIndex("StorageKey")
                         .IsUnique();
 
+                    b.HasIndex("OrganizationId", "OnboardingId");
+
                     b.HasIndex("ScanAttemptedAt", "CreatedAt")
                         .HasFilter("scan_status = 'Pending'");
 
@@ -2300,7 +2310,7 @@ namespace SmartHire.Infrastructure.Persistence.Migrations
 
                     b.ToTable("documents", null, t =>
                         {
-                            t.HasCheckConstraint("ck_documents_purpose", "purpose = 'Resume'");
+                            t.HasCheckConstraint("ck_documents_purpose", "(purpose = 'Resume' AND organization_id IS NULL AND onboarding_id IS NULL)\nOR (purpose = 'Onboarding' AND organization_id IS NOT NULL AND onboarding_id IS NOT NULL)");
 
                             t.HasCheckConstraint("ck_documents_scan_attempt", "scan_attempted_at IS NULL OR scan_attempted_at >= created_at");
 
@@ -4771,6 +4781,12 @@ namespace SmartHire.Infrastructure.Persistence.Migrations
                         .HasForeignKey("OwnerId")
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();
+
+                    b.HasOne("SmartHire.Domain.Onboarding.Onboarding", null)
+                        .WithMany()
+                        .HasForeignKey("OrganizationId", "OnboardingId")
+                        .HasPrincipalKey("OrganizationId", "Id")
+                        .OnDelete(DeleteBehavior.Restrict);
                 });
 
             modelBuilder.Entity("SmartHire.Infrastructure.Identity.AccountGrant", b =>

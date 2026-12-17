@@ -633,6 +633,16 @@ curl --fail --silent --show-error -H "Authorization: Bearer $candidate_token" "$
 curl --fail --silent --show-error -H "Authorization: Bearer $replacement_token" "$base/api/v1/onboardings/$accepted_onboarding" |
   jq -e --arg id "$accepted_onboarding" '.id == $id and .status == "planned" and .version == 1' >/dev/null
 printf 'Verified accepted-offer onboarding in candidate and recruiter views\n'
+onboarding_document="$(curl --fail --silent --show-error -H "Authorization: Bearer $candidate_token" \
+  -F "file=@$resume_dir/resume.pdf" -F "purpose=onboarding" -F "ownerId=$candidate_user" \
+  -F "onboardingId=$accepted_onboarding" "$base/api/v1/documents" |
+  jq -er --arg id "$accepted_onboarding" 'select(.purpose == "onboarding" and .onboardingId == $id and .scanStatus == "pending") | .id')"
+curl --fail --silent --show-error -H "Authorization: Bearer $replacement_token" \
+  "$base/api/v1/onboardings/$accepted_onboarding/documents" |
+  jq -e --arg id "$onboarding_document" '.items | any(.id == $id)' >/dev/null
+code="$(curl --silent --show-error --output /dev/null --write-out '%{http_code}' \
+  -H "Authorization: Bearer $manager_token" "$base/api/v1/documents/$onboarding_document")"
+test "$code" = 404
 checklist="$base/api/v1/onboardings/$accepted_onboarding/tasks"
 checklist_task="$(jq -nc --arg manager "$manager_membership" \
   '{title:"Check first-day access",assigneeMembershipId:$manager,required:true}' |
@@ -856,3 +866,15 @@ curl --fail --silent --show-error -H "Authorization: Bearer $candidate_token" "$
 curl --fail --silent --show-error -H "Authorization: Bearer $candidate_token" "$base/api/v1/applications/$interview_application/timeline" |
   jq -e '[.items[] | select(.canonicalStage == "hired")] | length == 1' >/dev/null
 printf 'Verified confirmed start and the hired application timeline\n'
+for _ in {1..90}; do
+  code="$(curl --silent --show-error --output "$resume_dir/download.pdf" --write-out '%{http_code}' \
+    -H "Authorization: Bearer $replacement_token" "$base/api/v1/documents/$onboarding_document/download")"
+  if [[ "$code" == "200" ]]; then
+    break
+  fi
+  test "$code" = 409
+  sleep 2
+done
+test "$code" = 200
+cmp "$resume_dir/resume.pdf" "$resume_dir/download.pdf"
+printf 'Verified protected download of a scanned onboarding document after start\n'
