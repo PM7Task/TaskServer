@@ -31,6 +31,25 @@ public sealed class OnboardingsController(IOnboardings onboardings) : Controller
     public async Task<IActionResult> Detail(Guid id, CancellationToken cancellationToken) =>
         JwtAccessTokens.GetActor(User) is { } actor ? this.ToHttpResult(await onboardings.GetAsync(actor, id, cancellationToken)) : Unauthorized();
 
+    [HttpPatch("{id:guid}")]
+    [RequestSizeLimit(16 * 1024)]
+    [ProducesResponseType<StaffOnboarding>(StatusCodes.Status200OK)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status404NotFound)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status409Conflict)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status413PayloadTooLarge)]
+    public async Task<IActionResult> Update(Guid id, UpdateOnboardingRequest request, CancellationToken cancellationToken)
+    {
+        if (JwtAccessTokens.GetActor(User) is not { } actor)
+        {
+            return Unauthorized();
+        }
+
+        var result = await onboardings.UpdateAsync(actor, id, request, cancellationToken);
+        return result is Result<StaffOnboarding>.Failure { Code: "invalid_transition" }
+            ? ApiProblemDetails.ForCode(this, StatusCodes.Status409Conflict, "invalid_transition")
+            : this.ToHttpResult(result);
+    }
+
     [HttpGet("/api/v1/me/onboarding")]
     [ProducesResponseType<PagedResult<CandidateOnboarding>>(StatusCodes.Status200OK)]
     public Task<IActionResult> Mine([FromQuery] OnboardingListQuery query, CancellationToken cancellationToken) =>

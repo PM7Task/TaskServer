@@ -4910,6 +4910,58 @@ public sealed class AccountWorkflowTests
         using var persistedTasks = await client.GetAsync(checklist, cancellation);
         Assert.Equal(4, (await ReadAsync<PagedResult<OnboardingTaskDetail>>(persistedTasks, cancellation)).Total);
 
+        var onboardingPath = $"/api/v1/onboardings/{onboarding.Id}";
+        var details = new UpdateOnboardingRequest(appliedChecklist.OnboardingVersion, start.AddDays(3),
+            [new(" Welcome Team ", "welcome@example.invalid", "+7 123 456"), new("First-day desk", null, "123")]);
+        using var invalidContact = await client.PatchAsJsonAsync(onboardingPath,
+            details with { Contacts = [new("Welcome Team", null, "...")] }, Json, cancellation);
+        Assert.Equal(HttpStatusCode.BadRequest, invalidContact.StatusCode);
+        using var updatedDetails = await client.PatchAsJsonAsync(onboardingPath, details, Json, cancellation);
+        var updatedOnboarding = await ReadAsync<StaffOnboarding>(updatedDetails, cancellation);
+        Assert.Equal(details.Version + 1, updatedOnboarding.Version);
+        Assert.Equal(details.StartDate, updatedOnboarding.StartDate);
+        Assert.Collection(updatedOnboarding.Contacts,
+            contact => Assert.Equal(new OnboardingContactResponse("Welcome Team", "welcome@example.invalid", "+7 123 456"), contact),
+            contact => Assert.Equal(new OnboardingContactResponse("First-day desk", null, "123"), contact));
+        using var staleDetails = await client.PatchAsJsonAsync(onboardingPath, details, Json, cancellation);
+        Assert.Equal(HttpStatusCode.Conflict, staleDetails.StatusCode);
+        Assert.Equal("version_conflict", (await staleDetails.Content.ReadFromJsonAsync<JsonElement>(cancellation)).GetProperty("code").GetString());
+        using var unchanged = await client.PatchAsJsonAsync(onboardingPath,
+            details with { Version = updatedOnboarding.Version }, Json, cancellation);
+        Assert.Equal(updatedOnboarding.Version, (await ReadAsync<StaffOnboarding>(unchanged, cancellation)).Version);
+        var dateOnly = new UpdateOnboardingRequest(updatedOnboarding.Version, start.AddDays(4));
+        using var updatedDate = await client.PatchAsJsonAsync(onboardingPath, dateOnly, Json, cancellation);
+        var latest = await ReadAsync<StaffOnboarding>(updatedDate, cancellation);
+        Assert.Equal(updatedOnboarding.Contacts, latest.Contacts);
+        using var listWithContacts = await client.GetAsync("/api/v1/onboardings", cancellation);
+        Assert.Equal(latest.Contacts, Assert.Single((await ReadAsync<PagedResult<StaffOnboarding>>(listWithContacts, cancellation)).Items).Contacts);
+        using var scheduledTasks = await client.GetAsync(checklist, cancellation);
+        Assert.Equal(start, Assert.Single((await ReadAsync<PagedResult<OnboardingTaskDetail>>(scheduledTasks, cancellation)).Items,
+            item => item.Id == task.Id).DueDate);
+        Authorize(client, manager);
+        using var managerEdit = await client.PatchAsJsonAsync(onboardingPath, dateOnly, Json, cancellation);
+        Assert.Equal(HttpStatusCode.Forbidden, managerEdit.StatusCode);
+        Authorize(client, foreign);
+        using var foreignEdit = await client.PatchAsJsonAsync(onboardingPath, dateOnly, Json, cancellation);
+        Assert.Equal(HttpStatusCode.NotFound, foreignEdit.StatusCode);
+        Authorize(client, other);
+        using var otherContacts = await client.GetAsync("/api/v1/me/onboarding", cancellation);
+        Assert.Empty((await ReadAsync<PagedResult<CandidateOnboarding>>(otherContacts, cancellation)).Items);
+        Authorize(client, candidate);
+        using var candidateEdit = await client.PatchAsJsonAsync(onboardingPath, dateOnly, Json, cancellation);
+        Assert.Equal(HttpStatusCode.Forbidden, candidateEdit.StatusCode);
+        using var myContacts = await client.GetAsync("/api/v1/me/onboarding", cancellation);
+        var myLatest = Assert.Single((await ReadAsync<PagedResult<CandidateOnboarding>>(myContacts, cancellation)).Items);
+        Assert.Equal(latest.StartDate, myLatest.StartDate);
+        Assert.Equal(latest.Contacts, myLatest.Contacts);
+        Authorize(client, hr);
+        using var cleared = await client.PatchAsJsonAsync(onboardingPath,
+            new UpdateOnboardingRequest(latest.Version, Contacts: []), Json, cancellation);
+        Assert.Empty((await ReadAsync<StaffOnboarding>(cleared, cancellation)).Contacts);
+        using var clearedDetails = await client.GetAsync(onboardingPath, cancellation);
+        Assert.Empty((await ReadAsync<StaffOnboarding>(clearedDetails, cancellation)).Contacts);
+        Assert.Equal(3, await database.SecurityEvents.CountAsync(row => row.UserId == hr.User.Id && row.Code == "onboarding_details_updated", cancellation));
+
         async Task<StaffOfferDetail> SendOfferAsync(DateTimeOffset? expiresAt)
         {
             var terms = new OfferTermsRequest(45_000_000, "KZT", "Employment conditions");

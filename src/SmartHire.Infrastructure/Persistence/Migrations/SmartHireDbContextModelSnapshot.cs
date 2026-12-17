@@ -1286,6 +1286,54 @@ namespace SmartHire.Infrastructure.Persistence.Migrations
                         });
                 });
 
+            modelBuilder.Entity("SmartHire.Domain.Onboarding.OnboardingContact", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uuid")
+                        .HasColumnName("id");
+
+                    b.Property<string>("Email")
+                        .HasMaxLength(254)
+                        .HasColumnType("character varying(254)")
+                        .HasColumnName("email");
+
+                    b.Property<string>("Name")
+                        .IsRequired()
+                        .HasMaxLength(160)
+                        .HasColumnType("character varying(160)")
+                        .HasColumnName("name");
+
+                    b.Property<Guid>("OnboardingId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("onboarding_id");
+
+                    b.Property<Guid>("OrganizationId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("organization_id");
+
+                    b.Property<string>("Phone")
+                        .HasMaxLength(40)
+                        .HasColumnType("character varying(40)")
+                        .HasColumnName("phone");
+
+                    b.Property<int>("Position")
+                        .HasColumnType("integer")
+                        .HasColumnName("position");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("OrganizationId", "OnboardingId", "Position");
+
+                    b.ToTable("onboarding_contacts", null, t =>
+                        {
+                            t.HasCheckConstraint("ck_onboarding_contacts_channel", "email IS NOT NULL OR phone IS NOT NULL");
+
+                            t.HasCheckConstraint("ck_onboarding_contacts_name", "btrim(name) <> ''");
+
+                            t.HasCheckConstraint("ck_onboarding_contacts_position", "position BETWEEN 0 AND 4");
+                        });
+                });
+
             modelBuilder.Entity("SmartHire.Domain.Onboarding.OnboardingTask", b =>
                 {
                     b.Property<Guid>("Id")
@@ -4428,6 +4476,16 @@ namespace SmartHire.Infrastructure.Persistence.Migrations
                         .IsRequired();
                 });
 
+            modelBuilder.Entity("SmartHire.Domain.Onboarding.OnboardingContact", b =>
+                {
+                    b.HasOne("SmartHire.Domain.Onboarding.Onboarding", null)
+                        .WithMany("Contacts")
+                        .HasForeignKey("OrganizationId", "OnboardingId")
+                        .HasPrincipalKey("OrganizationId", "Id")
+                        .OnDelete(DeleteBehavior.ClientCascade)
+                        .IsRequired();
+                });
+
             modelBuilder.Entity("SmartHire.Domain.Onboarding.OnboardingTask", b =>
                 {
                     b.HasOne("SmartHire.Domain.Organizations.Membership", null)
@@ -5278,6 +5336,11 @@ namespace SmartHire.Infrastructure.Persistence.Migrations
                         .HasForeignKey("VacancyId")
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();
+                });
+
+            modelBuilder.Entity("SmartHire.Domain.Onboarding.Onboarding", b =>
+                {
+                    b.Navigation("Contacts");
                 });
 
             modelBuilder.Entity("SmartHire.Infrastructure.Communications.StoredApplicationComment", b =>

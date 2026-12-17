@@ -659,6 +659,17 @@ jq -nc --arg template "$onboarding_template" --argjson version "$onboarding_vers
   jq -e --arg manager "$manager_membership" --argjson version "$onboarding_version" \
     '.templateVersion == 1 and .onboardingVersion == ($version + 1) and (.tasks | length == 1) and .tasks[0].assigneeMembershipId == $manager' >/dev/null
 printf 'Verified onboarding template application and task ownership\n'
+new_start="$(date -u -d '+14 days' +%F)"
+jq -nc --arg start "$new_start" --argjson version "$onboarding_version" \
+  '{version:($version + 1),startDate:$start,contacts:[{name:"Welcome Team",email:"welcome@example.invalid"}]}' |
+  curl --fail --silent --show-error -H "Authorization: Bearer $replacement_token" -H 'Content-Type: application/json' \
+    --request PATCH --data-binary @- "$base/api/v1/onboardings/$accepted_onboarding" |
+  jq -e --arg start "$new_start" --argjson version "$onboarding_version" \
+    '.startDate == $start and .version == ($version + 2) and .contacts[0].email == "welcome@example.invalid"' >/dev/null
+curl --fail --silent --show-error -H "Authorization: Bearer $candidate_token" "$base/api/v1/me/onboarding?status=ready" |
+  jq -e --arg id "$accepted_onboarding" --arg start "$new_start" \
+    '.items | any(.id == $id and .startDate == $start and .contacts[0].name == "Welcome Team")' >/dev/null
+printf 'Verified updated onboarding start date and contacts in the candidate view\n'
 test "$(accept_offer)" = "$offer_receipt"
 code="$(curl --silent --show-error -H "Authorization: Bearer $replacement_token" -H 'Content-Type: application/json' \
   --data-binary '{"version":13,"reason":"Synthetic late withdrawal"}' --output /dev/null --write-out '%{http_code}' "$offer_path/withdraw")"

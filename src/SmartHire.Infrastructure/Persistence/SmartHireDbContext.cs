@@ -41,6 +41,7 @@ public sealed class SmartHireDbContext(DbContextOptions<SmartHireDbContext> opti
         builder.ApplyConfiguration(new OfferDeliveryConfiguration());
         OfferResponseConfiguration.Apply(builder);
         builder.ApplyConfiguration(new OnboardingChecklistConfiguration());
+        builder.ApplyConfiguration(new OnboardingContactConfiguration());
         OnboardingTemplateConfiguration.Apply(builder);
         builder.ApplyConfiguration(new DocumentConfiguration());
         builder.ApplyConfiguration(new DocumentEventConfiguration());
