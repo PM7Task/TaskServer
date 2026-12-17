@@ -659,7 +659,7 @@ jq -nc --arg template "$onboarding_template" --argjson version "$onboarding_vers
   jq -e --arg manager "$manager_membership" --argjson version "$onboarding_version" \
     '.templateVersion == 1 and .onboardingVersion == ($version + 1) and (.tasks | length == 1) and .tasks[0].assigneeMembershipId == $manager' >/dev/null
 printf 'Verified onboarding template application and task ownership\n'
-new_start="$(date -u -d '+14 days' +%F)"
+new_start="$(date -u -d "$offer_start_date + 2 days" +%F)"
 jq -nc --arg start "$new_start" --argjson version "$onboarding_version" \
   '{version:($version + 1),startDate:$start,contacts:[{name:"Welcome Team",email:"welcome@example.invalid"}]}' |
   curl --fail --silent --show-error -H "Authorization: Bearer $replacement_token" -H 'Content-Type: application/json' \
