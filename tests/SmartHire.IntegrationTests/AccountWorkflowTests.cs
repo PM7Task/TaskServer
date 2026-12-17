@@ -4959,8 +4959,51 @@ public sealed class AccountWorkflowTests
             new UpdateOnboardingRequest(latest.Version, Contacts: []), Json, cancellation);
         Assert.Empty((await ReadAsync<StaffOnboarding>(cleared, cancellation)).Contacts);
         using var clearedDetails = await client.GetAsync(onboardingPath, cancellation);
-        Assert.Empty((await ReadAsync<StaffOnboarding>(clearedDetails, cancellation)).Contacts);
+        var clearedCard = await ReadAsync<StaffOnboarding>(clearedDetails, cancellation);
+        Assert.Empty(clearedCard.Contacts);
         Assert.Equal(3, await database.SecurityEvents.CountAsync(row => row.UserId == hr.User.Id && row.Code == "onboarding_details_updated", cancellation));
+
+        var noShowPath = $"{onboardingPath}/no-show";
+        const string noShowReason = "The candidate did not arrive";
+        var noShow = new OnboardingNoShowRequest(clearedCard.Version, $" {noShowReason} ");
+        using var missingReason = await client.PostAsJsonAsync(noShowPath, noShow with { Reason = " " }, Json, cancellation);
+        Assert.Equal(HttpStatusCode.BadRequest, missingReason.StatusCode);
+        Authorize(client, manager);
+        using var forbiddenNoShow = await client.PostAsJsonAsync(noShowPath, noShow, Json, cancellation);
+        Assert.Equal(HttpStatusCode.Forbidden, forbiddenNoShow.StatusCode);
+        Authorize(client, foreign);
+        using var hiddenNoShow = await client.PostAsJsonAsync(noShowPath, noShow, Json, cancellation);
+        Assert.Equal(HttpStatusCode.NotFound, hiddenNoShow.StatusCode);
+        Authorize(client, hr);
+        using var staleNoShow = await client.PostAsJsonAsync(noShowPath, noShow with { Version = noShow.Version - 1 }, Json, cancellation);
+        Assert.Equal("version_conflict", (await staleNoShow.Content.ReadFromJsonAsync<JsonElement>(cancellation)).GetProperty("code").GetString());
+        using var earlyNoShow = await client.PostAsJsonAsync(noShowPath, noShow, Json, cancellation);
+        Assert.Equal(HttpStatusCode.Conflict, earlyNoShow.StatusCode);
+        using var dateCorrection = await client.PatchAsJsonAsync(onboardingPath,
+            new UpdateOnboardingRequest(noShow.Version, DateOnly.FromDateTime(clock.GetUtcNow().UtcDateTime)), Json, cancellation);
+        noShow = noShow with { Version = (await ReadAsync<StaffOnboarding>(dateCorrection, cancellation)).Version };
+        using var recordedNoShow = await client.PostAsJsonAsync(noShowPath, noShow, Json, cancellation);
+        var closed = await ReadAsync<StaffOnboarding>(recordedNoShow, cancellation);
+        Assert.Equal((OnboardingStatus.NoShow, noShowReason, noShow.Version + 1), (closed.Status, closed.NoShowReason, closed.Version));
+        Assert.NotNull(closed.NoShowAt);
+        using var repeatedNoShow = await client.PostAsJsonAsync(noShowPath, noShow with { Version = closed.Version }, Json, cancellation);
+        Assert.Equal(HttpStatusCode.Conflict, repeatedNoShow.StatusCode);
+        Assert.Equal("invalid_transition", (await repeatedNoShow.Content.ReadFromJsonAsync<JsonElement>(cancellation)).GetProperty("code").GetString());
+        using var closedEdit = await client.PatchAsJsonAsync(onboardingPath, dateOnly with { Version = closed.Version }, Json, cancellation);
+        Assert.Equal(HttpStatusCode.Conflict, closedEdit.StatusCode);
+        using var closedChecklist = await client.PostAsJsonAsync(checklist, request, Json, cancellation);
+        Assert.Equal(HttpStatusCode.Conflict, closedChecklist.StatusCode);
+        Authorize(client, manager);
+        using var closedCard = await client.GetAsync(onboardingPath, cancellation);
+        Assert.Equal(noShowReason, (await ReadAsync<StaffOnboarding>(closedCard, cancellation)).NoShowReason);
+        Authorize(client, candidate);
+        using var myClosed = await client.GetAsync("/api/v1/me/onboarding?status=noShow", cancellation);
+        Assert.Equal(OnboardingStatus.NoShow,
+            Assert.Single((await ReadAsync<PagedResult<CandidateOnboarding>>(myClosed, cancellation)).Items).Status);
+        Assert.DoesNotContain("noShowReason", await myClosed.Content.ReadAsStringAsync(cancellation), StringComparison.Ordinal);
+        using var unchangedApplication = await client.GetAsync($"/api/v1/applications/{application.Id}", cancellation);
+        Assert.Equal(ApplicationStage.New, (await ReadAsync<CandidateApplicationDetail>(unchangedApplication, cancellation)).CanonicalStage);
+        Assert.Equal(1, await database.SecurityEvents.CountAsync(row => row.UserId == hr.User.Id && row.Code == "onboarding_no_show", cancellation));
 
         async Task<StaffOfferDetail> SendOfferAsync(DateTimeOffset? expiresAt)
         {

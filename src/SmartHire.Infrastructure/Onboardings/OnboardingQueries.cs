@@ -13,7 +13,7 @@ using SmartHire.Infrastructure.Vacancies;
 
 namespace SmartHire.Infrastructure.Onboardings;
 
-internal sealed class OnboardingQueries(SmartHireDbContext database, AuthPersistence audit) : IOnboardings
+internal sealed class OnboardingQueries(SmartHireDbContext database, AuthPersistence audit, TimeProvider clock) : IOnboardings
 {
     public async Task<Result<PagedResult<StaffOnboarding>>> ListAsync(SessionActor actor, OnboardingQuery query,
         CancellationToken cancellationToken)
@@ -28,7 +28,9 @@ internal sealed class OnboardingQueries(SmartHireDbContext database, AuthPersist
             row.Onboarding.Version, row.Onboarding.CreatedAt)
         {
             Contacts = row.Onboarding.Contacts.OrderBy(contact => contact.Position)
-                .Select(contact => new OnboardingContactResponse(contact.Name, contact.Email, contact.Phone)).ToArray()
+                .Select(contact => new OnboardingContactResponse(contact.Name, contact.Email, contact.Phone)).ToArray(),
+            NoShowAt = row.Onboarding.NoShowAt,
+            NoShowReason = row.Onboarding.NoShowReason
         });
         return new Result<PagedResult<StaffOnboarding>>.Success(await DatabasePaging.ReadAsync(rows, query.Page, cancellationToken));
     }
@@ -92,6 +94,54 @@ internal sealed class OnboardingQueries(SmartHireDbContext database, AuthPersist
 
         var contacts = request.Contacts?.Select(contact =>
             new OnboardingContactDetails(contact.Name.Trim(), Normalize(contact.Email), Normalize(contact.Phone))).ToArray();
+        return await WriteAsync(actor, id, request.Version, "onboarding_details_updated", onboarding =>
+        {
+            var changedContacts = contacts;
+            if (changedContacts is not null && onboarding.Contacts.OrderBy(contact => contact.Position)
+                .Select(contact => new OnboardingContactDetails(contact.Name, contact.Email, contact.Phone)).SequenceEqual(changedContacts))
+            {
+                changedContacts = null;
+            }
+
+            if ((request.StartDate is null || onboarding.StartDate == request.StartDate) && changedContacts is null)
+            {
+                return null;
+            }
+
+            onboarding.UpdateDetails(request.StartDate, changedContacts);
+            return null;
+        }, cancellationToken);
+    }
+
+    public async Task<Result<StaffOnboarding>> NoShowAsync(SessionActor actor, Guid id, OnboardingNoShowRequest request,
+        CancellationToken cancellationToken)
+    {
+        if (actor.Role != UserRole.Hr || !actor.CanReadVacancies())
+        {
+            return new Result<StaffOnboarding>.Failure("forbidden");
+        }
+
+        if (string.IsNullOrWhiteSpace(request.Reason) || request.Reason.Length > 1000 || request.Reason.Contains('\0'))
+        {
+            return new Result<StaffOnboarding>.Failure("invalid_input");
+        }
+
+        return await WriteAsync(actor, id, request.Version, "onboarding_no_show", onboarding =>
+        {
+            var now = clock.SubmissionTime();
+            if (onboarding.StartDate > DateOnly.FromDateTime(now.UtcDateTime))
+            {
+                return "invalid_transition";
+            }
+
+            onboarding.RecordNoShow(request.Reason.Trim(), now);
+            return null;
+        }, cancellationToken);
+    }
+
+    private async Task<Result<StaffOnboarding>> WriteAsync(SessionActor actor, Guid id, int version, string auditCode,
+        Func<Onboarding, string?> change, CancellationToken cancellationToken)
+    {
         var organization = actor.OrganizationId!.Value;
         await using var transaction = await database.Database.BeginTransactionAsync(cancellationToken);
         if (await database.LockOrganizationAsync(organization, cancellationToken) is null
@@ -106,7 +156,7 @@ internal sealed class OnboardingQueries(SmartHireDbContext database, AuthPersist
             return new Result<StaffOnboarding>.Failure("not_found");
         }
 
-        if (row.Onboarding.Version != request.Version)
+        if (row.Onboarding.Version != version)
         {
             return new Result<StaffOnboarding>.Failure("version_conflict");
         }
@@ -116,18 +166,16 @@ internal sealed class OnboardingQueries(SmartHireDbContext database, AuthPersist
             return new Result<StaffOnboarding>.Failure("invalid_transition");
         }
 
-        if (contacts is not null && row.Onboarding.Contacts.OrderBy(contact => contact.Position)
-            .Select(contact => new OnboardingContactDetails(contact.Name, contact.Email, contact.Phone)).SequenceEqual(contacts))
+        if (change(row.Onboarding) is { } error)
         {
-            contacts = null;
+            return new Result<StaffOnboarding>.Failure(error);
         }
 
-        if ((request.StartDate is not null && row.Onboarding.StartDate != request.StartDate) || contacts is not null)
+        if (row.Onboarding.Version != version)
         {
-            row.Onboarding.UpdateDetails(request.StartDate, contacts);
             try
             {
-                await audit.RecordAsync("onboarding_details_updated", true, cancellationToken, actor.UserId, actor.SessionId, organization);
+                await audit.RecordAsync(auditCode, true, cancellationToken, actor.UserId, actor.SessionId, organization);
                 await transaction.CommitAsync(cancellationToken);
             }
             catch (DbUpdateConcurrencyException)
@@ -146,7 +194,9 @@ internal sealed class OnboardingQueries(SmartHireDbContext database, AuthPersist
             row.Onboarding.Status, row.Onboarding.Version, row.Onboarding.CreatedAt)
         {
             Contacts = row.Onboarding.Contacts.OrderBy(contact => contact.Position)
-                .Select(contact => new OnboardingContactResponse(contact.Name, contact.Email, contact.Phone)).ToArray()
+                .Select(contact => new OnboardingContactResponse(contact.Name, contact.Email, contact.Phone)).ToArray(),
+            NoShowAt = row.Onboarding.NoShowAt,
+            NoShowReason = row.Onboarding.NoShowReason
         });
 
     private IQueryable<OnboardingRow> StaffRows(SessionActor actor)

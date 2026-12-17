@@ -10,6 +10,8 @@ public sealed class Onboarding(Guid id, Guid organizationId, Guid offerId, Guid 
     public Guid ApplicationId { get; private set; } = applicationId;
     public DateOnly StartDate { get; private set; } = startDate;
     public DateTimeOffset CreatedAt { get; private set; } = createdAt;
+    public DateTimeOffset? NoShowAt { get; private set; }
+    public string? NoShowReason { get; private set; }
     public OnboardingStatus Status { get; private set; } = OnboardingStatus.Planned;
     public int Version { get; private set; } = 1;
     public IReadOnlyList<OnboardingContact> Contacts => contacts;
@@ -45,6 +47,20 @@ public sealed class Onboarding(Guid id, Guid organizationId, Guid offerId, Guid 
             }
         }
 
+        Version = checked(Version + 1);
+    }
+
+    public void RecordNoShow(string reason, DateTimeOffset now)
+    {
+        if (!CanEditChecklist)
+        {
+            throw new InvalidOperationException("The onboarding is closed.");
+        }
+
+        ArgumentException.ThrowIfNullOrWhiteSpace(reason);
+        NoShowReason = reason;
+        NoShowAt = now >= CreatedAt ? now : CreatedAt;
+        Status = OnboardingStatus.NoShow;
         Version = checked(Version + 1);
     }
 }

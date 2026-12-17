@@ -1244,6 +1244,15 @@ namespace SmartHire.Infrastructure.Persistence.Migrations
                         .HasColumnType("timestamp with time zone")
                         .HasColumnName("created_at");
 
+                    b.Property<DateTimeOffset?>("NoShowAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("no_show_at");
+
+                    b.Property<string>("NoShowReason")
+                        .HasMaxLength(1000)
+                        .HasColumnType("character varying(1000)")
+                        .HasColumnName("no_show_reason");
+
                     b.Property<Guid>("OfferId")
                         .HasColumnType("uuid")
                         .HasColumnName("offer_id");
@@ -1280,6 +1289,8 @@ namespace SmartHire.Infrastructure.Persistence.Migrations
 
                     b.ToTable("onboardings", null, t =>
                         {
+                            t.HasCheckConstraint("ck_onboarding_no_show", "(status = 'NoShow' AND no_show_at IS NOT NULL AND no_show_at >= created_at\n    AND no_show_reason IS NOT NULL AND btrim(no_show_reason) <> '')\nOR (status <> 'NoShow' AND no_show_at IS NULL AND no_show_reason IS NULL)");
+
                             t.HasCheckConstraint("ck_onboarding_status", "status IN ('Planned', 'InProgress', 'Ready', 'Started', 'NoShow', 'Cancelled')");
 
                             t.HasCheckConstraint("ck_onboarding_version", "version >= 1");

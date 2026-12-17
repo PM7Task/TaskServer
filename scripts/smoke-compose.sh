@@ -670,6 +670,20 @@ curl --fail --silent --show-error -H "Authorization: Bearer $candidate_token" "$
   jq -e --arg id "$accepted_onboarding" --arg start "$new_start" \
     '.items | any(.id == $id and .startDate == $start and .contacts[0].name == "Welcome Team")' >/dev/null
 printf 'Verified updated onboarding start date and contacts in the candidate view\n'
+onboarding_path="$base/api/v1/onboardings/$accepted_onboarding"
+no_show_version="$(jq -nc --arg today "$(date -u +%F)" --argjson version "$onboarding_version" \
+  '{version:($version + 2),startDate:$today}' |
+  curl --fail --silent --show-error -H "Authorization: Bearer $replacement_token" -H 'Content-Type: application/json' \
+    --request PATCH --data-binary @- "$onboarding_path" | jq -er '.version')"
+jq -nc --argjson version "$no_show_version" '{version:$version,reason:"Synthetic missed start"}' |
+  curl --fail --silent --show-error -H "Authorization: Bearer $replacement_token" -H 'Content-Type: application/json' \
+    --data-binary @- "$onboarding_path/no-show" |
+  jq -e --argjson version "$no_show_version" \
+    '.status == "noShow" and .version == ($version + 1) and .noShowAt != null and .noShowReason == "Synthetic missed start"' >/dev/null
+curl --fail --silent --show-error -H "Authorization: Bearer $candidate_token" "$base/api/v1/me/onboarding?status=noShow" |
+  jq -e --arg id "$accepted_onboarding" \
+    '.items | any(.id == $id and .status == "noShow" and (has("noShowReason") | not))' >/dev/null
+printf 'Verified onboarding no-show and candidate status\n'
 test "$(accept_offer)" = "$offer_receipt"
 code="$(curl --silent --show-error -H "Authorization: Bearer $replacement_token" -H 'Content-Type: application/json' \
   --data-binary '{"version":13,"reason":"Synthetic late withdrawal"}' --output /dev/null --write-out '%{http_code}' "$offer_path/withdraw")"

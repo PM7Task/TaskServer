@@ -37,23 +37,35 @@ public sealed class OnboardingsController(IOnboardings onboardings) : Controller
     [ProducesResponseType<ProblemDetails>(StatusCodes.Status404NotFound)]
     [ProducesResponseType<ProblemDetails>(StatusCodes.Status409Conflict)]
     [ProducesResponseType<ProblemDetails>(StatusCodes.Status413PayloadTooLarge)]
-    public async Task<IActionResult> Update(Guid id, UpdateOnboardingRequest request, CancellationToken cancellationToken)
+    public Task<IActionResult> Update(Guid id, UpdateOnboardingRequest request, CancellationToken cancellationToken) =>
+        WriteAsync(actor => onboardings.UpdateAsync(actor, id, request, cancellationToken));
+
+    [HttpPost("{id:guid}/no-show")]
+    [RequestSizeLimit(8 * 1024)]
+    [ProducesResponseType<StaffOnboarding>(StatusCodes.Status200OK)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status404NotFound)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status409Conflict)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status413PayloadTooLarge)]
+    public Task<IActionResult> NoShow(Guid id, OnboardingNoShowRequest request, CancellationToken cancellationToken) =>
+        WriteAsync(actor => onboardings.NoShowAsync(actor, id, request, cancellationToken));
+
+    [HttpGet("/api/v1/me/onboarding")]
+    [ProducesResponseType<PagedResult<CandidateOnboarding>>(StatusCodes.Status200OK)]
+    public Task<IActionResult> Mine([FromQuery] OnboardingListQuery query, CancellationToken cancellationToken) =>
+        ReadPageAsync(query, (actor, page) => onboardings.MineAsync(actor, page, cancellationToken));
+
+    private async Task<IActionResult> WriteAsync(Func<SessionActor, Task<Result<StaffOnboarding>>> write)
     {
         if (JwtAccessTokens.GetActor(User) is not { } actor)
         {
             return Unauthorized();
         }
 
-        var result = await onboardings.UpdateAsync(actor, id, request, cancellationToken);
+        var result = await write(actor);
         return result is Result<StaffOnboarding>.Failure { Code: "invalid_transition" }
             ? ApiProblemDetails.ForCode(this, StatusCodes.Status409Conflict, "invalid_transition")
             : this.ToHttpResult(result);
     }
-
-    [HttpGet("/api/v1/me/onboarding")]
-    [ProducesResponseType<PagedResult<CandidateOnboarding>>(StatusCodes.Status200OK)]
-    public Task<IActionResult> Mine([FromQuery] OnboardingListQuery query, CancellationToken cancellationToken) =>
-        ReadPageAsync(query, (actor, page) => onboardings.MineAsync(actor, page, cancellationToken));
 
     private async Task<IActionResult> ReadPageAsync<T>(OnboardingListQuery query,
         Func<SessionActor, OnboardingQuery, Task<Result<PagedResult<T>>>> read)
