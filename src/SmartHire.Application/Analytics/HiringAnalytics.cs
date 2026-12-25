@@ -12,7 +12,16 @@ public sealed record AnalyticsStage(ApplicationStage Stage, long Reached, long? 
 
 public sealed record AnalyticsFunnel(AnalyticsFilter Filter, long Applications, IReadOnlyList<AnalyticsStage> Stages, long Rejected, long Withdrawn);
 
+public sealed record AnalyticsSourceCost(string Currency, decimal CostMinor, long Applications, long Hired,
+    decimal CostPerApplicationMinor, decimal? CostPerHireMinor);
+
+public sealed record AnalyticsSource(Guid? SourceId, string? SourceCode, long Applications, long Hired, decimal HireRate,
+    long ApplicationsWithoutCost, long HiresWithoutCost, IReadOnlyList<AnalyticsSourceCost>? Costs);
+
+public sealed record AnalyticsSources(AnalyticsFilter Filter, IReadOnlyList<AnalyticsSource> Sources);
+
 public interface IHiringAnalytics
 {
     Task<Result<AnalyticsFunnel>> ReadFunnelAsync(SessionActor actor, AnalyticsFilter filter, CancellationToken cancellationToken);
+    Task<Result<AnalyticsSources>> ReadSourcesAsync(SessionActor actor, AnalyticsFilter filter, CancellationToken cancellationToken);
 }

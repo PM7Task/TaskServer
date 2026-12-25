@@ -4750,8 +4750,13 @@ public sealed class AccountWorkflowTests
             new RegisterRequest("other-response@example.invalid", password, "Another candidate"), Json, cancellation);
         var other = await ReadAsync<AuthResponse>(registration, cancellation);
         var vacancy = await CreatePublishedVacancyAsync(client, hr, manager, cancellation);
+        var publicationsPath = $"/api/v1/vacancies/{vacancy.Id}/publications";
+        Authorize(client, hr);
+        using var usdPublication = await client.PostAsJsonAsync(publicationsPath,
+            new CreateVacancyPublicationRequest("job-board", "https://example.invalid/usd", new PublicationCost(2000, "USD")), Json, cancellation);
+        var usd = await ReadAsync<VacancyPublicationSummary>(usdPublication, cancellation);
         Authorize(client, candidate);
-        using var applied = await SubmitApplicationAsync(client, new ApplyForVacancyRequest(vacancy.Id), Guid.NewGuid(), cancellation);
+        using var applied = await SubmitApplicationAsync(client, new ApplyForVacancyRequest(vacancy.Id, usd.Id), Guid.NewGuid(), cancellation);
         var application = await ReadAsync<CandidateApplicationDetail>(applied, cancellation);
         var start = DateOnly.FromDateTime(clock.GetUtcNow().UtcDateTime).AddDays(7);
         await using var scope = factory.Services.CreateAsyncScope();
@@ -5028,8 +5033,14 @@ public sealed class AccountWorkflowTests
         using var assignPipeline = await client.PatchAsJsonAsync($"/api/v1/vacancies/{vacancy.Id}/pipeline",
             new AssignVacancyPipelineRequest(0, hiringPipeline.Id, 1), Json, cancellation);
         Assert.Equal(HttpStatusCode.OK, assignPipeline.StatusCode);
+        using var endUsd = await client.PatchAsJsonAsync($"{publicationsPath}/{usd.Id}",
+            new ReviseVacancyPublicationRequest(usd.Version, End: true), Json, cancellation);
+        Assert.Equal(HttpStatusCode.OK, endUsd.StatusCode);
+        using var kztPublication = await client.PostAsJsonAsync(publicationsPath,
+            new CreateVacancyPublicationRequest("job-board", "https://example.invalid/kzt", new PublicationCost(5000, "KZT")), Json, cancellation);
+        var kzt = await ReadAsync<VacancyPublicationSummary>(kztPublication, cancellation);
         Authorize(client, other);
-        using var otherSubmission = await SubmitApplicationAsync(client, new ApplyForVacancyRequest(vacancy.Id), Guid.NewGuid(), cancellation);
+        using var otherSubmission = await SubmitApplicationAsync(client, new ApplyForVacancyRequest(vacancy.Id, kzt.Id), Guid.NewGuid(), cancellation);
         var applicant = await ReadAsync<CandidateApplicationDetail>(otherSubmission, cancellation);
         var applicantPath = $"/api/v1/applications/{applicant.Id}";
         Authorize(client, hr);
@@ -5092,6 +5103,25 @@ public sealed class AccountWorkflowTests
         using var overviewResponse = await client.GetAsync($"{analyticsPath}/overview?{scopeQuery}", cancellation);
         var overview = await ReadAsync<AnalyticsOverview>(overviewResponse, cancellation);
         Assert.Equal((2L, 1L, 0.5m), (overview.Applications, overview.Hired, overview.HireRate!.Value));
+        using var sourceResponse = await client.GetAsync($"{analyticsPath}/sources?{scopeQuery}", cancellation);
+        var bySource = Assert.Single((await ReadAsync<AnalyticsSources>(sourceResponse, cancellation)).Sources);
+        Assert.Equal(("job-board", 2L, 1L, 0.5m), (bySource.SourceCode, bySource.Applications, bySource.Hired, bySource.HireRate));
+        Assert.Equal(0, bySource.ApplicationsWithoutCost);
+        Assert.NotNull(bySource.Costs);
+        Assert.Collection(bySource.Costs,
+            cost => Assert.Equal(new AnalyticsSourceCost("KZT", 5000, 1, 1, 5000, 5000), cost),
+            cost => Assert.Equal(new AnalyticsSourceCost("USD", 2000, 1, 0, 2000, null), cost));
+        using var byId = await client.GetAsync($"{analyticsPath}/sources?{scopeQuery}&sourceId={bySource.SourceId}", cancellation);
+        var filtered = Assert.Single((await ReadAsync<AnalyticsSources>(byId, cancellation)).Sources);
+        Assert.Equal(bySource.Costs, filtered.Costs);
+        using var clearCost = await client.PatchAsJsonAsync($"{publicationsPath}/{kzt.Id}",
+            new ReviseVacancyPublicationRequest(kzt.Version, Cost: new PublicationCost(null, null)), Json, cancellation);
+        Assert.Equal(HttpStatusCode.OK, clearCost.StatusCode);
+        using var incompleteCosts = await client.GetAsync($"{analyticsPath}/sources?{scopeQuery}", cancellation);
+        var partiallyPriced = Assert.Single((await ReadAsync<AnalyticsSources>(incompleteCosts, cancellation)).Sources);
+        Assert.Equal((1L, 1L), (partiallyPriced.ApplicationsWithoutCost, partiallyPriced.HiresWithoutCost));
+        Assert.NotNull(partiallyPriced.Costs);
+        Assert.Equal("USD", Assert.Single(partiallyPriced.Costs).Currency);
         Authorize(client, manager);
         using var funnelResponse = await client.GetAsync($"{analyticsPath}/funnel?{scopeQuery}", cancellation);
         var funnel = await ReadAsync<AnalyticsFunnel>(funnelResponse, cancellation);
@@ -5111,6 +5141,8 @@ public sealed class AccountWorkflowTests
         Authorize(client, foreign);
         using var hiddenAnalytics = await client.GetAsync($"{analyticsPath}/overview?{scopeQuery}", cancellation);
         Assert.Equal(0, (await ReadAsync<AnalyticsOverview>(hiddenAnalytics, cancellation)).Applications);
+        using var hiddenSources = await client.GetAsync($"{analyticsPath}/sources?{scopeQuery}", cancellation);
+        Assert.Empty((await ReadAsync<AnalyticsSources>(hiddenSources, cancellation)).Sources);
 
         async Task<Uri> VerifyOnboardingDocumentsAsync(Guid onboardingId)
         {

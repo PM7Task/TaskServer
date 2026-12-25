@@ -561,7 +561,10 @@ SQL
 done
 test "$outbox_ready" = true
 
-interview_application="$(jq -nc --arg vacancy "$vacancy_id" '{vacancyId:$vacancy}' |
+hire_publication="$(curl --fail --silent --show-error -H "Authorization: Bearer $replacement_token" -H 'Content-Type: application/json' \
+  --data-binary '{"source":"job-board","url":"https://example.invalid/hiring","cost":{"amountMinor":5000,"currency":"KZT"}}' \
+  "$base/api/v1/vacancies/$vacancy_id/publications" | jq -er '.id')"
+interview_application="$(jq -nc --arg vacancy "$vacancy_id" --arg publication "$hire_publication" '{vacancyId:$vacancy,publicationId:$publication}' |
   curl --fail --silent --show-error -H "Authorization: Bearer $candidate_token" \
     -H "Idempotency-Key: $(cat /proc/sys/kernel/random/uuid)" -H 'Content-Type: application/json' \
     --data-binary @- "$base/api/v1/applications" | jq -er '.id')"
@@ -891,3 +894,10 @@ for report in overview funnel; do
   fi
 done
 printf 'Verified HTTP hiring overview and funnel against the confirmed hire\n'
+curl --fail --silent --show-error --get -H "Authorization: Bearer $replacement_token" \
+  --data-urlencode "from=$analytics_from" --data-urlencode "to=$analytics_to" \
+  --data-urlencode "vacancyId=$vacancy_id" "$base/api/v1/analytics/sources" |
+  jq -e '(.sources | any(.sourceCode == "job-board" and .hired == 1 and .costs[0].currency == "KZT"
+    and .costs[0].costMinor == 5000 and .costs[0].costPerHireMinor == 5000)) and
+    (.sources | any(.sourceId == null and .applicationsWithoutCost > 0 and .costs == null))' >/dev/null
+printf 'Verified source attribution and cost per hire over HTTP\n'

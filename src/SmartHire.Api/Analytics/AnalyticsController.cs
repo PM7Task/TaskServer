@@ -7,6 +7,7 @@ using SmartHire.Api.Identity;
 using SmartHire.Api.Organizations;
 using SmartHire.Application.Analytics;
 using SmartHire.Application.Common;
+using SmartHire.Application.Identity;
 using SmartHire.Domain.Applications;
 
 namespace SmartHire.Api.Analytics;
@@ -25,7 +26,7 @@ public sealed class AnalyticsController(IHiringAnalytics analytics) : Controller
     [ProducesResponseType<AnalyticsOverview>(StatusCodes.Status200OK)]
     public async Task<IActionResult> Overview([FromQuery] AnalyticsQuery query, CancellationToken cancellationToken)
     {
-        var result = await ReadAsync(query, cancellationToken);
+        var result = await ReadAsync(query, analytics.ReadFunnelAsync, cancellationToken);
         if (result is not Result<AnalyticsFunnel>.Success success)
         {
             return ReportResult(result);
@@ -41,16 +42,23 @@ public sealed class AnalyticsController(IHiringAnalytics analytics) : Controller
     [EndpointDescription("Counts distinct cohort applications reaching each canonical stage before to. Conversion is reached / previousReached when the previous count is positive.")]
     [ProducesResponseType<AnalyticsFunnel>(StatusCodes.Status200OK)]
     public async Task<IActionResult> Funnel([FromQuery] AnalyticsQuery query, CancellationToken cancellationToken) =>
-        ReportResult(await ReadAsync(query, cancellationToken));
+        ReportResult(await ReadAsync(query, analytics.ReadFunnelAsync, cancellationToken));
 
-    private IActionResult ReportResult(Result<AnalyticsFunnel> result) =>
-        result is Result<AnalyticsFunnel>.Failure { Code: "unauthenticated" } ? Unauthorized() : this.ToHttpResult(result);
+    [HttpGet("sources")]
+    [EndpointDescription("Groups cohort applications by original publication source. Counts each priced publication once and divides cost by attributed applications or hires in its currency.")]
+    [ProducesResponseType<AnalyticsSources>(StatusCodes.Status200OK)]
+    public async Task<IActionResult> Sources([FromQuery] AnalyticsQuery query, CancellationToken cancellationToken) =>
+        ReportResult(await ReadAsync(query, analytics.ReadSourcesAsync, cancellationToken));
 
-    private async Task<Result<AnalyticsFunnel>> ReadAsync(AnalyticsQuery query, CancellationToken cancellationToken)
+    private IActionResult ReportResult<T>(Result<T> result) =>
+        result is Result<T>.Failure { Code: "unauthenticated" } ? Unauthorized() : this.ToHttpResult(result);
+
+    private async Task<Result<T>> ReadAsync<T>(AnalyticsQuery query,
+        Func<SessionActor, AnalyticsFilter, CancellationToken, Task<Result<T>>> read, CancellationToken cancellationToken)
     {
         if (JwtAccessTokens.GetActor(User) is not { } actor)
         {
-            return new Result<AnalyticsFunnel>.Failure("unauthenticated");
+            return new Result<T>.Failure("unauthenticated");
         }
 
         if (!DateTimeOffset.TryParseExact(query.From, "yyyy-MM-dd'T'HH:mm:ss.FFFFFFFK", CultureInfo.InvariantCulture,
@@ -59,10 +67,10 @@ public sealed class AnalyticsController(IHiringAnalytics analytics) : Controller
                 DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal, out var to)
             || from >= to || query.DepartmentId == Guid.Empty || query.VacancyId == Guid.Empty || query.SourceId == Guid.Empty)
         {
-            return new Result<AnalyticsFunnel>.Failure("invalid_input");
+            return new Result<T>.Failure("invalid_input");
         }
 
-        return await analytics.ReadFunnelAsync(actor, new(from, to, query.DepartmentId, query.VacancyId, query.SourceId), cancellationToken);
+        return await read(actor, new(from, to, query.DepartmentId, query.VacancyId, query.SourceId), cancellationToken);
     }
 }
 
