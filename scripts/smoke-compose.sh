@@ -878,3 +878,16 @@ done
 test "$code" = 200
 cmp "$resume_dir/resume.pdf" "$resume_dir/download.pdf"
 printf 'Verified protected download of a scanned onboarding document after start\n'
+analytics_from="$(date -u -d '-1 day' +%FT%TZ)"
+analytics_to="$(date -u -d '+1 day' +%FT%TZ)"
+for report in overview funnel; do
+  result="$(curl --fail --silent --show-error --get -H "Authorization: Bearer $replacement_token" \
+    --data-urlencode "from=$analytics_from" --data-urlencode "to=$analytics_to" \
+    --data-urlencode "vacancyId=$vacancy_id" "$base/api/v1/analytics/$report")"
+  if [[ "$report" == overview ]]; then
+    jq -e '.hired == 1 and .applications >= 1 and .hireRate > 0' <<<"$result" >/dev/null
+  else
+    jq -e '[.stages[] | select(.stage == "hired") | .reached] == [1]' <<<"$result" >/dev/null
+  fi
+done
+printf 'Verified HTTP hiring overview and funnel against the confirmed hire\n'

@@ -11,6 +11,7 @@ using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using SmartHire.Application.Analytics;
 using SmartHire.Application.Applications;
 using SmartHire.Application.Assessments;
 using SmartHire.Application.Candidates;
@@ -5080,6 +5081,36 @@ public sealed class AccountWorkflowTests
         var events = await ReadAsync<PagedResult<CandidateApplicationEvent>>(hireHistory, cancellation);
         Assert.Equal(1, events.Items.Count(item => item.CanonicalStage == ApplicationStage.Hired));
         Assert.Equal(1, await database.SecurityEvents.CountAsync(row => row.UserId == hr.User.Id && row.Code == "onboarding_started", cancellation));
+
+        const string analyticsPath = "/api/v1/analytics";
+        var from = Uri.EscapeDataString(started.StartedAt!.Value.AddDays(-1).ToString("O", CultureInfo.InvariantCulture));
+        var to = Uri.EscapeDataString(started.StartedAt.Value.AddDays(1).ToString("O", CultureInfo.InvariantCulture));
+        var scopeQuery = $"from={from}&to={to}&vacancyId={vacancy.Id}";
+        using var candidateAnalytics = await client.GetAsync($"{analyticsPath}/overview?{scopeQuery}", cancellation);
+        Assert.Equal(HttpStatusCode.Forbidden, candidateAnalytics.StatusCode);
+        Authorize(client, hr);
+        using var overviewResponse = await client.GetAsync($"{analyticsPath}/overview?{scopeQuery}", cancellation);
+        var overview = await ReadAsync<AnalyticsOverview>(overviewResponse, cancellation);
+        Assert.Equal((2L, 1L, 0.5m), (overview.Applications, overview.Hired, overview.HireRate!.Value));
+        Authorize(client, manager);
+        using var funnelResponse = await client.GetAsync($"{analyticsPath}/funnel?{scopeQuery}", cancellation);
+        var funnel = await ReadAsync<AnalyticsFunnel>(funnelResponse, cancellation);
+        Assert.Equal(2, funnel.Stages[0].Reached);
+        var terminal = Assert.Single(funnel.Stages, row => row.Stage == ApplicationStage.Hired);
+        Assert.Equal(1, terminal.Reached);
+        Assert.Equal(0, terminal.PreviousReached);
+        Assert.Null(terminal.ConversionFromPrevious);
+        Authorize(client, templateAdmin);
+        var exclusive = Uri.EscapeDataString(started.StartedAt.Value.ToString("O", CultureInfo.InvariantCulture));
+        using var cutoff = await client.GetAsync($"{analyticsPath}/overview?from={from}&to={exclusive}&vacancyId={vacancy.Id}", cancellation);
+        Assert.Equal(0, (await ReadAsync<AnalyticsOverview>(cutoff, cancellation)).Hired);
+        using var unmatchedSource = await client.GetAsync($"{analyticsPath}/overview?{scopeQuery}&sourceId={Guid.NewGuid()}", cancellation);
+        Assert.Null((await ReadAsync<AnalyticsOverview>(unmatchedSource, cancellation)).HireRate);
+        using var reversedRange = await client.GetAsync($"{analyticsPath}/overview?from={to}&to={from}", cancellation);
+        Assert.Equal(HttpStatusCode.BadRequest, reversedRange.StatusCode);
+        Authorize(client, foreign);
+        using var hiddenAnalytics = await client.GetAsync($"{analyticsPath}/overview?{scopeQuery}", cancellation);
+        Assert.Equal(0, (await ReadAsync<AnalyticsOverview>(hiddenAnalytics, cancellation)).Applications);
 
         async Task<Uri> VerifyOnboardingDocumentsAsync(Guid onboardingId)
         {

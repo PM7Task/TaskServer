@@ -1,4 +1,5 @@
 using Microsoft.Extensions.DependencyInjection;
+using SmartHire.Application.Analytics;
 using SmartHire.Application.Applications;
 using SmartHire.Application.Assessments;
 using SmartHire.Application.Candidates;
@@ -10,6 +11,7 @@ using SmartHire.Application.Offers;
 using SmartHire.Application.Onboarding;
 using SmartHire.Application.Organizations;
 using SmartHire.Application.Vacancies;
+using SmartHire.Infrastructure.Analytics;
 using SmartHire.Infrastructure.Applications;
 using SmartHire.Infrastructure.Assessments;
 using SmartHire.Infrastructure.Candidates;
@@ -59,6 +61,7 @@ public static class IdentityConfiguration
         services.AddScoped<IApplicationMessages, ApplicationMessages>();
         services.AddScoped<IApplicationComments, ApplicationComments>();
         services.AddScoped<ICommunicationTimeline, CommunicationTimeline>();
+        services.AddScoped<IHiringAnalytics, HiringAnalytics>();
         services.AddScoped<IOnboardings, OnboardingQueries>();
         services.AddScoped<IOnboardingChecklist, OnboardingChecklist>();
         services.AddScoped<IOnboardingTemplates, OnboardingTemplates>();
