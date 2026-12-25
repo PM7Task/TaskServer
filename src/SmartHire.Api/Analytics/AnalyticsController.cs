@@ -1,6 +1,8 @@
+using System.ComponentModel.DataAnnotations;
 using System.Globalization;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.Mvc.ModelBinding;
 using SmartHire.Api.Identity;
 using SmartHire.Api.Organizations;
 using SmartHire.Application.Analytics;
@@ -66,9 +68,18 @@ public sealed class AnalyticsController(IHiringAnalytics analytics) : Controller
 
 public sealed class AnalyticsQuery
 {
+    [FromQuery(Name = "from"), BindRequired, Required]
     public required string From { get; init; }
+
+    [FromQuery(Name = "to"), BindRequired, Required]
     public required string To { get; init; }
+
+    [FromQuery(Name = "departmentId")]
     public Guid? DepartmentId { get; init; }
+
+    [FromQuery(Name = "vacancyId")]
     public Guid? VacancyId { get; init; }
+
+    [FromQuery(Name = "sourceId")]
     public Guid? SourceId { get; init; }
 }

@@ -26039,21 +26039,23 @@
         "description": "Counts applications created in [from, to) and their recorded outcomes before to. Hire rate is hired / applications, or null for an empty cohort.",
         "parameters": [
           {
-            "name": "From",
+            "name": "from",
             "in": "query",
+            "required": true,
             "schema": {
               "type": "string"
             }
           },
           {
-            "name": "To",
+            "name": "to",
             "in": "query",
+            "required": true,
             "schema": {
               "type": "string"
             }
           },
           {
-            "name": "DepartmentId",
+            "name": "departmentId",
             "in": "query",
             "schema": {
               "type": "string",
@@ -26061,7 +26063,7 @@
             }
           },
           {
-            "name": "VacancyId",
+            "name": "vacancyId",
             "in": "query",
             "schema": {
               "type": "string",
@@ -26069,7 +26071,7 @@
             }
           },
           {
-            "name": "SourceId",
+            "name": "sourceId",
             "in": "query",
             "schema": {
               "type": "string",
@@ -26174,21 +26176,23 @@
         "description": "Counts distinct cohort applications reaching each canonical stage before to. Conversion is reached / previousReached when the previous count is positive.",
         "parameters": [
           {
-            "name": "From",
+            "name": "from",
             "in": "query",
+            "required": true,
             "schema": {
               "type": "string"
             }
           },
           {
-            "name": "To",
+            "name": "to",
             "in": "query",
+            "required": true,
             "schema": {
               "type": "string"
             }
           },
           {
-            "name": "DepartmentId",
+            "name": "departmentId",
             "in": "query",
             "schema": {
               "type": "string",
@@ -26196,7 +26200,7 @@
             }
           },
           {
-            "name": "VacancyId",
+            "name": "vacancyId",
             "in": "query",
             "schema": {
               "type": "string",
@@ -26204,7 +26208,7 @@
             }
           },
           {
-            "name": "SourceId",
+            "name": "sourceId",
             "in": "query",
             "schema": {
               "type": "string",
